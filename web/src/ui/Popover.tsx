@@ -333,7 +333,7 @@ export function Popover({
               aria-label={title ? undefined : ariaLabel}
               tabIndex={-1}
               initial={false}
-              animate={{ opacity: pos.ready ? 1 : 0, scale: 1, y: 0, pointerEvents: "auto" }}
+              animate={{ opacity: 1, scale: 1, y: 0, pointerEvents: "auto" }}
               exit={{ ...from, pointerEvents: "none", transition: { duration: reduce ? 0 : 0.12 } }}
               transition={{ duration: 0 }}
               style={{

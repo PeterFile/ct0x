@@ -18,8 +18,8 @@ import {
 import { createPortal } from "react-dom";
 import { Check, Search } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useOnePress } from "./useOnePress";
 import { usePanelEntrance } from "./usePanelEntrance";
+import { useOnePress } from "./useOnePress";
 import "./dropdown-menu.css";
 
 export type DropdownMenuPlacement = "top" | "bottom";
@@ -427,7 +427,7 @@ function DropdownMenuPanel({
       data-align={align}
       data-reduce={reduce || undefined}
       initial={false}
-      animate={{ opacity: pos.ready ? 1 : 0, scale: 1, y: 0 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ ...from, pointerEvents: "none", transition: { duration: reduce ? 0 : 0.12 } }}
       transition={{ duration: 0 }}
       onKeyDown={handleKeyDown}

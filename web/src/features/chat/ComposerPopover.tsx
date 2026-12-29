@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
-import { Button } from "../../ui/Button";
 import { usePanelEntrance } from "../../ui/usePanelEntrance";
+import { Button } from "../../ui/Button";
 import "./composer-popover.css";
 
 export interface ComposerPopoverItem {
