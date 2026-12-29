@@ -2,7 +2,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import * as AvatarModule from "./Avatar";
 import type { Member } from "./api/types";
-import { AdminMark, Avatar, defaultAppearance, MemberIdentities, MemberName, readAppearance, saveAppearance } from "./Avatar";
+import { AdminMark, Avatar, AvatarGroup, defaultAppearance, MemberIdentities, MemberName, readAppearance, saveAppearance } from "./Avatar";
 
 const id = "avatar-test";
 const key = "aw:v1:avatar:" + id;
@@ -117,6 +117,27 @@ it("默认以 40px 渲染成员、用户与系统头像且不渲染或导出消�
     expect(svg).toHaveAttribute("height", "40");
   }
   expect(container.querySelector(".message-rail")).toBeNull();
+});
+
+it("头像组从第五人起显示实际溢出人数，人数变化时保留可见成员的造型和尺寸", () => {
+  const people = Array.from({ length: 15 }, (_, index) => ({ id: `m${index + 1}` }));
+  const group = (count: number, max?: number) =>
+    <AvatarGroup people={people.slice(0, count)} max={max} size={28} />;
+  const { container, rerender } = render(group(0));
+  expect(container).toBeEmptyDOMElement();
+  rerender(group(4));
+  expect(container.querySelectorAll(".avatar-art")).toHaveLength(4);
+  expect(container.textContent).toBe("");
+  rerender(group(5));
+  expect(container.textContent).toBe("+1");
+  expect(container.querySelectorAll(".avatar-art")).toHaveLength(4);
+  expect(container.querySelector(".avatar-art")).toHaveAttribute("data-shape", "teardrop");
+  expect(container.querySelector(".avatar-art")).toHaveAttribute("width", "28");
+  rerender(group(15));
+  expect(container.textContent).toBe("+11");
+  rerender(group(4, 2));
+  expect(container.textContent).toBe("+2");
+  expect(container.querySelectorAll(".avatar-art")).toHaveLength(2);
 });
 
 it("MemberName 启用 tinted 时同步头像色系标记，AdminMark 以图形化皇冠标识管理员且不显示文字称号", () => {

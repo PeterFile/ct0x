@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createAvatar, paintOf } from "@ronglecat/avatar-engine";
 import { afterEach, expect, it, vi } from "vitest";
-import { Avatar, MemberIdentities } from "../Avatar";
+import { Avatar, AvatarGroup, MemberIdentities } from "../Avatar";
 import { defaultAppearance, shapes, tints } from "./appearance";
 import { Portrait, type AvatarMood } from "./Portrait";
 
@@ -391,6 +391,22 @@ it("资料卡尺寸下，眨眼、跟随和工作转回复的双眼位置符合�
     const expected = samples.get(frame);
     if (expected) expect(eyeBounds(), `第 ${frame} 帧的眼睛中心和高度`).toEqual(expected);
   }
+});
+
+it("顶栏头像组让同一成员优先在名单中播放，聚焦头像组时切回顶栏", async () => {
+  motionPreference(false);
+  frameClock();
+  const { container, getByRole } = render(<MemberIdentities members={[]}>
+    <button type="button" aria-label="频道成员"><AvatarGroup people={[{ id: "a", mood: "working" }]} /></button>
+    <div className="member-row"><Avatar id="a" mood="working" /></div>
+  </MemberIdentities>);
+  const group = getByRole("button", { name: "频道成员" });
+  const playing = () => Array.from(container.querySelectorAll(".avatar-art"), el => !!el.querySelector(":scope > svg"));
+  await waitFor(() => expect(playing()).toEqual([false, true]));
+  act(() => group.focus());
+  await waitFor(() => expect(playing()).toEqual([true, false]));
+  act(() => group.blur());
+  await waitFor(() => expect(playing()).toEqual([false, true]));
 });
 
 it("同一身份在当前操作位置播放，其他位置保留姿态，历史不参与", async () => {
