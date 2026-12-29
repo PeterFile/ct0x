@@ -50,7 +50,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const feedback = section !== "reconcile" && section !== "providers"
     ? (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)
     : null;
-  const globalView = !onClose && !navigation;
+  const globalView = required === "global" && !context.scope && !onClose && !navigation;
   return <div className="ops" data-section={section}>
     {globalView ? <>
       <h2 className="sr-only">{pageName}</h2>

@@ -169,7 +169,7 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
   expect(retry).toHaveFocus();
   expect(field("名称")).toBeDisabled();
   expect(onMutation).not.toHaveBeenCalled();
-  expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("alert")).toHaveTextContent("回执与原请求不符");
   fireEvent.click(retry);
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(send).toHaveBeenCalledTimes(3);
