@@ -2549,6 +2549,17 @@ it("时间提示显示到秒，按 Escape 收起后保留当前消息的焦点",
   expect(time).toHaveFocus();
 });
 
+it("通过链接直达设置时聚焦正文，可直接按 Escape 返回工作区", async () => {
+  setup();
+  history.replaceState(null, "", "/#aw?page=providers");
+  render(<App />);
+  const settings = await screen.findByRole("region", { name: "工作区设置" });
+  expect(within(settings).getByRole("region", { name: "服务商" })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(settings).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "工作区设置" })).toHaveFocus();
+});
+
 it("窄屏设置导航收起后焦点回到入口，点击返回工作区退出设置", async () => {
   const media = new EventTarget();
   vi.stubGlobal("matchMedia", (query: string) => ({

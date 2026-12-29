@@ -32,7 +32,7 @@ export function AppShell({
   const sectionId = pageId ? "workspace-page" : drawer ? "project-list" : contextVisible ? "channel-context" :
     pane === "list" && projectsVisible ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
-  const previous = useRef({ destination, listOnly });
+  const previous = useRef({ destination: pageId ? undefined : destination, listOnly });
   const origin = useRef<HTMLElement | null>(null);
   const returnRoute = useRef<string | undefined>(undefined);
   const [filter, setFilter] = useState("");
@@ -201,7 +201,7 @@ export function AppShell({
           <Badge size="sm" tone="warning" className="ws-connection-pill" data-status={status} role="status">{connection[status]}</Badge>}
       </div>
     </aside>
-    {pageId && <section className="ws-settings" aria-label="工作区设置" ref={settings}>
+    {pageId && <section className="ws-settings" aria-label="工作区设置" ref={settings} tabIndex={-1}>
       {skip}
       <header>
         {narrow ? <div className="settings-mobile-bar">
