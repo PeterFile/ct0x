@@ -2570,6 +2570,73 @@ it("时间提示显示到秒，按 Escape 收起后保留当前消息的焦点",
   expect(time).toHaveFocus();
 });
 
+it("切换设置页和退出时保留侧栏入口、Bot 选项、任务详情和消息草稿", async () => {
+  const { writes } = setup();
+  render(<App />);
+  const input = await screen.findByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "核对草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 进行中" }));
+  const detail = await screen.findByRole("region", { name: "任务详情" });
+  const bots = screen.getByRole("button", { name: "Bot" });
+  fireEvent.click(bots);
+  const shortcuts = within(screen.getByRole("navigation", { name: "工作区通知" }));
+  const create = shortcuts.getByRole("button", { name: /^新建/ });
+  const inbox = shortcuts.getByRole("button", { name: "收件箱" });
+  const settings = screen.getByRole("button", { name: "工作区设置" });
+  fireEvent.click(settings);
+  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+  for (const item of [create, inbox, detail]) {
+    expect(item).toBeInTheDocument();
+    expect(item).not.toBeVisible();
+  }
+  fireEvent.keyDown(screen.getByRole("region", { name: "工作区设置" }), { key: "Escape" });
+  expect(settings).toHaveFocus();
+  expect(bots).toHaveAttribute("aria-pressed", "true");
+  expect(input).toHaveValue("核对草稿");
+  for (const item of [create, inbox, detail]) expect(item).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+it("抽屉打开设置后按返回仍显示原抽屉及详情", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: 900 < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    const settings = screen.getByRole("button", { name: "工作区设置" });
+    fireEvent.click(settings);
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+    expect(settings).toHaveFocus();
+    fireEvent.keyDown(settings, { key: "Escape" });
+    expect(settings).not.toBeVisible();
+    expect(screen.getByRole("button", { name: "频道管理", pressed: true })).toBeVisible();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("浏览器在设置页间后退再回首页时仍保留 Bot 列表和当前详情", async () => {
+  setup();
+  render(<App />);
+  await screen.findByRole("textbox", { name: "消息" });
+  fireEvent.click(screen.getByRole("button", { name: "Bot" }));
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 进行中" }));
+  const detail = await screen.findByRole("region", { name: "任务详情" });
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+  history.back();
+  await screen.findByRole("region", { name: "服务商" });
+  history.back();
+  await screen.findByRole("button", { name: "Bot", pressed: true });
+  expect(detail).toBeVisible();
+});
+
 it("通过链接直达设置时聚焦正文，可直接按 Escape 返回工作区", async () => {
   setup();
   history.replaceState(null, "", "/#aw?page=providers");
@@ -2591,7 +2658,8 @@ it("窄屏设置导航收起后焦点回到入口，点击返回工作区退出�
   try {
     setup();
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "工作区设置" }));
+    const entry = await screen.findByRole("button", { name: "工作区设置" });
+    fireEvent.click(entry);
     const region = screen.getByRole("region", { name: "工作区设置" });
     const settings = within(region);
     const toggle = settings.getByRole("button", { name: "服务商", expanded: false });
@@ -2606,6 +2674,8 @@ it("窄屏设置导航收起后焦点回到入口，点击返回工作区退出�
     expect(toggle).toHaveFocus();
     fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
     expect(region).not.toBeInTheDocument();
+    expect(entry).toBeVisible();
+    expect(entry).toHaveFocus();
   } finally { vi.unstubAllGlobals(); }
 });
 

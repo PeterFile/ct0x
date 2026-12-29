@@ -271,10 +271,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const subareaId = selection.projectId === projectId && channelId === rememberedChannel ? selection.subareaId : undefined;
   const location = directId ? directPath(directId) : streamKey(path, subareaId);
   const mobile = capacity === "single";
-  const mainShowsChannel = Boolean(subareaView === "split" && !mobile && path && subareaId);
-  const primarySubareaId = mainShowsChannel ? undefined : subareaId;
+  const showSplitSubarea = Boolean(subareaView === "split" && !mobile && path && subareaId);
+  const primarySubareaId = showSplitSubarea ? undefined : subareaId;
   const showFullSubareaBar = Boolean(path && primarySubareaId);
-  const showSplitSubarea = Boolean(mainShowsChannel && !page);
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
   const treeFailed = Boolean(projects.error || channels.error);
   const needsProject = mobile && !jump?.source && !directId && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0);
@@ -282,8 +281,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const treeVisible = layout === "full" ? !sidebarCollapsed : mobile ? pane === "list" : drawerOpen;
 
   useLayoutEffect(() => {
-    if (layout !== "split" || page) setDrawerOpen(false);
-  }, [layout, page]);
+    if (layout !== "split") setDrawerOpen(false);
+  }, [layout]);
 
   useLayoutEffect(() => {
     if (!focusSidebar.current) return;
@@ -309,8 +308,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     revision("turn", scope) + revision("task", scope) + Number(status === "live"), status === "offline");
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const sidebarPage = panel === "decisions" ? "tasks" : panel;
-  const scopedPage = !page && path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
-  const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
+  const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
+  const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
@@ -524,15 +523,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
   }
 
-  function showWorkspace(next: typeof pane) {
-    if (next === "list") {
-      setSidebarCollapsed(false);
-      setDrawerOpen(mainShowsChannel && capacity === "split");
+  function returnToWorkspace() {
+    if (page) {
+      setPage(undefined);
+      return;
     }
-    setPane(next);
-    setPage(undefined);
-    setPanel(undefined);
-    setFocusedMember(undefined);
+    setPane("chat");
+    closeContext();
     setJump(undefined);
     setMention(undefined);
   }
@@ -600,6 +597,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   const linkedPanel = panel === "member" ? "members" : panel;
+  function workspaceParams() {
+    return !linkedPanel && jump?.source ? messageParams(jump.source) : panelParams(linkedPanel, projectId, channelId, directId);
+  }
   const source = !page && !linkedPanel ? jump?.source : undefined;
   const route = page ? "page=" + page : linkedPanel ? "panel=" + linkedPanel :
     source ? messageParams(source).toString() : directId ? "direct=" + directId : "";
@@ -608,7 +608,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const changed = lastRoute.current !== route;
     lastRoute.current = route;
     if (inbox) return;
-    const params = source ? messageParams(source) : panelParams(page ? undefined : linkedPanel, projectId, channelId, directId);
+    const params = page ? panelParams(undefined, projectId, channelId, directId) : workspaceParams();
     if (page) params.set("page", page);
     if (restored.current) {
       restored.current = false;
@@ -644,17 +644,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         returnFromInbox();
         return;
       }
-      if (page === view.page && linkedPanel === view.panel && directId === view.direct && !view.scope && !view.source && !jump?.source) return;
+      if (page === view.page && directId === view.direct && (page || linkedPanel === view.panel && !view.scope && !view.source && !jump?.source)) return;
+      const sameWorkspace = view.page ? view.direct === directId : page && workspaceParams().toString() === viewParams().toString();
       const next = selectScope({ ...(history.state?.awSelection ?? selection), directId: view.direct }, view);
       function apply() {
         restored.current = true;
         cancelSearch();
+        setPage(view.page);
+        setFocusedRun(undefined);
+        if (sameWorkspace) return;
         setSelection(next);
         writeLocal(selectionKey, next);
-        setPage(view.page);
         setPanel(view.panel);
         setPane("chat");
-        setFocusedRun(undefined);
         setFocusedMember(undefined);
         setFocusedTask(undefined);
         setFocusedDecision(undefined);
@@ -855,9 +857,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ...(queued || page === "journal" ? [{ id: "journal" as const, label: "写入待确认", reminder: queued ? String(queued) : undefined }] : []),
   ];
 
-  const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
-  const operationScope = operations === "changes" ? { project_id: projectId } : scope;
-  const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
+  const workspaceSection = page && page in globalOperations ? page as keyof typeof globalOperations : undefined;
+  const operationScope = scopedPage === "changes" ? { project_id: projectId } : scope;
+  const sessionRevision = scopedPage === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
   const total = scopeArchived || decisions.error ? 0 : channelItems.length;
   const pending = total ? channelDecisions.length : 0;
   const pendingLabel = total ? `${pending} 项可答` : undefined;
@@ -927,8 +929,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         focused={focusedDecision?.id === decision.id && focusedDecision.version === decision.version} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
-  const entryTicket = operations === "tasks" ? focusedTask?.ticket : operations === "experiences" ? experiencePage?.ticket : "";
-  const taskProject = directId ? undefined : project && { ...project, revision: projectRevision, defaultMemberID: channel?.default_chat_member_id };
   function acceptSuggestion() {
     invalidate("task");
     invalidate("message");
@@ -943,27 +943,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
   }
 
-  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${entryTicket}`} section={operations}
-    experiencePage={experiencePage} onShare={shares.record}
-    navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
-    receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
-      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
-    focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
-    scope={page ? undefined : scope}
-    projectName={page ? undefined : project?.name}
-    archivedScope={!page && scopeArchived ? project?.archived_at ? "project" : "channel" : undefined}
-    members={page ? emptyMembers : members.data ?? emptyMembers}
-    onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
-    focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
-    focusedRun={operations === "runs" ? focusedRun : undefined}
-    usageConnecting={operations === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
-    focusedChange={operations === "changes" && focusedChange?.path === path ? focusedChange : undefined}
-    onClearFocusedChange={operations === "changes" ? () => setFocusedChange(undefined) : undefined}
-    taskDecisions={operations === "tasks" && !scopeArchived ? [
-      ...(decisions.error ? [] : channelItems), ...(answers ?? []),
-    ] : undefined}
-    sessionTasks={operations === "sessions" ? taskById : undefined}
-    attemptSubject={operations === "reconcile" ? attempt => {
+  const onMessageJump: PanelContext["onMessageJump"] = origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
+    navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
+  const workspacePanel = workspaceSection ? <Operations section={workspaceSection} members={emptyMembers}
+    focusedRun={workspaceSection === "runs" ? focusedRun : undefined}
+    usageConnecting={workspaceSection === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
+    attemptSubject={workspaceSection === "reconcile" ? attempt => {
       const local = attempt.project_id === projectId && attempt.channel_id === channelId;
       return {
         project: availableProjects?.find(item => item.id === attempt.project_id)?.name,
@@ -971,23 +956,44 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         actor: local ? members.data?.find(item => item.id === attempt.actor_id)?.name : undefined,
       };
     } : undefined}
+    skillDrafts={skillDrafts} revision={operationEvents[workspaceSection].reduce((total, type) => total + revision(type), 0)}
+    request={request} onMessageJump={onMessageJump} /> : null;
+  const entryTicket = scopedPage === "tasks" ? focusedTask?.ticket : scopedPage === "experiences" ? experiencePage?.ticket : "";
+  const taskProject = directId ? undefined : project && { ...project, revision: projectRevision, defaultMemberID: channel?.default_chat_member_id };
+  const operationPanel = scopedPage ? <Operations key={`${scopedPage}:${path}:${entryTicket}`} section={scopedPage}
+    experiencePage={experiencePage} onShare={shares.record}
+    navigation={navigation} decisionGroup={scopedPage === "tasks" ? decisionGroup : undefined}
+    receiptGroup={scopedPage === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
+      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
+    focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
+    scope={scope}
+    projectName={project?.name}
+    archivedScope={scopeArchived ? project?.archived_at ? "project" : "channel" : undefined}
+    members={members.data ?? emptyMembers}
+    onTaskVisible={scopedPage === "tasks" ? setDetailArea : undefined}
+    focusedTask={scopedPage === "tasks" ? focusedTask?.id : undefined}
+    focusedChange={scopedPage === "changes" && focusedChange?.path === path ? focusedChange : undefined}
+    onClearFocusedChange={scopedPage === "changes" ? () => setFocusedChange(undefined) : undefined}
+    taskDecisions={scopedPage === "tasks" && !scopeArchived ? [
+      ...(decisions.error ? [] : channelItems), ...(answers ?? []),
+    ] : undefined}
+    sessionTasks={scopedPage === "sessions" ? taskById : undefined}
     changesAccessRevision={projectRevision + channelRevision}
-    messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
+    messageRevision={scopedPage === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} skillDrafts={skillDrafts} experienceDrafts={experienceDrafts}
     taskChannelName={channel?.name} taskProject={taskProject} loadingMembers={!members.data && !members.error}
     taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
-    decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
-    onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
+    decisionSummary={decisionSummary} readOnly={scopeArchived}
+    onDiscussTask={path && scopedPage === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
       setPanel(undefined);
       setPane("chat");
     } : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
-    request={request} closeLabel={scopedPage ? mobile ? "返回聊天" : "关闭详情" : undefined}
-    onClose={page ? undefined : () => setPanel(undefined)}
-    onMessageJump={origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
-      navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
+    revision={operationEvents[scopedPage].reduce((total, type) => total + revision(type, type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
+    request={request} closeLabel={mobile ? "返回聊天" : "关闭详情"}
+    onClose={closeContext}
+    onMessageJump={onMessageJump} /> : null;
 
   const answerNotice = answerIssue && <AlertBanner size="sm" variant="danger" className="ws-answer-issue"
     title={<span className="ws-answer-message">{answerIssue}</span>}
@@ -1012,7 +1018,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: !projects.error && projects.revision === projectRevision ? availableProjects : undefined,
     projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
-    open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); },
+    open: openDirect, manageBots: () => setPage("bots"),
   };
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
     const areaLocation = streamKey(path, areaId);
@@ -1040,7 +1046,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setPanel("experiences");
       }}
       composerOnly={composerOnly} positions={composerPositions}
-      composerHost={primary && areaId && detailArea === areaId && operations === "tasks" ? detailFooter : null}
+      composerHost={primary && areaId && detailArea === areaId && scopedPage === "tasks" ? detailFooter : null}
       renderSubarea={areaId ? undefined : id => {
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
@@ -1051,7 +1057,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       policyRevision={revision("policy", scope)}
       messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)} resetRevision={changes.reset}
       inbox={summary.byPath.get(areaLocation)} onRead={markRead}
-      visible={composerOnly ? false : primary ? visible : !inbox && showSplitSubarea}
+      visible={composerOnly ? false : primary ? visible : !page && !inbox && showSplitSubarea}
       layoutSignal={layoutSignal}
       jump={!composerOnly && jump?.path === path && jump.subareaId === areaId ? jump : undefined}
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
@@ -1077,10 +1083,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const missingSource = source && !directId && !path && (treeFailed || projects.revision === projectRevision && !project ||
     channels.revision === channelRevision && !channel);
   const previous = origins.at(-1);
-  const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
+  const inboxBack = previous && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
   </Button>;
-  const quickCreate = !page && <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
+  const quickCreate = <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
     updating={projects.revision !== projectRevision || !("revision" in conversations) || conversations.revision !== conversationRevision}
     error={projects.error || conversations.error} onRefresh={() => invalidate("project")}
     onCreated={next => {
@@ -1088,7 +1094,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       invalidate("channel");
       navigate(next.project_id, next.id);
     }} />;
-  const notifications = !page ? <>
+  const notifications = <>
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
@@ -1096,12 +1102,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={`${journalHint}，${journalItem.reminder} 项`}
-      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
+      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); }}>
       <Icon name="journal" size={15} />
       <span className="inbox-trigger-label">{journalItem.label}</span>
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
-  </> : null;
+  </>;
   const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
@@ -1110,12 +1116,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onChat={() => showWorkspace("chat")}
+    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); }} onChat={returnToWorkspace}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
       conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
-      currentSubarea={subareaId && !page ? {
+      currentSubarea={subareaId ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
       } : undefined}
@@ -1144,9 +1150,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         channels={availableChannels} directChats={directReady ? chats : undefined}
         decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
         onRefreshQuestions={() => { invalidate("project"); refreshQuestions(); }} questionRevision={decisionRevision + directRevision}
-        inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
+        inbox={unread.error ? undefined : unread.data} /> : workspacePanel}
     notice={<>
-      {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
+      {!page && !treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
       {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} activeTab={inbox.tab} onTab={changeInboxTab} onClose={closeInbox}
@@ -1332,7 +1338,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onDocuments: bot => {
           setDocumentTarget({ bot, trigger: document.activeElement });
           setPage("bots");
-          setPanel(undefined);
         },
         onHistory: member => {
           setFocusedMember({ path, member });
@@ -1341,15 +1346,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         },
         onRuns: member => {
           setFocusedRun({ member: member.id, name: member.name || "成员", target: "timeline" });
-          setFocusedMember(undefined);
           setPage("runs");
-          setPanel(undefined);
         },
         onRun: (member, id, target) => {
           setFocusedRun({ member: member.id, name: member.name || "成员", id, target });
-          setFocusedMember(undefined);
           setPage("runs");
-          setPanel(undefined);
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
           <ChangeVisibility>
@@ -1369,7 +1370,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
           revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
           fallback={deadLetterButton} onLocate={locateMessage} onClose={() => setDeadLetters(undefined)}
-          onPlan={id => { setScheduleEntry(id); setPanel(undefined); setPage("schedules"); }}
+          onPlan={id => { setScheduleEntry(id); setPage("schedules"); }}
           onChange={() => invalidate("message")} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}

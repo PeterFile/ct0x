@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Activity, useLayoutEffect, useRef, useState } from "react";
 import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
 import { Input } from "../ui/Input";
@@ -25,8 +25,8 @@ export function AppShell({
   const listOnly = narrow && projectsVisible;
   const drawer = layout === "split" && projectsVisible;
   const sidebarStatus = projectsVisible && (listOnly || drawer || status === "connecting");
-  const contextVisible = !pageId && !listOnly && !!contextId;
-  const subareaVisible = !pageId && !narrow && !listOnly && !!subarea;
+  const contextVisible = !listOnly && !!contextId;
+  const subareaVisible = !narrow && !listOnly && !!subarea;
   const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !listOnly && !(narrow && contextVisible);
   const sectionId = pageId ? "workspace-page" : drawer ? "project-list" : contextVisible ? "channel-context" :
@@ -269,7 +269,9 @@ export function AppShell({
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {status !== "live" && narrow && contextVisible && <p className="connection-warning" role="status">{connection[status]}</p>}
         {!projectsVisible && narrow && contextVisible && alerts}
-        {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
+        <Activity mode={pageId && contextId === "terminal" ? "hidden" : "visible"}>
+          {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
+        </Activity>
       </aside>
     </main>
     <div className="ws-notices">{notice}</div>
