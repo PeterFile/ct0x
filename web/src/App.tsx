@@ -885,6 +885,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
+    usageConnecting={operations === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
     focusedChange={operations === "changes" && focusedChange?.path === path ? focusedChange : undefined}
     onClearFocusedChange={operations === "changes" ? () => setFocusedChange(undefined) : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
