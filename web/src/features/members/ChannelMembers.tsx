@@ -26,7 +26,7 @@ export function ChannelMembers({ open, onOpenChange, ...roster }: ChannelMembers
   }, [open]);
 
   return <Popover portal title="频道成员" className="channel-members-popover" align="end" width={336} gap={6} arrow={false}
-    showClose closeLabel="关闭成员列表" initialFocus="panel" isNestedOverlay={inMemberOverlay}
+    showClose closeLabel="关闭成员列表" initialFocus="panel" isNestedOverlay={open ? inMemberOverlay : undefined}
     open={open} onOpenChange={onOpenChange}
     trigger={<button ref={trigger} type="button" className="channel-members-trigger" aria-label={label} data-tip="成员">
       {people.length ? <AvatarGroup people={people} size={28} /> : <Icon name="members" size={18} />}

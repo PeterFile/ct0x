@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { Member } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { ChannelMembers } from "./ChannelMembers";
+import { MemberAvatar } from "./MemberAvatar";
 import { MemberWork } from "./MemberWork";
 
 stubDialogMethods();
@@ -73,4 +74,21 @@ it("从频道设置打开的只读名单可用 Esc 退出，不能添加、编�
   expect(screen.queryByRole("button", { name: /设置 林青 的 Agent|成员操作 林青/ })).toBeNull();
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("关闭名单后立即打开消息头像，名单退场不抢走资料菜单的焦点", async () => {
+  render(<>
+    <Toolbar members={[member]} />
+    <MemberAvatar member={member} onRecipient={vi.fn()} />
+  </>);
+  const sender = screen.getByRole("button", { name: /成员头像 林青/ });
+  fireEvent.click(screen.getByRole("button", { name: /^频道成员/ }));
+  const panel = screen.getByRole("dialog", { name: "频道成员" });
+  await waitFor(() => expect(panel).toHaveFocus());
+  fireEvent.click(within(panel).getByRole("button", { name: "关闭成员列表" }));
+  fireEvent.click(sender);
+  const card = screen.getByRole("menu", { name: /林青/ });
+  await waitFor(() => expect(panel).not.toBeInTheDocument());
+  expect(card).toBeVisible();
+  expect(within(card).getByRole("menuitem", { name: "设为消息接收者" })).toHaveFocus();
 });
