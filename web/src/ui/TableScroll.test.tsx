@@ -58,3 +58,35 @@ it.each([
   expect(track).not.toBeVisible();
   expect(viewport).not.toHaveAttribute("tabindex");
 });
+
+it("纵向阅读区单独变矮时切换为吸底滑块，恢复高度时取消吸底", () => {
+  const updates = new Map<Element, () => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private update: () => void) {}
+    observe(node: Element) { updates.set(node, this.update); }
+    disconnect() {}
+  });
+  const media = Object.assign(new EventTarget(), { matches: true });
+  vi.stubGlobal("matchMedia", () => media);
+  const { container } = render(<div style={{ overflowY: "auto" }}>
+    <div style={{ overflowY: "clip" }}>
+      <MessageContent path="/messages" content={"|列|\n|---|\n|值|"} />
+    </div>
+  </div>);
+  const reader = container.firstElementChild!;
+  const viewport = container.querySelector<HTMLElement>(".chat-table")!;
+  const track = container.querySelector<HTMLElement>(".table-scroll-track")!;
+  Object.defineProperties(viewport, { clientWidth: { value: 400 }, scrollWidth: { value: 800 } });
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 574));
+  const bottom = vi.spyOn(track, "getBoundingClientRect");
+  bottom.mockReturnValue(new DOMRect(0, 558, 400, 16));
+  act(() => media.dispatchEvent(new Event("change")));
+  expect(track).toBeVisible();
+  expect(track).not.toHaveAttribute("data-pinned");
+  bottom.mockReturnValue(new DOMRect(0, 389, 400, 16));
+  act(() => updates.get(reader)?.());
+  expect(track).toHaveAttribute("data-pinned");
+  bottom.mockReturnValue(new DOMRect(0, 558, 400, 16));
+  act(() => updates.get(reader)?.());
+  expect(track).not.toHaveAttribute("data-pinned");
+});

@@ -83,6 +83,12 @@ export function TableScroll({ className, children }: { className: string; childr
     if (table) observer.observe(table);
     const controller = new AbortController();
     const options = { signal: controller.signal };
+    let reader = node.parentElement;
+    while (reader && !["auto", "scroll", "hidden"].includes(getComputedStyle(reader).overflowY)) {
+      reader = reader.parentElement;
+    }
+    if (reader) observer.observe(reader);
+    else window.addEventListener("resize", resize, options);
     media.addEventListener("change", resize, options);
     track.addEventListener("pointerdown", start, options);
     track.addEventListener("pointermove", move, options);
