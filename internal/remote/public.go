@@ -21,6 +21,7 @@ const (
 )
 
 type publicStatus struct {
+	Direct         string `json:"direct,omitempty"`
 	Enabled        bool   `json:"enabled"`
 	RestartPending bool   `json:"restart_pending,omitempty"`
 	Epoch          string `json:"epoch,omitempty"`
@@ -48,6 +49,12 @@ func (ln *directListener) Close() error {
 }
 
 func listenDirect(ctx context.Context, g mesh.Grant) (net.Listener, error) {
+	if g.Direct != "" {
+		if err := mesh.Validate(g); err != nil {
+			return nil, err
+		}
+		return (&net.ListenConfig{}).Listen(ctx, "tcp", g.Direct)
+	}
 	node, err := mesh.Open(ctx, g)
 	if err != nil {
 		return nil, err
@@ -77,6 +84,9 @@ func (m *Manager) startPublic() {
 		p.pending, p.cancel = nil, nil
 		if err != nil {
 			m.publicError = publicUnavailable
+			if p.grant.Direct != "" {
+				m.publicError = "暂时无法监听公网地址，请检查所选接口，正在重试"
+			}
 			return
 		}
 		p.api = m.serve(ln, p.ca, nil)
@@ -131,14 +141,14 @@ func (m *Manager) restorePublic() {
 		}
 	}
 	m.public = &publicAccess{grant: g, ca: ca}
-	m.startPublic()
+	m.refreshPublic()
 }
 
 func (m *Manager) enablePublic(c command) error {
 	if m.host == nil {
 		return errors.New("请先开启局域网访问")
 	}
-	if m.state.RelayDigest != "" {
+	if m.state.RelayDigest != "" || m.public != nil && m.public.grant.Direct != "" {
 		return errors.New("请先关闭公网访问，再重新设置引导节点")
 	}
 	if !c.Acknowledge {
@@ -156,7 +166,7 @@ func (m *Manager) enablePublic(c command) error {
 func (m *Manager) changeRelay(c command) error {
 	allow := c.Action == "allow_relay"
 	p := m.public
-	if p == nil || p.grant.Epoch != c.Epoch || p.grant.Relay == allow {
+	if p == nil || p.grant.Epoch != c.Epoch || p.grant.Direct != "" || p.grant.Relay == allow {
 		return errors.New("公网设置已更改，请刷新后重新确认")
 	}
 	if allow {
@@ -194,7 +204,7 @@ func (m *Manager) installPublic(g mesh.Grant) error {
 		if d.Leaf == "" {
 			d.Address = 0
 		}
-		d.RelayEpoch = ""
+		d.PublicEpoch = ""
 		next.Devices[id] = d
 	}
 	if err := m.save(next); err != nil {
@@ -245,6 +255,9 @@ func (m *Manager) deviceGrant(d record) (mesh.Grant, error) {
 		return mesh.Grant{}, nil
 	}
 	g := m.public.grant
+	if g.Direct != "" && m.public.api == nil {
+		return mesh.Grant{}, errors.New("自动直连暂不可用")
+	}
 	next := d
 	if d.Address == 0 {
 		var used [256]bool
@@ -261,8 +274,8 @@ func (m *Manager) deviceGrant(d record) (mesh.Grant, error) {
 			return mesh.Grant{}, errors.New("公网设备地址已用完，请移除旧设备并重新设置公网访问")
 		}
 	}
-	if g.Relay {
-		next.RelayEpoch = g.Epoch
+	if g.Relay || g.Direct != "" {
+		next.PublicEpoch = g.Epoch
 	}
 	if next != d {
 		if err := m.store(next); err != nil {

@@ -9,6 +9,7 @@ import (
 const HostIP = "10.134.56.1"
 
 type Grant struct {
+	Direct    string `json:"direct,omitempty"`
 	Epoch     string `json:"epoch"`
 	Bootstrap string `json:"bootstrap"`
 	STUN      string `json:"stun"`
@@ -84,6 +85,28 @@ func ValidateEndpoint(bootstrap, stun string) error {
 	return err
 }
 
+var excludedIPv6 = [...]netip.Prefix{
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+func PublicAddress(ip netip.Addr) bool {
+	if ip.Is4() {
+		return public(ip)
+	}
+	if ip.Zone() != "" || !netip.MustParsePrefix("2000::/3").Contains(ip) {
+		return false
+	}
+	for _, prefix := range excludedIPv6 {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
 func Validate(g Grant) error {
 	_, err := validate(g)
 	return err
@@ -101,6 +124,13 @@ func validate(g Grant) (endpoints, error) {
 	ip, err := netip.ParseAddr(g.Address)
 	if err != nil || !netip.MustParsePrefix("10.134.56.0/24").Contains(ip) || ip.As4()[3] == 0 || ip.As4()[3] == 255 {
 		return endpoints{}, errors.New("公网虚拟地址无效，请回到局域网重新连接")
+	}
+	if g.Direct != "" {
+		addr, err := netip.ParseAddrPort(g.Direct)
+		if g.Bootstrap != "" || g.STUN != "" || g.Relay || err != nil || addr.Port() < 1024 || addr.String() != g.Direct || !PublicAddress(addr.Addr()) {
+			return endpoints{}, errors.New("自动直连地址无效，请回到局域网更新设置")
+		}
+		return endpoints{}, nil
 	}
 	return parseEndpoints(g.Bootstrap, g.STUN)
 }

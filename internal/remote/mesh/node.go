@@ -97,6 +97,9 @@ func (n *Node) watchAddresses(initial []netip.Addr, interval time.Duration, addr
 }
 
 func open(ctx context.Context, g Grant, sockets platform.SocketFactory, ips []netip.Addr) (*Node, error) {
+	if g.Direct != "" {
+		return nil, errors.New("自动直连不使用组网节点")
+	}
 	e, err := validate(g)
 	if err != nil {
 		return nil, err

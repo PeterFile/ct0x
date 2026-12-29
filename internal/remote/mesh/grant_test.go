@@ -70,3 +70,36 @@ func TestEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticGrant(t *testing.T) {
+	g := newGrant()
+	g.Bootstrap = ""
+	for _, ip := range []string{"[2606:4700:4700::1111]:45678", "8.8.4.4:54000"} {
+		g.Direct = ip
+		if err := Validate(g); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := Open(t.Context(), g); err == nil {
+			n.Close()
+			t.Fatal("自动直连意外启动组网")
+		}
+	}
+	for _, addr := range []string{"", "127.0.0.1:12345", "10.1.2.3:12345", "100.64.0.1:12345", "8.8.4.4:443", "example.org:50000", "[::1]:50000", "[::ffff:8.8.8.8]:50000", "[2001:db8::1]:50000", "[3fff::1]:50000", "[2002:808:808::1]:50000", "[fd00::1]:50000", "[fe80::1%en0]:50000", "[2606:4700::1%en0]:50000", "[64:ff9b::a00:1]:50000"} {
+		g.Direct = addr
+		if Validate(g) == nil {
+			t.Errorf("接受了非公网或不支持的地址 %s", addr)
+		}
+	}
+	g.Direct = "8.8.4.4:54000"
+	for _, change := range []func(*Grant){
+		func(g *Grant) { g.Bootstrap = "tcp://8.8.8.8:11010" },
+		func(g *Grant) { g.STUN = "8.8.8.8:3478" },
+		func(g *Grant) { g.Relay = true },
+	} {
+		mixed := g
+		change(&mixed)
+		if Validate(mixed) == nil {
+			t.Fatal("自动直连接受混合配置")
+		}
+	}
+}
