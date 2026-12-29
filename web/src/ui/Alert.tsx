@@ -80,7 +80,7 @@ export function AlertBanner({
     onOpenChange?.(false);
   };
 
-  const pill = `alert-action relative inline-flex min-h-8 max-w-full shrink-0 items-center justify-center whitespace-normal wrap-anywhere text-center rounded-[16px] bg-surface px-3 py-1.5 @md:max-w-[50%] text-[13px] font-medium leading-[18px] text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-[scale] active:scale-[0.97] ${focusRing}`;
+  const pill = `alert-action relative inline-flex min-h-8 max-w-full shrink-0 items-center justify-center whitespace-normal wrap-anywhere text-center rounded-ui-control bg-surface px-3 py-1.5 @md:max-w-[50%] text-[13px] font-medium leading-[18px] text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-[scale] active:scale-[0.97] ${focusRing}`;
 
   return (
     <AnimatePresence initial={false}>
@@ -97,7 +97,7 @@ export function AlertBanner({
           transition={reduce ? { duration: 0 } : { duration: 0.3, ease, opacity: { duration: 0.2 } }}
           className={`ui-kit min-w-0 wrap-anywhere ${className}`}
         >
-          <div className={`@container flex items-start transition-colors duration-200 ${v.fill} ${small ? "gap-2 rounded-[10px] py-2 pl-2.5" : "gap-3 rounded-[14px] py-3 pl-3.5"} ${dismissible ? "pr-2" : small ? "pr-2.5" : "pr-3.5"}`}>
+          <div className={`@container flex items-start transition-colors duration-200 ${v.fill} ${small ? "gap-2 rounded-ui-card py-2 pl-2.5" : "gap-3 rounded-ui-overlay py-3 pl-3.5"} ${dismissible ? "pr-2" : small ? "pr-2.5" : "pr-3.5"}`}>
             {icon !== false && (
               <span className="relative mt-px size-5 shrink-0">
                 <AnimatePresence initial={false}>

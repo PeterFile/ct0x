@@ -1,7 +1,7 @@
 .ui-chart {
   min-width: 0;
   padding: 19px 20px;
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
   background: var(--surface);
   box-shadow: var(--shadow-card);
   color: var(--fg-muted);
@@ -33,6 +33,7 @@
   margin-top: 1px;
   padding: 7px 7px 7px 13px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   border: 1px solid var(--border-soft);
   background: var(--raised);
   color: var(--fg);
@@ -52,6 +53,7 @@
   width: 16px;
   height: 1.5px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--series-1);
 }
 .ui-chart-plot {
@@ -87,6 +89,7 @@
   transform: translate(-50%, -50%);
   border: 1.5px solid var(--series-1);
   border-radius: 50%;
+  corner-shape: round;
   background: var(--surface);
 }
 .ui-chart-extrema > span {

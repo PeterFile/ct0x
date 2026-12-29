@@ -21,9 +21,13 @@
   padding: 0;
   border: 0;
   background: transparent;
-  border-radius: 999px;
   font: inherit;
   color: inherit;
+}
+
+.filter-bar button {
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .filter-bar button:focus-visible, .filter-panel .filter-option:focus-visible {
@@ -36,7 +40,8 @@
   max-width: 100%;
   height: 32px;
   gap: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .filter-chip {
@@ -59,7 +64,8 @@
 .filter-bar .filter-search > div {
   padding: 0 4px 0 12px;
   gap: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .filter-bar .filter-search-icon { width: 20px; height: 20px; }
@@ -132,7 +138,7 @@
   max-height: min(400px, calc(100dvh - 16px));
   overflow: auto;
   padding: 6px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
   transform-origin: top left;
@@ -142,7 +148,7 @@
 .filter-sheet .filter-search > div {
   padding-inline: 10px;
   background: var(--raised);
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
 }
 
 .filter-options {
@@ -157,7 +163,7 @@
   justify-content: start;
   min-height: 36px;
   padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -171,11 +177,11 @@
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1.5px solid var(--fg-subtle);
 }
 
-[role=radio] > .filter-check { border-radius: 50%; }
+[role=radio] > .filter-check { border-radius: 50%; corner-shape: round; }
 [aria-checked=true] > .filter-check { border-color: var(--select); background: var(--select); }
 
 .filter-extra > span, .filter-empty, .filter-actions, .filter-count {

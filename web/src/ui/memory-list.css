@@ -1,7 +1,7 @@
 .ui-memory-list {
   min-width: 0;
   padding: 16px 12px 10px;
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
   color: var(--fg);
   background: var(--color-composer-shell);
   font-size: var(--text-small);
@@ -32,7 +32,7 @@
 .ui-memory-list-notice > div { overflow: hidden; }
 .ui-memory-list-notice p, .ui-memory-list-undo {
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--color-composer-tray);
   line-height: 20px;
 }
@@ -41,6 +41,7 @@
 .ui-memory-list[data-paused] .ui-memory-list-items { opacity: 0.7; }
 .ui-memory-list-search .ui-text-control {
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-composer-tray);
 }
 .ui-memory-list-items {
@@ -60,7 +61,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   padding: 11px 12px 10px;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
 }
 .ui-memory-list-text {
   width: fit-content;
@@ -87,7 +88,7 @@
   margin: -8px -8px -8px auto;
   gap: 4px;
 }
-.ui-memory-list-tools button { border-radius: var(--radius-pill); min-width: 30px; height: 30px; }
+.ui-memory-list-tools button { border-radius: var(--radius-pill); corner-shape: round; min-width: 30px; height: 30px; }
 @media (hover: hover) and (pointer: fine) {
   .ui-memory-list-items article:not(:hover, :focus-within) .ui-memory-list-tools { opacity: 0; }
 }
@@ -103,7 +104,7 @@
   gap: 8px;
   margin-inline: -4px;
   padding: 6px 6px 6px 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
 }
 .ui-memory-list-undo p { min-width: 0; flex: 1; }
 .ui-memory-list-undo p span { color: var(--fg-muted); }

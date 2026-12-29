@@ -25,10 +25,10 @@ export interface InputProps extends Omit<ComponentProps<"input">, "size" | "pref
 }
 
 const SIZES: Record<InputSize, { field: string; text: string; icon: string; status: number }> = {
-  sm: { field: "h-8 gap-2 rounded-[12px] px-2.5", text: "text-[13px] leading-5", icon: "[&_svg]:size-4", status: 16 },
-  md: { field: "h-9 gap-2 rounded-[14px] px-3", text: "text-sm leading-5", icon: "[&_svg]:size-4", status: 16 },
-  lg: { field: "h-10 gap-2 rounded-[14px] px-3", text: "text-[15px] leading-[22px]", icon: "[&_svg]:size-5", status: 20 },
-  xl: { field: "h-12 gap-2.5 rounded-[14px] px-3.5", text: "text-base leading-6", icon: "[&_svg]:size-5", status: 20 },
+  sm: { field: "h-8 gap-2 rounded-ui-sm px-2.5", text: "text-[13px] leading-5", icon: "[&_svg]:size-4", status: 16 },
+  md: { field: "h-9 gap-2 rounded-ui-control px-3", text: "text-sm leading-5", icon: "[&_svg]:size-4", status: 16 },
+  lg: { field: "h-10 gap-2 rounded-ui-control px-3", text: "text-[15px] leading-[22px]", icon: "[&_svg]:size-5", status: 20 },
+  xl: { field: "h-12 gap-2.5 rounded-ui-control px-3.5", text: "text-base leading-6", icon: "[&_svg]:size-5", status: 20 },
 };
 
 function useFieldPop(scale: number) {

@@ -114,7 +114,7 @@ export function Textarea({
       )}
 
       <div
-        className={`ui-text-control flex flex-col rounded-[14px] transition-[background-color,box-shadow] duration-150 ${s.box} ${fill} ${edge} ${
+        className={`ui-text-control flex flex-col rounded-ui-control transition-[background-color,box-shadow] duration-150 ${s.box} ${fill} ${edge} ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-text"
         }`}
         onMouseDown={(e) => {

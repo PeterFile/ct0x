@@ -3,7 +3,7 @@
   --todo-running: var(--color-change-active-text);
   padding: 20px;
   min-width: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
   background: var(--color-composer-shell);
   color: var(--fg-muted);
   font-size: var(--text-compact);
@@ -34,6 +34,7 @@
   gap: 6px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-composer-tray);
   font-weight: var(--weight-medium);
   min-height: 24px;
@@ -44,9 +45,10 @@
   height: 10px;
   background: var(--todo-change);
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 .ui-todos-progress { display: flex; gap: 3px; margin-bottom: 16px; }
-.ui-todos-progress span { flex: 1; height: 6px; border-radius: var(--radius-pill); background: var(--track); overflow: hidden; }
+.ui-todos-progress span { flex: 1; height: 6px; border-radius: var(--radius-pill); corner-shape: round; background: var(--track); overflow: hidden; }
 .ui-todos-progress [data-state=done] { background: var(--todo-done); opacity: 0.8; }
 .ui-todos-progress [data-state=waiting] { background: var(--warning); }
 .ui-todos-progress [data-state=running] { background: var(--todo-running); }
@@ -63,7 +65,7 @@
 .ui-todo-slide { display: grid; grid-template: 1fr / minmax(0, 1fr); opacity: 1; }
 .ui-todo-slide[aria-hidden=true] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
 .ui-todo-slide > :first-child { min-height: 0; overflow: hidden; }
-.ui-todo-entry { position: relative; margin-inline-start: 8px; padding: 8px 10px; border-radius: 12px; }
+.ui-todo-entry { position: relative; margin-inline-start: 8px; padding: 8px 10px; border-radius: var(--radius-control); }
 .ui-agent-todos .ui-todos-list > li > div { margin-inline-start: -8px; }
 .ui-todo-entry[data-change]::before { position: absolute; inset: 8px auto 8px -8px; height: auto; }
 .ui-todo-entry[data-joined]::before { top: -2px; }
@@ -87,6 +89,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
+  corner-shape: round;
   color: var(--fg-muted);
 }
 .ui-todo-marker[data-state=pending] { box-shadow: inset 0 0 0 1.5px var(--track-strong); }
@@ -101,6 +104,7 @@
   border: 2px solid var(--color-change-active-bg);
   border-top-color: currentColor;
   border-radius: 50%;
+  corner-shape: round;
   box-sizing: border-box;
 }
 .ui-todo-message, .ui-todo-reason, .ui-todo-agent, .ui-todo-detail, .ui-todo-entry .ui-todo-action {
@@ -113,7 +117,7 @@
 .ui-todo-reason b { color: var(--todo-change); font-weight: var(--weight-medium); }
 .ui-todo-agent { flex-wrap: wrap; margin-top: 6px; }
 .ui-todo-agent > span { padding-inline-start: 4px; color: var(--fg); }
-.ui-todo-agent b { width: 16px; height: 16px; border-radius: 50%; background: var(--surface); color: var(--fg-muted); text-align: center; font-size: var(--text-micro); line-height: 16px; }
+.ui-todo-agent b { width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: var(--surface); color: var(--fg-muted); text-align: center; font-size: var(--text-micro); line-height: 16px; }
 .ui-todo-detail { margin-top: 6px; font-size: var(--text-small); }
 .ui-todo-detail:only-child { margin-top: 9px; }
 .ui-todo-steps { margin: 10px 0 0 32px; }
@@ -127,7 +131,7 @@
 .ui-todo-entry .ui-todo-action { padding-inline: 14px; margin-top: 8px; font-weight: var(--weight-semibold); max-width: calc(100% - 32px); white-space: normal; height: auto; min-height: 32px; }
 .ui-todo-entry .ui-todo-action:hover:not(:disabled) { background: var(--raised); }
 .ui-todos-status { gap: 6px; margin-top: 22px; }
-.ui-todos-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--track-strong); }
+.ui-todos-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--track-strong); }
 .ui-todos-status[data-state=waiting]::before { background: var(--warning); }
 .ui-todos-status[data-state=running]::before { background: var(--todo-running); }
 .ui-todos-status[data-state=done]::before { background: var(--success); }

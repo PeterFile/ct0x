@@ -73,8 +73,8 @@ function ActionButton({ action, kind, size, reduce }: { action: EmptyStateAction
     kind === "primary"
       ? "bg-[image:var(--grad-primary)] text-[var(--inverse-fg)] shadow-[var(--shadow-btn-primary)] hover:before:bg-[var(--inverse-fg)]"
       : "bg-surface text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 hover:before:bg-fg";
-  const box = `relative isolate inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-normal wrap-anywhere text-center font-medium before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity aria-busy:cursor-progress [&_svg]:size-4 ${
-    size === "sm" ? "min-h-8 rounded-[16px] px-3 py-1.5 text-[13px] leading-[18px]" : "min-h-9 rounded-[18px] px-3.5 py-2 text-[14px] leading-5"
+  const box = `relative isolate inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-normal wrap-anywhere rounded-full text-center font-medium before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity aria-busy:cursor-progress [&_svg]:size-4 ${
+    size === "sm" ? "min-h-8 px-3 py-1.5 text-[13px] leading-[18px]" : "min-h-9 px-3.5 py-2 text-[14px] leading-5"
   } ${look} ${focusRing}`;
   const body = (
     <>
