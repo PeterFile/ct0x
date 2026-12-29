@@ -22,6 +22,84 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("自动直连只提交单独确认，显示同步地址且不开放中继，关闭后保留配对和终端权限", async () => {
+  const local = { ...privateOnly, devices: [device], terminal_control: false };
+  const address = "[2001:db8::1]:48000";
+  const opened = { ...local, public: { enabled: true, direct: address, epoch: "auto" } };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(local))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(opened))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(local));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  fireEvent.click(await screen.findByRole("button", { name: "设置公网直连" }));
+  expect(screen.getByText(/公网 IPv6/)).toHaveTextContent("允许入站连接");
+  click("使用自动直连");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText(/仅允许已配对设备/)).toHaveTextContent("同步直连地址");
+  expect(button("开启自动直连")).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /开放公网直连端口/ }));
+  expect(send).toHaveBeenCalledTimes(1);
+  click("开启自动直连");
+  expect(await screen.findByText(address)).toBeVisible();
+  expect(screen.getByText(/请先在局域网打开客户端/)).toHaveTextContent("地址变化后需重新同步");
+  expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
+  expect(screen.queryByText("引导节点")).toBeNull();
+  click("关闭公网直连");
+  await screen.findByRole("button", { name: "设置公网直连" });
+  expect(screen.queryByText(address)).toBeNull();
+  expect(button("移除 随身电脑")).toBeEnabled();
+  expect(screen.getByRole("switch", { name: "局域网访问" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
+  expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "enable_auto", acknowledge: true }, { action: "disable_public" },
+  ]);
+});
+
+it("自动直连和引导节点不共用确认，失败后不重发且允许退回手动配置", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json(privateOnly))
+    .mockResolvedValueOnce(Response.json({ error: { message: "所选接口没有公网地址" } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(privateOnly));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  fireEvent.click(await screen.findByRole("button", { name: "设置公网直连" }));
+  fireEvent.change(screen.getByLabelText("引导节点"), { target: { value: bootstrap } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /同意共享/ }));
+  click("使用自动直连");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("改用引导节点");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(button("开启公网直连")).toBeDisabled();
+  click("使用自动直连");
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("开启自动直连");
+  expect(await screen.findByText("所选接口没有公网地址")).toBeVisible();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(button("开启自动直连")).toBeDisabled();
+  click("改用引导节点");
+  expect(screen.getByLabelText("引导节点")).toHaveValue(bootstrap);
+  expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
+  expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "enable_auto", acknowledge: true });
+});
+
+it("自动直连等待恢复时不展示旧地址，刷新后只显示新地址", async () => {
+  const active = { enabled: true, direct: "203.0.113.12:48000", epoch: "auto" };
+  const waiting = { ...active, direct: "203.0.113.11:48000", error: "主机公网地址暂不可用" };
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, public: waiting }))
+    .mockResolvedValueOnce(Response.json({ ...enabled, public: active }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  const panel = await screen.findByRole("region", { name: "公网直连" });
+  expect(panel).toHaveTextContent("等待恢复");
+  expect(panel).not.toHaveTextContent(waiting.direct);
+  expect(button("关闭公网直连")).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
+  click("刷新");
+  expect(await screen.findByText(active.direct)).toBeVisible();
+  expect(panel).not.toHaveTextContent("等待恢复");
+  expect(send.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+});
+
 it("公网直连要先开启局域网，填写节点并单独确认网络信息，关闭时保留配对邀请", async () => {
   const opened = { ...enabled, ...invitation, public: { enabled: true, bootstrap, stun } };
   const issued = { ...invitation, qr: "data:image/png;base64,AA==" };

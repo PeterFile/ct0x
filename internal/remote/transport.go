@@ -140,8 +140,8 @@ func (m *Manager) serve(ln net.Listener, ca *authority, inv *invitation) *endpoi
 			if d.Leaf != digest(leaf.Raw) {
 				return errors.New("设备尚未登记或已移除")
 			}
-			if a := m.public; a != nil && a.api == e && a.grant.Relay &&
-				(d.Address == 0 || d.RelayEpoch != a.grant.Epoch) {
+			if a := m.public; a != nil && a.api == e && (a.grant.Relay || a.grant.Direct != "") &&
+				(d.Address == 0 || d.PublicEpoch != a.grant.Epoch) {
 				return errors.New("公网设置已更改，请回到局域网重新同步")
 			}
 			p.id = d.ID

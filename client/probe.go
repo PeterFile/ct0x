@@ -28,6 +28,28 @@ type meshNode interface {
 	Close() error
 }
 
+type directPeer struct {
+	address string
+	dial    func(context.Context, string, string) (net.Conn, error)
+}
+
+func (p directPeer) Dial(ctx context.Context) (net.Conn, error) {
+	return p.dial(ctx, "tcp", p.address)
+}
+
+func (p directPeer) Direct(ctx context.Context) bool {
+	return ctx.Err() == nil
+}
+
+func (p directPeer) Path(ctx context.Context) string {
+	if p.Direct(ctx) {
+		return "direct"
+	}
+	return ""
+}
+
+func (directPeer) Close() error { return nil }
+
 type publicMode struct {
 	epoch string
 	relay bool

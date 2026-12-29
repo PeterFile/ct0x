@@ -15,7 +15,7 @@ type Device = { id: string; name: string; last_seen?: string; workspace?: boolea
 type Invitation = { invitation_id: string; qr: string; expires_at: string };
 type PublicAccess = {
   enabled: boolean; restart_pending?: boolean; bootstrap?: string; stun?: string; error?: string;
-  relay?: boolean; epoch?: string;
+  relay?: boolean; epoch?: string; direct?: string;
 };
 type Status = {
   enabled: boolean;
@@ -31,6 +31,7 @@ type Status = {
 };
 type Command =
   | { action: "enable"; interface: string }
+  | { action: "enable_auto"; acknowledge: true }
   | { action: "enable_public"; bootstrap: string; stun: string; acknowledge: true }
   | { action: "allow_relay"; relay: string; epoch: string; acknowledge: true }
   | { action: "disable_relay"; epoch: string }
@@ -151,18 +152,19 @@ function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
 }
 
 function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
-  const [draft, setDraft] = useState<{ bootstrap: string; stun: string; acknowledge: boolean }>();
+  const [draft, setDraft] = useState<{ auto: boolean; bootstrap: string; stun: string; acknowledge: boolean }>();
   const bootstrap = draft?.bootstrap.trim() ?? "";
   const stun = draft?.stun.trim() ? draft.stun.split(",").map(value => value.trim()) : [];
   const validBootstrap = validNode(bootstrap);
   const validStun = stun.length <= 2 && stun.every(validEndpoint);
   const paused = config.restart_pending;
+  const waiting = config.enabled && config.direct && config.error;
   const configured = config.enabled || paused;
   return <section className="ws-stack remote-public" aria-label="公网直连">
     <div className="remote-access-row">
       <div>
         <h2>公网直连 <Badge size="sm" dot tone={paused || config.error ? "warning" : config.enabled ? "success" : "neutral"}>
-          {paused ? "已暂停" : config.enabled ? "已开启" : "已关闭"}
+          {paused ? "已暂停" : waiting ? "等待恢复" : config.enabled ? "已开启" : "已关闭"}
         </Badge></h2>
         {paused ? <p>公网直连当前未运行，下次启动时会自动尝试开启。取消后不影响局域网设置和已配对的设备。</p> :
           <p>已配对设备优先使用局域网，离开后尝试直连。网络受限时可能无法连接，不会自动使用中继。</p>}
@@ -171,15 +173,43 @@ function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
       {configured ? <Button variant="secondary" size="sm" disabled={busy}
         onClick={() => change({ action: "disable_public" })}>{paused ? "取消公网自动开启" : "关闭公网直连"}</Button> :
         !draft && <Button variant="secondary" size="sm" disabled={!canEnable}
-          onClick={() => setDraft({ bootstrap: "", stun: "", acknowledge: false })}>设置公网直连</Button>}
+          onClick={() => setDraft({ auto: false, bootstrap: "", stun: "", acknowledge: false })}>设置公网直连</Button>}
     </div>
     {config.error && <AlertBanner variant="warning" title={config.error} />}
-    {config.enabled && <>
+    {config.enabled && config.direct && !waiting && <>
+      <div>自动直连地址<code dir="ltr">{config.direct}</code></div>
+      <p>请先在局域网打开客户端同步地址。地址变化后需重新同步。要改用引导节点或自管中继，请先关闭公网直连。</p>
+    </>}
+    {config.enabled && !config.direct && config.bootstrap && <>
       <div>引导节点<code dir="ltr">{config.bootstrap}</code></div>
       {config.stun && <div>自管 STUN<code dir="ltr">{config.stun}</code></div>}
+      <p>开启或更换节点后，请让已配对设备回到局域网更新配置。更换引导节点需先关闭公网直连。</p>
     </>}
-    {(config.enabled || draft) && <p>开启或更换节点后，请让已配对设备回到局域网更新配置。更换引导节点需先关闭公网直连。</p>}
-    {draft && <>
+    {draft && <div className="remote-access-row">
+      <div>
+        <h3>自动直连 <Badge size="sm" tone="accent">推荐</Badge></h3>
+        <p>无需填写节点。所选网络接口需有公网 IPv6 或直接分配的公网 IPv4，路由器和防火墙需允许入站连接。</p>
+      </div>
+      <Button size="sm" variant={draft.auto ? "secondary" : "primary"} disabled={!canEnable}
+        onClick={() => setDraft({ ...draft, auto: !draft.auto, acknowledge: false })}>
+        {draft.auto ? "改用引导节点" : "使用自动直连"}
+      </Button>
+    </div>}
+    {draft?.auto && <>
+      <p>主机只在所选接口开放一个公网端口，仅允许已配对设备通过证书验证后访问。离开局域网前，请先打开客户端同步直连地址。</p>
+      <label className="remote-access-match"><input type="checkbox" checked={draft.acknowledge} disabled={!canEnable}
+        onChange={event => setDraft({ ...draft, acknowledge: event.currentTarget.checked })} />我同意在所选接口开放公网直连端口</label>
+      <div className="button-row">
+        <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
+        <Button disabled={!canEnable || !draft.acknowledge} onClick={() => {
+          setDraft({ ...draft, acknowledge: false });
+          change({ action: "enable_auto", acknowledge: true });
+        }}>开启自动直连</Button>
+      </div>
+    </>}
+    {draft && !draft.auto && <>
+      <h3>手动配置 EasyTier</h3>
+      <p>开启或更换节点后，请让已配对设备回到局域网更新配置。</p>
       <Input label="引导节点" placeholder="tcp://公网IPv4:端口" value={draft.bootstrap} autoComplete="off" autoCapitalize="none"
         spellCheck={false} disabled={!canEnable} onValueChange={value => setDraft({ ...draft, bootstrap: value, acknowledge: false })}
         error={draft.acknowledge && !validBootstrap ? "请按 tcp://公网IPv4:端口 填写引导节点。" : undefined} />
@@ -207,7 +237,7 @@ function PublicConnection(props: PublicProps) {
   if (config.relay && (enabled || config.restart_pending)) return <RelayConnection {...props} />;
   return <>
     <DirectConnection {...props} />
-    {enabled && config.epoch?.trim() && <RelayConnection key={config.epoch} {...props} />}
+    {enabled && !config.direct && config.bootstrap && config.epoch?.trim() && <RelayConnection key={config.epoch} {...props} />}
   </>;
 }
 
@@ -357,7 +387,7 @@ export function RemoteAccess() {
               onClick={() => change({ action: "invite" })}>添加设备</Button>
           </>}
         </section>}
-        {status.public && <PublicConnection key={status.public.enabled || status.public.restart_pending ? "configured" : status.enabled ? "setup" : "disabled"}
+        {status.public && <PublicConnection key={status.public.enabled || status.public.restart_pending ? "configured" : status.enabled ? "setup-" + status.interface : "disabled"}
           config={status.public}
           busy={busy} canEnable={status.enabled && !waiting && !locked} change={change} />}
         <section className="ws-stack" aria-label="已配对设备">

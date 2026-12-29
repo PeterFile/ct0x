@@ -26,9 +26,10 @@ import (
 )
 
 type network struct {
-	valid    func(string) bool
-	discover func(context.Context, []byte) ([]string, error)
-	open     func(context.Context, mesh.Grant) (meshNode, error)
+	valid      func(string) bool
+	discover   func(context.Context, []byte) ([]string, error)
+	open       func(context.Context, mesh.Grant) (meshNode, error)
+	dialDirect func(context.Context, string, string) (net.Conn, error)
 }
 
 type invitation struct {

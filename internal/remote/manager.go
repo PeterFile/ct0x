@@ -30,9 +30,9 @@ type device struct {
 
 type record struct {
 	device
-	Leaf       string `json:"leaf"`
-	Address    uint8  `json:"address,omitempty"`
-	RelayEpoch string `json:"relay_epoch,omitempty"`
+	Leaf        string `json:"leaf"`
+	Address     uint8  `json:"address,omitempty"`
+	PublicEpoch string `json:"relay_epoch,omitempty"`
 }
 
 type registry struct {
@@ -45,6 +45,7 @@ type registry struct {
 }
 
 type network struct {
+	addresses  func(lan.Interface) []netip.Addr
 	interfaces func() ([]lan.Interface, error)
 	listen     func(lan.Interface, uint16) (net.Listener, error)
 	advertise  func(lan.Interface, string, []byte) (io.Closer, error)
@@ -90,7 +91,7 @@ var (
 )
 
 func New(dataDir string, business http.Handler) *Manager {
-	return open(dataDir, business, network{lan.Interfaces, lan.ListenPort, lan.Advertise, listenDirect})
+	return open(dataDir, business, network{addresses: interfaceAddresses, interfaces: lan.Interfaces, listen: lan.ListenPort, advertise: lan.Advertise, direct: listenDirect})
 }
 
 func open(dataDir string, business http.Handler, n network) *Manager {
@@ -225,9 +226,6 @@ func (m *Manager) watch() {
 		if m.monitor != timer {
 			return
 		}
-		if p := m.public; p != nil && p.api == nil && p.pending == nil {
-			m.startPublic()
-		}
 		if m.host != nil {
 			links, err := m.network.interfaces()
 			if err != nil || !slices.Contains(links, m.host.iface) {
@@ -237,6 +235,7 @@ func (m *Manager) watch() {
 		if m.host == nil {
 			m.problem = m.enable(m.state.Interface)
 		}
+		m.refreshPublic()
 		timer.Reset(interval)
 	})
 	m.monitor = timer
@@ -319,6 +318,7 @@ func (m *Manager) status() status {
 		s.Public.Enabled = true
 		s.Public.Epoch = p.grant.Epoch
 		s.Public.Relay = p.grant.Relay
+		s.Public.Direct = p.grant.Direct
 		s.Public.Bootstrap = p.grant.Bootstrap
 		s.Public.STUN = p.grant.STUN
 	} else if s.Public.RestartPending {
@@ -386,6 +386,13 @@ func decodeCommand(w http.ResponseWriter, r *http.Request, c *command) error {
 	if end, err := dec.Token(); err != nil || end != json.Delim('}') || dec.Decode(new(any)) != io.EOF {
 		return errCommand
 	}
+	if c.Action == "enable_auto" {
+		for key := range seen {
+			if key != "action" && key != "acknowledge" {
+				return errCommand
+			}
+		}
+	}
 	if c.Action == "allow_relay" || c.Action == "disable_relay" {
 		if seen["bootstrap"] || seen["stun"] || seen["interface"] || seen["id"] || seen["invitation_id"] ||
 			c.Action == "disable_relay" && (seen["acknowledge"] || seen["relay"]) {
@@ -412,6 +419,8 @@ func (m *Manager) manage(c command) (any, error) {
 		m.stop()
 		m.problem = m.saveDisabled(true)
 		return nil, m.problem
+	case "enable_auto":
+		return nil, m.enableAutomatic(c)
 	case "enable_public":
 		return nil, m.enablePublic(c)
 	case "allow_relay", "disable_relay":

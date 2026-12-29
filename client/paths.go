@@ -249,6 +249,16 @@ func (w *pathWatch) publish(e endpoint, grant mesh.Grant, issue error) {
 }
 
 func (w *pathWatch) open(grant mesh.Grant) (meshNode, error) {
+	if grant.Direct != "" {
+		if !validGrant(grant) {
+			return nil, grantFailure
+		}
+		dial := w.links.dialDirect
+		if dial == nil {
+			dial = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
+		}
+		return directPeer{address: grant.Direct, dial: dial}, nil
+	}
 	ctx, cancel := context.WithTimeout(w.ctx, 40*time.Second)
 	defer cancel()
 	if w.links.open != nil {
