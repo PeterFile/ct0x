@@ -1,4 +1,4 @@
-import { getAnswerPath, type Write } from "../../api/client";
+import { getAnswerPath, isTerminalWrite, type Write } from "../../api/client";
 import { confirmedAnswer, inQuestionChat, sameAnswerSource, sameDirectOrigin, validDirectAnswer } from "../../api/answers";
 import { branchesPath, directPath, validDirectWrite } from "../../api/directChats";
 import { isPublicationAction, publicationActions } from "../../api/publication";
@@ -49,7 +49,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const kind = segments[0] === "skill-imports" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
   const stopTask = last === "cancel" && segments[4] === "tasks" && segments.length === 7;
   const sync = last === "sync" && segments[4] === "worktree";
-  const resource = stopTask ? "停止任务" : sync ? "同步工作树" : kind ? resources[kind] : "工作台写入";
+  const resource = isTerminalWrite(write) ? "终端" : stopTask ? "停止任务" : sync ? "同步工作树" : kind ? resources[kind] : "工作台写入";
   const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
   const field = (name: string) => typeof input[name] === "string" ? input[name] : "";
   const answer = input as unknown as AnswerInput;
@@ -110,7 +110,11 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "quick-channels") {
+  if (isTerminalWrite(write)) {
+    action = last === "cancel" ? "取消运行" : last === "reconcile" ? "核对退出状态" : "启动";
+    summary = segments[5] ? "运行 " + decode(segments[5]) : "终端程序 " + field("provider_id");
+    warning = "仅按原请求查询回执，不会重新启动或向终端发送命令。";
+  } else if (kind === "quick-channels") {
     action = "创建新频道";
     if (Array.isArray(input.bot_ids)) scope = "群聊成员　" + input.bot_ids.join("、");
   } else if (pin) {

@@ -26,6 +26,13 @@ async page => {
     if (issue) throw Error(name + " " + issue);
   };
   const create = async title => {
+    const views = page.getByRole("group", { name: "会话导航" });
+    await button("会话", views).press("ArrowRight");
+    const bots = button("Bot", views);
+    if (!await bots.evaluate(node => node === document.activeElement && node.getAttribute("aria-pressed") === "false")) {
+      throw Error("方向键应只移动焦点");
+    }
+    await page.keyboard.press("Enter");
     await button("新建私聊").click();
     const modal = dialog("新建私聊");
     await button("林星", modal).click();

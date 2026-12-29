@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 const terminalEvent domain.EventType = "terminal"
@@ -67,7 +68,7 @@ func (s *Service) TerminalFrame(ctx context.Context, scope domain.Scope, id doma
 	return frame, notify, nil
 }
 
-func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in domain.TerminalStart, m domain.Mutation) (domain.TerminalRun, error) {
+func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in domain.TerminalStart, proof domain.TerminalProof, m domain.Mutation) (domain.TerminalRun, error) {
 	if in.ProviderID == "" || !in.TerminalSize.Valid() {
 		return domain.TerminalRun{}, domain.Invalid
 	}
@@ -87,6 +88,12 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 	defer s.terminalMu.Unlock()
 	s.executionAdmission.Lock()
 	defer s.executionAdmission.Unlock()
+	window := terminalWindow{device: remote.DeviceID(ctx), id: proof.WindowID}
+	permit, ok := s.terminalStarts[window]
+	if !ok || permit.scope != scope || permit.id != proof.StreamID || proof.Generation != 1 || !s.terminalEnabled(ctx) || !time.Now().Before(permit.expires) {
+		return domain.TerminalRun{}, domain.Forbidden
+	}
+	delete(s.terminalStarts, window)
 	var created bool
 	run, err := guardedMutation(ctx, s, "start_terminal", domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction) error {
 		return validateTerminalScope(tx, scope)
@@ -119,6 +126,9 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 	}
 	runCtx, cancel := context.WithCancel(s.runtime)
 	live := &terminalRuntime{notify: make(chan struct{}), cancelOpening: cancel}
+	live.control.Lock()
+	live.setOwner(&terminalViewer{window: window})
+	live.control.Unlock()
 	s.terminals[run.ID] = live
 	s.wg.Go(func() {
 		defer cancel()
@@ -168,7 +178,16 @@ func validTerminalLease(lease domain.TerminalLease) bool {
 }
 
 func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDriver, run domain.TerminalRun, start domain.TerminalStart, live *terminalRuntime) {
-	defer s.retainTerminal(run.ID, live)
+	settled := false
+	defer func() {
+		live.mu.Lock()
+		live.process, live.cancelOpening = nil, nil
+		live.signalLocked()
+		live.mu.Unlock()
+		if settled {
+			s.retainTerminal(run.ID)
+		}
+	}()
 	disconnected := make(chan struct{}, 1)
 	process, err := driver.OpenTerminal(ctx, start, domain.TerminalCallbacks{
 		Bind: func(lease domain.TerminalLease) error {
@@ -196,7 +215,7 @@ func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDri
 		},
 	})
 	if err != nil || process == nil {
-		s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
+		settled = s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
 			switch {
 			case current.Lease.Bound():
 				current.State, current.Reason = domain.TerminalUnknown, "终端启动结果未知，等待执行对账"
@@ -250,7 +269,7 @@ func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDri
 	if !stopCancel() {
 		<-shutdownSignal
 	}
-	s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
+	settled = s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
 		settleTerminal(current, exit)
 	})
 }
@@ -292,7 +311,7 @@ func (s *Service) updateTerminal(ctx context.Context, run domain.TerminalRun, li
 	return err
 }
 
-func (s *Service) recordTerminal(ctx context.Context, run domain.TerminalRun, live *terminalRuntime, change func(*domain.TerminalRun)) {
+func (s *Service) recordTerminal(ctx context.Context, run domain.TerminalRun, live *terminalRuntime, change func(*domain.TerminalRun)) (settled bool) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := s.updateTerminal(writeCtx, run, live, func(current *domain.TerminalRun) (bool, error) {
@@ -301,10 +320,13 @@ func (s *Service) recordTerminal(ctx context.Context, run domain.TerminalRun, li
 		}
 		prior := *current
 		change(current)
+		settled = !current.State.Active()
 		return *current != prior, nil
 	}); err != nil {
 		slog.Error("保存终端运行状态失败", "terminal_id", run.ID, "error", err)
+		return false
 	}
+	return settled
 }
 
 func saveTerminal(tx domain.Transaction, events *[]domain.Event, run *domain.TerminalRun, prior domain.TerminalRun) error {
@@ -316,11 +338,7 @@ func saveTerminal(tx domain.Transaction, events *[]domain.Event, run *domain.Ter
 	return nil
 }
 
-func (s *Service) retainTerminal(id domain.ID, live *terminalRuntime) {
-	live.mu.Lock()
-	live.process, live.cancelOpening = nil, nil
-	live.signalLocked()
-	live.mu.Unlock()
+func (s *Service) retainTerminal(id domain.ID) {
 	s.terminalMu.Lock()
 	defer s.terminalMu.Unlock()
 	s.finishedTerminals = append(s.finishedTerminals, id)
@@ -336,15 +354,23 @@ func signalTerminalCancellation(ctx context.Context, live *terminalRuntime) erro
 	return live.cancel(signalCtx)
 }
 
-func (s *Service) CancelTerminal(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.TerminalRun, error) {
+func (s *Service) CancelTerminal(ctx context.Context, scope domain.Scope, id domain.ID, proof domain.TerminalProof, m domain.Mutation) (domain.TerminalRun, error) {
 	live := s.terminalLive(id)
-	if live != nil {
-		live.control.Lock()
-		defer live.control.Unlock()
+	if live == nil {
+		return domain.TerminalRun{}, domain.PreconditionFailed
 	}
+	live.control.Lock()
+	defer live.control.Unlock()
 	var changed bool
 	run, err := guardedMutation(ctx, s, "cancel_terminal:"+string(id), domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction) error {
-		return validateTerminalScope(tx, scope)
+		if err := requireActiveScope(tx, scope); err != nil {
+			return err
+		}
+		current, err := tx.Terminal(scope, id)
+		if err != nil {
+			return err
+		}
+		return s.checkOwner(ctx, live, current, proof)
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.TerminalRun, error) {
 		run, err := tx.Terminal(scope, id)
 		if err != nil {
@@ -353,8 +379,8 @@ func (s *Service) CancelTerminal(ctx context.Context, scope domain.Scope, id dom
 		if run.State == domain.TerminalCancelRequested {
 			return run, nil
 		}
-		if live == nil || (run.State != domain.TerminalStarting && run.State != domain.TerminalRunning &&
-			(run.State != domain.TerminalUnknown || live.getProcess() == nil)) {
+		if run.State != domain.TerminalStarting && run.State != domain.TerminalRunning &&
+			(run.State != domain.TerminalUnknown || live.getProcess() == nil) {
 			return domain.TerminalRun{}, domain.PreconditionFailed
 		}
 		prior := run
@@ -378,15 +404,32 @@ func (s *Service) CancelTerminal(ctx context.Context, scope domain.Scope, id dom
 	return run, err
 }
 
-func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.TerminalRun, error) {
-	prior, err := s.terminal(ctx, scope, id)
+func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id domain.ID, proof domain.TerminalProof, m domain.Mutation) (domain.TerminalRun, error) {
+	if remote.DeviceID(ctx) != "" {
+		return domain.TerminalRun{}, domain.Forbidden
+	}
+	live := s.terminalLive(id)
+	if live == nil {
+		return domain.TerminalRun{}, domain.PreconditionFailed
+	}
+	settled := false
+	live.control.Lock()
+	defer func() {
+		live.control.Unlock()
+		if settled {
+			s.retainTerminal(id)
+		}
+	}()
+	prior, err := s.activeTerminal(ctx, scope, id)
 	if err != nil {
+		return domain.TerminalRun{}, err
+	}
+	if err := s.checkOwner(ctx, live, prior, proof); err != nil {
 		return domain.TerminalRun{}, err
 	}
 	var observed domain.ProcessState
 	var inspectErr error
-	live := s.terminalLive(id)
-	if (live == nil || !live.ownsExecution()) && prior.Lease.Bound() &&
+	if !live.ownsExecution() && prior.Lease.Bound() &&
 		(prior.State == domain.TerminalUnknown || prior.State == domain.TerminalCancelRequested) {
 		node, err := s.scopedExecutionNode(ctx, prior.ProjectID)
 		if err != nil {
@@ -407,6 +450,9 @@ func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id 
 		if err != nil {
 			return current, err
 		}
+		if err := s.checkOwner(ctx, live, current, proof); err != nil {
+			return domain.TerminalRun{}, err
+		}
 		if observed != domain.ProcessAbsent || current.State != prior.State || current.Lease != prior.Lease {
 			return domain.TerminalRun{}, domain.PreconditionFailed
 		}
@@ -421,23 +467,22 @@ func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id 
 		changed = true
 		return current, nil
 	})
-	if err == nil && changed {
-		if live := s.terminalLive(id); live != nil {
-			live.signal()
-		}
+	settled = err == nil && changed
+	if settled {
+		live.setOwner(nil)
 	}
 	return run, err
 }
 
-func (s *Service) TerminalInput(ctx context.Context, scope domain.Scope, id domain.ID, input domain.TerminalInput) error {
+func (s *Service) TerminalInput(ctx context.Context, scope domain.Scope, id domain.ID, input domain.TerminalInput, proof domain.TerminalProof) error {
 	if input.Sequence == 0 || len(input.Data) == 0 || len(input.Data) > terminalChunkSize {
 		return domain.Invalid
 	}
-	return s.controlTerminal(ctx, scope, id, func(live *terminalRuntime, process domain.TerminalProcess) error {
+	return s.controlTerminal(ctx, scope, id, proof, func(live *terminalRuntime, process domain.TerminalProcess) error {
 		digest := sha256.Sum256(input.Data)
 		live.mu.Lock()
 		prior := live.lastInput
-		if input.Sequence == prior && digest == live.inputHash {
+		if input.Sequence == prior && proof.Generation == live.inputGeneration && digest == live.inputHash {
 			live.mu.Unlock()
 			return live.inputErr
 		}
@@ -445,7 +490,7 @@ func (s *Service) TerminalInput(ctx context.Context, scope domain.Scope, id doma
 			live.mu.Unlock()
 			return domain.Conflict
 		}
-		live.lastInput, live.inputHash = input.Sequence, digest
+		live.lastInput, live.inputHash, live.inputGeneration = input.Sequence, digest, proof.Generation
 		live.signalLocked()
 		live.mu.Unlock()
 		live.inputErr = process.Input(ctx, input.Data)
@@ -453,22 +498,22 @@ func (s *Service) TerminalInput(ctx context.Context, scope domain.Scope, id doma
 	})
 }
 
-func (s *Service) ResizeTerminal(ctx context.Context, scope domain.Scope, id domain.ID, size domain.TerminalSize) error {
+func (s *Service) ResizeTerminal(ctx context.Context, scope domain.Scope, id domain.ID, size domain.TerminalSize, proof domain.TerminalProof) error {
 	if !size.Valid() {
 		return domain.Invalid
 	}
-	return s.controlTerminal(ctx, scope, id, func(_ *terminalRuntime, process domain.TerminalProcess) error {
+	return s.controlTerminal(ctx, scope, id, proof, func(_ *terminalRuntime, process domain.TerminalProcess) error {
 		return process.Resize(ctx, size)
 	})
 }
 
-func (s *Service) controlTerminal(ctx context.Context, scope domain.Scope, id domain.ID, command func(*terminalRuntime, domain.TerminalProcess) error) error {
+func (s *Service) controlTerminal(ctx context.Context, scope domain.Scope, id domain.ID, proof domain.TerminalProof, command func(*terminalRuntime, domain.TerminalProcess) error) error {
 	live := s.terminalLive(id)
 	if live != nil {
 		live.control.Lock()
 		defer live.control.Unlock()
 	}
-	run, err := s.terminal(ctx, scope, id)
+	run, err := s.activeTerminal(ctx, scope, id)
 	if err != nil {
 		return err
 	}
@@ -478,6 +523,9 @@ func (s *Service) controlTerminal(ctx context.Context, scope domain.Scope, id do
 	process := live.controlProcess()
 	if process == nil {
 		return domain.PreconditionFailed
+	}
+	if err := s.checkOwner(ctx, live, run, proof); err != nil {
+		return err
 	}
 	return command(live, process)
 }

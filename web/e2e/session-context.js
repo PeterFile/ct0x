@@ -19,7 +19,7 @@ async page => {
   await button("频道侧栏").click();
   const detail = page.waitForResponse(r => r.request().method() === "GET" && /\/sessions\/[^/]+\/context$/.test(new URL(r.url()).pathname));
   const ledger = page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage");
-  await button("会话").click();
+  await page.getByRole("navigation", { name: "频道侧栏" }).getByRole("button", { name: "会话", exact: true }).click();
   const data = await (await detail).json();
   if (data.window?.latest_tokens !== 13000 || data.items?.[0]?.before?.latest_tokens !== 42000 || data.items[0].first_after?.latest_tokens !== 13000) {
     throw new Error("窗口和压缩记录与运行回执不符");

@@ -10,9 +10,9 @@ import (
 func (s *Service) ReadReceipt(ctx context.Context, q domain.ReceiptQuery, m domain.Mutation) (json.RawMessage, error) {
 	op, id := q.Operation, q.TargetID
 	switch q.Operation {
-	case messageRouteOperation, "create_task":
+	case messageRouteOperation, "create_task", "start_terminal":
 		id = q.ChannelID
-	case "start_attempt", "pause_task", "resume_task", "cancel_task":
+	case "start_attempt", "pause_task", "resume_task", "cancel_task", "cancel_terminal", "reconcile_terminal":
 		if q.TargetID == "" {
 			return nil, domain.Invalid
 		}
@@ -102,6 +102,14 @@ func (s *Service) checkReceipt(r domain.Reader, q domain.ReceiptQuery, result js
 		return s.checkAnswerReceipt(r, q, result)
 	default:
 		if err := requireActiveScope(r, q.Scope); err != nil {
+			return err
+		}
+		if q.Operation == "cancel_terminal" || q.Operation == "start_terminal" || q.Operation == "reconcile_terminal" {
+			var run domain.TerminalRun
+			if json.Unmarshal(result, &run) != nil || run.Scope != q.Scope || run.ID == "" || q.TargetID != "" && q.TargetID != run.ID {
+				return domain.PreconditionFailed
+			}
+			_, err := r.Terminal(q.Scope, run.ID)
 			return err
 		}
 		if q.TargetID != "" {

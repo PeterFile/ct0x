@@ -17,6 +17,7 @@ type PublicAccess = { enabled: boolean; restart_pending?: boolean; bootstrap?: s
 type Status = {
   enabled: boolean;
   public?: PublicAccess;
+  terminal_control?: boolean;
   interface: string;
   interfaces: { name: string; address: string }[];
   devices: Device[];
@@ -29,7 +30,7 @@ type Command =
   | { action: "enable"; interface: string }
   | { action: "enable_public"; bootstrap: string; stun: string; acknowledge: true }
   | { action: "disable_public" }
-  | { action: "disable" | "invite" }
+  | { action: "disable" | "invite" | "allow_terminal" | "deny_terminal" }
   | { action: "cancel"; invitation_id: string }
   | { action: "approve" | "approve_workspace" | "reject"; invitation_id: string; id: string }
   | { action: "remove"; id: string };
@@ -56,7 +57,7 @@ function ConfirmDevice({ device, disabled, decide }: {
     <h2>确认配对 · <bdi>{device.name}</bdi></h2>
     <p>请核对另一台设备上显示的名称和完整公钥指纹。同名设备也可能来自他人。</p>
     <code dir="ltr">{device.id}</code>
-    <p>只读设备可查看会话和运行状态。允许操作工作区后，设备还可发送消息、上传附件、查看变更、管理任务和批准单次命令。任务和消息可能使用主机的模型额度。</p>
+    <p>只读设备可查看会话和运行状态。允许操作工作区后，设备还可发送消息、上传附件、查看变更、管理任务和批准单次命令。任务和消息可能使用主机的模型额度。获准操作工作区的设备还能查看终端输出。主机另行开启远程控制后，接管终端的设备可以在主机上执行命令。</p>
     <label className="remote-access-match"><input type="checkbox" checked={matched} disabled={disabled}
       onChange={event => setMatched(event.currentTarget.checked)} />两端名称和指纹一致</label>
     <div className="button-row">
@@ -209,9 +210,7 @@ export function RemoteAccess() {
           throw new Error("二维码无效，请取消邀请后重新添加。");
         }
         setInvitation(next);
-      } else if (command.action !== "remove" && command.action !== "enable_public" && command.action !== "disable_public") {
-        setInvitation(undefined);
-      }
+      } else if ("invitation_id" in command || command.action === "disable") setInvitation(undefined);
     } catch (error) {
       setFailure(error instanceof Error && !(error instanceof TypeError || error instanceof SyntaxError) ?
         error.message : "操作结果未知，请核对主机状态。");
@@ -241,11 +240,20 @@ export function RemoteAccess() {
             <h2>局域网访问 <Badge size="sm" dot tone={waiting ? "warning" : status.enabled ? "success" : "neutral"}>
               {waiting ? "等待恢复" : status.enabled ? "已开启" : "已关闭"}
             </Badge></h2>
-            <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。远程终端已关闭。</p>
+            <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。</p>
             {status.enabled && <p>关闭后将同时关闭公网直连，断开所有远程连接，保留已配对的设备。</p>}
           </div>
           <Switch aria-label="局域网访问" checked={status.enabled} disabled={busy || !status.enabled && (!ready || !!readError)}
             onCheckedChange={on => change(on ? { action: "enable", interface: network } : { action: "disable" })} />
+        </div>
+        <div className="remote-access-row">
+          <div>
+            <h2>允许远程控制终端</h2>
+            <p>默认仅可旁观。开启后，获准操作工作区的设备可以主动接管终端，在主机上输入并执行命令。关闭会立即收回远程控制，已启动的程序继续运行。主机重启后需重新开启。</p>
+          </div>
+          <Switch aria-label="允许远程控制终端" checked={status.terminal_control === true}
+            disabled={busy || !status.terminal_control && (!status.enabled || locked || waiting || status.terminal_control === undefined)}
+            onCheckedChange={on => change({ action: on ? "allow_terminal" : "deny_terminal" })} />
         </div>
         {!status.enabled && status.interface && <Button variant="secondary" disabled={busy}
           onClick={() => change({ action: "disable" })}>取消重启后自动开启</Button>}

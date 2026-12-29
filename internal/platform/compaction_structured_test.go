@@ -319,7 +319,7 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if _, err := f.s.CompactSession(f.ctx, otherScope, other.SessionID, key("overlap across sessions")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("cross-session compaction exceeded global capacity: %v", err)
 	}
-	if _, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), key("terminal while compacting")); !errors.Is(err, domain.Unavailable) {
+	if _, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), prepareTerminal(t, f.s, f.scope, "main"), key("terminal while compacting")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("terminal started while compaction owned the only slot: %v", err)
 	}
 	queued := runtimeFixtureSend(t, f, otherScope, domain.MessageInput{Content: "压缩期间排队",
@@ -342,7 +342,7 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if calls.Load() != 1 || successor.CompactionSummaryJSON == "" {
 		t.Fatalf("expected one successful durable summary, calls=%d", calls.Load())
 	}
-	terminal, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), key("terminal after compaction"))
+	terminal, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), prepareTerminal(t, f.s, f.scope, "main"), key("terminal after compaction"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,8 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 		}
 	}
 	assertCapacityHeld(domain.TerminalRunning)
-	if _, err := f.s.CancelTerminal(f.ctx, f.scope, terminal.ID, key("request terminal cancellation")); err != nil {
+	_, proof := watchTerminal(t, t.Context(), f.s, f.scope, terminal.ID, "main")
+	if _, err := f.s.CancelTerminal(f.ctx, f.scope, terminal.ID, proof, key("request terminal cancellation")); err != nil {
 		t.Fatal(err)
 	}
 	terminalReceive(t, handle.cancels)

@@ -279,7 +279,9 @@ it("关联项目删除后保留撤回问题的文字和已答历史，隐藏旧�
 });
 
 async function chooseBot() {
-  fireEvent.click(await screen.findByRole("button", { name: "新建私聊" }));
+  const views = within(await screen.findByRole("group", { name: "会话导航" }));
+  fireEvent.click(views.getByRole("button", { name: "Bot" }));
+  fireEvent.click(button("新建私聊"));
   const dialog = within(screen.getByRole("dialog", { name: "新建私聊" }));
   fireEvent.click(await dialog.findByRole("button", { name: bot.name }));
   return dialog;
@@ -323,6 +325,7 @@ it("私聊名称组合输入期间不退出，创建成功立即跳转，退场�
 it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送和浏览器历史彼此独立", async () => {
   const { writes, reads } = setup();
   const view = render(<App />);
+  fireEvent.click(button("最近会话"));
   const first = await chooseBot();
   expect(first.getByRole("combobox", { name: "关联项目" })).toHaveValue("");
   expect(first.getByRole("textbox", { name: "私聊名称" })).toHaveFocus();
@@ -330,6 +333,10 @@ it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送�
   await screen.findByRole("heading", { name: bot.name });
   expect(location.hash).toBe("#aw?direct=" + a);
   expect(screen.getByText("林青 · 未关联项目")).toBeVisible();
+  expect(button("会话")).toHaveAttribute("aria-pressed", "true");
+  expect(button("最近会话")).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByRole("button", { name: "私聊 林青" })).toHaveAttribute("aria-current", "page");
+  expect(input()).toHaveAttribute("placeholder", "给 林青 发消息");
   expect(screen.queryByRole("navigation", { name: "频道工具" })).toBeNull();
   expect(screen.queryByRole("button", { name: /引用文件、任务/ })).toBeNull();
   type("@同事");
@@ -559,14 +566,16 @@ it("新建回执丢失后列表先更新，原名称和请求标识仍用于重�
   fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
   expect(await dialog.findByRole("alert")).toHaveTextContent("写入结果未知");
   Events.change(a);
-  await screen.findByRole("button", { name: "私聊 林青" });
-  expect(dialog.getByRole("textbox", { name: "私聊名称" })).toHaveValue("林青");
+  const title = dialog.getByRole("textbox", { name: "私聊名称" });
+  await waitFor(() => expect(title).toHaveAttribute("placeholder", "林青 2"));
+  expect(title).toHaveValue("林青");
   options.offline = false;
   fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建私聊" })).toBeNull());
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(chats).toHaveLength(1);
+  expect(await screen.findByRole("button", { name: "私聊 林青" })).toHaveAttribute("aria-current", "page");
   expect(location.hash).toBe("#aw?direct=" + a);
 });
 

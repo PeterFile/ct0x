@@ -59,10 +59,10 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
-const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
 const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
-const sidebarPanels = ["tasks", "members", "sessions", "changes", "experiences", "skills"] as const;
+const sidebarPanels = ["tasks", "members", "sessions", "terminal", "changes", "experiences", "skills"] as const;
 type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
@@ -138,7 +138,7 @@ function subscribeCompactSearch(onChange: () => void) {
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   tasks: ["task", "turn", "decision", "delivery", "member", "provider", "policy"],
-  changes: ["turn", "task", "member"],
+  changes: ["turn", "task", "member"], terminal: ["terminal", "provider"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "direct_chat", "member", "task"],
   runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
@@ -431,7 +431,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [documentTarget, page]);
 
   useEffect(() => {
-    if (suggestions?.report && page !== "schedules") setSuggestions(undefined);
+    if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
   useEffect(() => cancelSearch, []);
@@ -894,7 +894,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const label = key === "members" ? "频道管理" : channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
@@ -1079,9 +1079,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
-    <button type="button" className="notification-button" aria-haspopup="dialog" onClick={event => setSuggestions({ trigger: event.currentTarget })}>
-      <Icon name="brain" size={15} /><span className="inbox-trigger-label">主动建议</span>
-    </button>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={`${journalHint}，${journalItem.reminder} 项`}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
@@ -1110,6 +1107,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+      openSuggestions={trigger => setSuggestions({ trigger })}
       openInspection={(report, trigger) => setSuggestions({ report, trigger })}
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
@@ -1154,9 +1152,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {!treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
         aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
-        {channel ? <h2 className="channel-name">
-          <Icon name="hash" size={16} /><span>{channel.name}</span>
-        </h2> : <h2>{project?.name ?? "项目"}</h2>}
+        {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? "项目"}</h2>}
         {scopeArchived && <Badge size="sm">已归档</Badge>}
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
@@ -1352,8 +1348,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onSchedule={grant => {
             setSuggestions(undefined);
             selectSchedule(grant);
-            setPanel(undefined);
-            setPage("schedules");
           }}
           onAccepted={() => { invalidate("task"); invalidate("message"); }}
           onLocate={({ project_id, channel_id, task_id, message_id }) => {

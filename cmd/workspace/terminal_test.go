@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,10 +68,38 @@ func TestWorkspaceRestrictedTerminal(t *testing.T) {
 	var channel domain.Channel
 	offlineHTTP(t, client, http.MethodPost, projectPath+"/channels", `{"name":"终端群"}`, "terminal-channel", http.StatusCreated, &channel)
 	path := projectPath + "/channels/" + string(channel.ID) + "/terminal-runs"
+	const launch = `{"provider_id":"local-terminal","rows":24,"cols":80}`
+	offlineHTTP(t, client, http.MethodPost, path, launch, "terminal-start", http.StatusForbidden, &struct{}{})
+	var grant domain.TerminalControl
+	offlineHTTP(t, client, http.MethodPost, path+"/control", `{"action":"prepare","window_id":"local"}`, "prepare", http.StatusOK, &grant)
+	withControl := func(req *http.Request, proof domain.TerminalControl) {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CT0X-Terminal-Window", "local")
+		req.Header.Set("X-CT0X-Terminal-Stream", proof.StreamID)
+		req.Header.Set("X-CT0X-Terminal-Generation", strconv.FormatUint(proof.Generation, 10))
+	}
+	start, err := http.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(launch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withControl(start, grant)
+	start.Header.Set("Idempotency-Key", "terminal-start")
+	res, err := client.Do(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
 	var created domain.TerminalRun
-	offlineHTTP(t, client, http.MethodPost, path, `{"provider_id":"local-terminal","rows":24,"cols":80}`, "terminal-start", http.StatusCreated, &created)
+	if res.StatusCode != http.StatusCreated || json.NewDecoder(res.Body).Decode(&created) != nil {
+		t.Fatalf("terminal start returned %d", res.StatusCode)
+	}
 	if created.ID == "" || created.State != domain.TerminalStarting || created.Lease.Bound() {
 		t.Fatalf("unexpected initial terminal result: %+v", created)
+	}
+	var receipt domain.TerminalRun
+	offlineHTTP(t, client, http.MethodPost, path+"/receipt", launch, "terminal-start", http.StatusOK, &receipt)
+	if receipt.ID != created.ID || receipt.State != created.State || receipt.Lease.Bound() {
+		t.Fatal("startup receipt did not match the original launch")
 	}
 	path += "/" + string(created.ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -79,6 +108,7 @@ func TestWorkspaceRestrictedTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("X-CT0X-Terminal-Window", "local")
 	stream, err := (&http.Client{}).Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -89,13 +119,20 @@ func TestWorkspaceRestrictedTerminal(t *testing.T) {
 	}
 	scanner := bufio.NewScanner(stream.Body)
 	var output strings.Builder
+	var owner domain.TerminalControl
 	await := func(has string, want domain.TerminalState) domain.TerminalRun {
 		t.Helper()
 		for scanner.Scan() {
 			if data, ok := strings.CutPrefix(scanner.Text(), "data: "); ok {
 				var frame domain.TerminalFrame
 				if err := json.Unmarshal([]byte(data), &frame); err != nil || frame.Run.ID != created.ID {
-					t.Fatalf("bad terminal frame %q: %v", data, err)
+					t.Fatalf("invalid terminal frame: %v", err)
+				}
+				if frame.Run.State == domain.TerminalRunning {
+					if frame.Control == nil || !frame.Control.Mine || frame.Control.StreamID == grant.StreamID {
+						t.Fatal("running terminal did not bind the launching window to this stream")
+					}
+					owner = *frame.Control
 				}
 				output.Write(frame.Data)
 				if frame.Run.State == want && strings.Contains(output.String(), has) {
@@ -116,7 +153,7 @@ func TestWorkspaceRestrictedTerminal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Content-Type", "application/json")
+		withControl(req, owner)
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)

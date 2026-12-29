@@ -587,7 +587,7 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
 });
 
-it("展开和折叠项目始终显示尾部箭头并区分悬停与选中子区样式", () => {
+it("展开和折叠项目保留键盘焦点，区分悬停与选中子区样式", () => {
   renderProjects(<ProjectTree
     projects={projects}
     channels={channels}
@@ -603,22 +603,22 @@ it("展开和折叠项目始终显示尾部箭头并区分悬停与选中子区�
   const expandedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(expandedToggle).toHaveAttribute("aria-expanded", "true");
   expect(expandedToggle).not.toHaveClass("icon-button");
-  expect(expandedToggle.lastElementChild).toHaveClass("tree-chevron");
+  expandedToggle.focus();
 
   const collapsedToggle = screen.getByRole("button", { name: "计费中心" });
   expect(collapsedToggle).toHaveAttribute("aria-expanded", "false");
   expect(collapsedToggle).not.toHaveClass("icon-button");
-  expect(collapsedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
 
   fireEvent.click(expandedToggle);
   const foldedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(foldedToggle).toHaveAttribute("aria-expanded", "false");
-  expect(foldedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
+  expect(foldedToggle).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "子区 需求讨论" })).toBeNull();
 
   fireEvent.click(foldedToggle);
   const reopenedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(reopenedToggle).toHaveAttribute("aria-expanded", "true");
-  expect(reopenedToggle.lastElementChild).toHaveClass("tree-chevron");
+  expect(reopenedToggle).toHaveFocus();
 
   const subarea = screen.getByRole("button", { name: "子区 需求讨论" });
   expect(subarea).toHaveClass("tree-subarea");
@@ -646,7 +646,7 @@ it("展开和折叠项目始终显示尾部箭头并区分悬停与选中子区�
   expect(rule(".tree-scope-row .channel-settings:hover:not(:disabled)")).toContain("background: var(--color-hover);");
 });
 
-it("频道图标与引导线落在会话行，归档保留专用图标，子区跟随父频道", () => {
+it("普通频道只显示名称，归档保留专用图标，子区跟随父频道引导线", () => {
   const mixedProjects: Project[] = [
     ...projects,
     { id: "p3", workspace_id: "w1", node_id: "n1", name: "历史项目", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
@@ -668,7 +668,7 @@ it("频道图标与引导线落在会话行，归档保留专用图标，子区�
   />);
 
   const activeChannel = screen.getByRole("button", { name: "架构评审" });
-  expect(activeChannel.querySelector("svg")).toHaveAttribute("width", "15");
+  expect(activeChannel.querySelector("svg")).toBeNull();
 
   const archivedChannel = screen.getByRole("button", { name: "旧版讨论" });
   const archivedIcon = archivedChannel.querySelector("svg");

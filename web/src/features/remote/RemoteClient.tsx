@@ -158,7 +158,7 @@ export function RemoteClient() {
             {host === current && data.path ? <Connection status={data} checking={checking || !!error} /> : <Icon name="chevronRight" size={15} />}
           </Button>)}
         </div>}
-        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务和审批。</p>
+        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。</p>
         <Input id="device-name" label="本机名称" placeholder="例如，随身平板" maxLength={64} autoComplete="off"
           value={name} disabled={!!busy} onValueChange={setName} />
         <div className="client-actions">

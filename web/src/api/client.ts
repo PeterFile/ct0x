@@ -11,13 +11,14 @@ import type {
   AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
-  ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   Bot, BotInput, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export { readStored, removeLocal, writeLocal } from "./clientState";
 
 export type RequestOptions = {
+  terminal?: TerminalProof;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   key?: string;
@@ -172,17 +173,28 @@ export function dismissWrite(key: string) {
 
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
-  const receipt = isClient && method === "POST" && path.split("?", 1)[0].endsWith("/receipt");
+  const receipt = method === "POST" && path.split("?", 1)[0].endsWith("/receipt") &&
+    (isClient || terminalWrite.test(path.slice(0, -"/receipt".length)));
   const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
-  const unknown = !isClient ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
+  const terminalAction = options.terminal && terminalWrite.exec(path)?.[2];
+  if (terminalAction && signal?.aborted) {
+    throw new ApiError(0, { code: "unavailable", message: "已失去终端控制，操作未发送。" });
+  }
+  const unknown = options.terminal ? "终端操作结果未知，请在「写入待确认」核对原请求。" :
+    !isClient ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
     "附件上传结果未知，未添加到消息。" : "写入结果未知。请在「写入待确认」核对。";
   let response: Response;
   try {
     response = await fetch(path, {
-      method, signal, mode: "same-origin", redirect: "error",
+      method, signal: terminalAction ? undefined : signal, mode: "same-origin", redirect: "error",
       referrerPolicy: method === "GET" ? undefined : "strict-origin",
       headers: {
         Accept: "application/json",
+        ...(options.terminal && {
+          "X-CT0X-Terminal-Window": options.terminal.window_id,
+          "X-CT0X-Terminal-Stream": options.terminal.stream_id,
+          "X-CT0X-Terminal-Generation": String(options.terminal.generation),
+        }),
         ...(contentType ? { "Content-Type": contentType } : {}),
         ...(key ? { "Idempotency-Key": key } : {}),
       },
@@ -199,6 +211,9 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
     throw new ApiError(response.status, envelope?.error ?? { code: "internal", message: "服务未能完成请求。" });
   }
   if (response.status === 204) return undefined as T;
+  if (options.terminal && (path.endsWith("/input") || path.endsWith("/size"))) {
+    throw new ApiError(0, { code: "unavailable", message: "未确认终端操作，请核对终端。" });
+  }
   try {
     return await response.json() as T;
   } catch {
@@ -224,8 +239,8 @@ export async function uploadAttachment(path: string, file: File, key: string) {
   return attachment;
 }
 
-export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {
-  return fetchJSON<void>(path, { method, body, signal });
+export function sendTerminalControl<T = void>(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal, terminal?: TerminalProof) {
+  return fetchJSON<T>(path, { method, body, signal, terminal });
 }
 
 function checkQuickChannelReceipt(write: Write, result: unknown) {
@@ -611,6 +626,12 @@ function checkTaskCreationReceipt(write: Write, result: unknown) {
   }
 }
 
+const terminalWrite = /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/terminal-runs(?:\/([\w-]+)\/(cancel|reconcile))?$/;
+
+export function isTerminalWrite({ method, path }: Write) {
+  return method === "POST" && terminalWrite.test(path);
+}
+
 function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) {
   const { path, body, method } = write;
   if (method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) &&
@@ -641,6 +662,17 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
       throw new ApiError(0, { code: "unavailable", message: "任务状态回执与原请求不符，请在「写入待确认」核对。" });
     }
   }
+  const terminal = method === "POST" && terminalWrite.exec(path);
+  if (terminal) {
+    const run = value as TerminalRun | undefined;
+    const input = body as { provider_id?: string };
+    const action = terminal[2];
+    const valid = run && validId(run.id) && validId(run.provider_id) &&
+      path === channelPath(run) + "/terminal-runs" + (action ? "/" + run.id + "/" + action : "") &&
+      (action === "cancel" ? run.state === "cancel_requested" : action === "reconcile" ?
+        run.state === "failed" || run.state === "exited" : run.provider_id === input?.provider_id && run.state === "starting");
+    if (!valid) throw new ApiError(0, { code: "unavailable", message: "终端回执与原操作不符，请核对运行记录。" });
+  }
   checkConversationReceipt(write, value);
   checkMessageReceipt(write, value);
   checkTaskCreationReceipt(write, value);
@@ -654,6 +686,7 @@ export function unconfirmedWrites() {
 
 function remoteCommand({ method, path }: Write) {
   if (method === "PUT") return path === api + "/conversations/pin";
+  if (method === "POST" && terminalWrite.test(path)) return !path.endsWith("/reconcile");
   return method === "POST" && (path === branchesPath || path === api + "/me/inbox/read" ||
     /^\/api\/v1\/(bots\/[\w-]+\/primary-chat|me\/decisions\/[\w-]+\/answer|direct-chats\/[\w-]+\/(messages|read))$/.test(path) ||
     /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/(messages|tasks|tasks\/[\w-]+\/(attempts|pause|resume|cancel))$/.test(path));
@@ -663,7 +696,8 @@ export async function checkRemoteWrite(write: Write, signal: AbortSignal) {
   const { body, key } = write;
   const path = write.path.split("?", 1)[0];
   const original = { ...write, path };
-  if (!isClient || signal.aborted || !remoteCommand(original) || !body || typeof body !== "object" ||
+  const supported = isClient ? remoteCommand(original) : isTerminalWrite(write);
+  if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
   const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));
   if (!unchanged()) return;
@@ -733,11 +767,11 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
-  if (isClient && previous) {
+  if (previous && (isClient || isTerminalWrite(write))) {
     throw new ApiError(409, { code: "conflict", message: "写入待确认，请先核对结果。" });
   }
   const saved = updateJournal(write.key, write);
-  const send = () => fetchJSON<T>(path, { ...write, signal });
+  const send = () => fetchJSON<T>(path, { ...write, signal, terminal: options.terminal });
   const result = (saved ? saved.then(send) : send()).then(async value => {
     checkWorkspaceReceipt(write, value, !!previous);
     checkQuickChannelReceipt(write, value);

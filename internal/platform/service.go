@@ -67,6 +67,8 @@ type Service struct {
 	nativeQuestions    sync.Map
 	routeWake          chan struct{}
 	terminalMu         sync.Mutex
+	remoteTerminals    atomic.Bool
+	terminalStarts     map[terminalWindow]terminalPermit
 	terminals          map[domain.ID]*terminalRuntime
 	finishedTerminals  []domain.ID
 	lifecycle          sync.Mutex

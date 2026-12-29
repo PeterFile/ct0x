@@ -55,7 +55,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		specs, _ = drivers.DriverSpecs()
 	}
 	if terminals, ok := service.(domain.TerminalService); ok {
-		routes = append(routes, terminalRoutes(terminals)...)
+		routes = append(routes, terminalRoutes(terminals, service, false)...)
 	}
 	routes = append(routes,
 		directoryRoute(config.DataDir, config.ExecutionNodeID, specs),

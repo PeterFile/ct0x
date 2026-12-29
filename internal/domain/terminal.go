@@ -69,13 +69,31 @@ type TerminalInput struct {
 	Data     []byte `json:"data"`
 }
 
+type TerminalProof struct {
+	WindowID   string `json:"window_id"`
+	StreamID   string `json:"stream_id"`
+	Generation uint64 `json:"generation"`
+}
+
+type TerminalControl struct {
+	StreamID   string     `json:"stream_id"`
+	Generation uint64     `json:"generation"`
+	Controlled bool       `json:"controlled"`
+	CanControl bool       `json:"can_control"`
+	Mine       bool       `json:"mine"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+}
+
+type TerminalStream func(after uint64) (TerminalFrame, <-chan struct{}, error)
+
 type TerminalFrame struct {
-	Run           TerminalRun `json:"run"`
-	Offset        uint64      `json:"offset"`
-	Next          uint64      `json:"next"`
-	Gap           bool        `json:"gap,omitempty"`
-	Data          []byte      `json:"data,omitempty"`
-	InputSequence uint64      `json:"input_sequence"`
+	Control       *TerminalControl `json:"control,omitempty"`
+	Run           TerminalRun      `json:"run"`
+	Offset        uint64           `json:"offset"`
+	Next          uint64           `json:"next"`
+	Gap           bool             `json:"gap,omitempty"`
+	Data          []byte           `json:"data,omitempty"`
+	InputSequence uint64           `json:"input_sequence"`
 }
 
 type TerminalExit struct {
@@ -107,10 +125,16 @@ type TerminalDriver interface {
 
 type TerminalService interface {
 	Terminals(context.Context, Scope) ([]TerminalRun, error)
-	StartTerminal(context.Context, Scope, TerminalStart, Mutation) (TerminalRun, error)
+	PrepareTerminal(context.Context, Scope, string) (TerminalControl, error)
+	OpenTerminalStream(context.Context, Scope, ID, string) (TerminalStream, error)
+	ControlTerminal(context.Context, Scope, ID, string, TerminalProof) (TerminalControl, error)
+	RemoteTerminalControl() bool
+	SetRemoteTerminalControl(bool)
+	RevokeTerminalDevice(string)
+	StartTerminal(context.Context, Scope, TerminalStart, TerminalProof, Mutation) (TerminalRun, error)
 	TerminalFrame(context.Context, Scope, ID, uint64) (TerminalFrame, <-chan struct{}, error)
-	TerminalInput(context.Context, Scope, ID, TerminalInput) error
-	ResizeTerminal(context.Context, Scope, ID, TerminalSize) error
-	CancelTerminal(context.Context, Scope, ID, Mutation) (TerminalRun, error)
-	ReconcileTerminal(context.Context, Scope, ID, Mutation) (TerminalRun, error)
+	TerminalInput(context.Context, Scope, ID, TerminalInput, TerminalProof) error
+	ResizeTerminal(context.Context, Scope, ID, TerminalSize, TerminalProof) error
+	CancelTerminal(context.Context, Scope, ID, TerminalProof, Mutation) (TerminalRun, error)
+	ReconcileTerminal(context.Context, Scope, ID, TerminalProof, Mutation) (TerminalRun, error)
 }

@@ -214,6 +214,25 @@ it("只有核对指纹后才能授予工作区操作权限，并区分旧只读�
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "approve_workspace", id: device.id, invitation_id: "first" });
 });
 
+it("允许远控需主机单独开启，随时可关闭且保留配对", async () => {
+  const current = { ...enabled, devices: [{ ...device, workspace: true }], terminal_control: false };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(current))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...current, terminal_control: true }))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(current));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  const toggle = await screen.findByRole("switch", { name: "允许远程控制终端" });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toBeChecked());
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(screen.getByText(device.id)).toBeVisible();
+  expect(send.mock.calls.filter(([, init]) => init.method === "POST").map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "allow_terminal" }, { action: "deny_terminal" },
+  ]);
+});
+
 it("拒绝申请后关闭网络仍能查看设备，只有二次确认后才移除", async () => {
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, ...invitation, pending: device }))
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...enabled, devices: [device] }))
@@ -224,7 +243,7 @@ it("拒绝申请后关闭网络仍能查看设备，只有二次确认后才移�
   fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
   await screen.findByText("已配对设备");
   await screen.findByRole("button", { name: "添加设备" });
-  fireEvent.click(screen.getByRole("switch"));
+  fireEvent.click(screen.getByRole("switch", { name: "局域网访问" }));
   await screen.findByRole("combobox");
   click("移除 随身电脑");
   click("取消");
@@ -276,7 +295,7 @@ it("等待网络恢复时禁止发起配对，但主机可以关闭远程访问"
   render(<RemoteAccess />);
   await screen.findByText("等待恢复");
   expect(button("添加设备")).toBeDisabled();
-  fireEvent.click(screen.getByRole("switch"));
+  fireEvent.click(screen.getByRole("switch", { name: "局域网访问" }));
   await screen.findByRole("combobox");
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "disable" });
 });
