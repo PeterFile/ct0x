@@ -263,7 +263,7 @@ it("拒绝夹带凭证或多节点的中继地址，授权结果未知时只读�
   expect(screen.getByLabelText("自管中继地址")).toHaveValue(relay);
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(button("允许自管中继")).toBeDisabled();
-  expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
+  await waitFor(() => expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]));
 });
 
 it("局域网中断时显示公网故障并允许单独关闭公网", async () => {
