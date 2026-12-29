@@ -193,6 +193,9 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   }
   if (!response.ok || receipt && response.status !== 200) {
     const envelope = await response.json().catch(() => null) as ErrorResponse | null;
+    if (isClient && !readLike && response.status >= 500 && !envelope?.error) {
+      throw new ApiError(response.status, { code: "unavailable", message: unknown });
+    }
     throw new ApiError(response.status, envelope?.error ?? { code: "internal", message: "服务未能完成请求。" });
   }
   if (response.status === 204) return undefined as T;

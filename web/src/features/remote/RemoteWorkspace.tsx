@@ -16,15 +16,19 @@ import { RemoteActions } from "./RemoteActions";
 import { RemoteConversation } from "./RemoteConversation";
 import { RemoteWrites } from "./RemoteWrites";
 
-function conversations(index: ConversationIndex, projects: Pick<Project, "id" | "name">[], chats: DirectChat[]) {
-  const names = new Map(projects.map(p => [p.id, p.name]));
+type ProjectSummary = Pick<Project, "id" | "name" | "archived_at">;
+
+function conversations(index: ConversationIndex, projects: ProjectSummary[], chats: DirectChat[]) {
+  const byProject = new Map(projects.map(p => [p.id, p]));
   const direct = new Map(chats.map(chat => [chat.id, chat]));
   const rows: RemoteRow[] = [];
   for (const { pinned = false, channel, direct_chat_id } of index.items ?? []) {
     if (channel) {
       const scope = { project_id: channel.project_id, channel_id: channel.id };
-      const detail = [names.get(channel.project_id), channel.archived_at ? "已归档" : "频道"].filter(Boolean).join(" · ");
-      rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly: !!channel.archived_at });
+      const project = byProject.get(channel.project_id);
+      const readOnly = !project || !!(project.archived_at || channel.archived_at);
+      const detail = [project?.name, !project ? "项目不可用" : readOnly ? "已归档" : "频道"].filter(Boolean).join(" · ");
+      rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly });
     } else {
       const chat = direct.get(direct_chat_id);
       if (!chat) continue;
@@ -88,7 +92,7 @@ export function RemoteWorkspace({ host, onHosts, verify }: { host: string; onHos
   const channelRevision = Math.max(projectRevision, eventRevision(changes, "channel"), eventRevision(changes, "message"));
   const directRevision = Math.max(projectRevision, eventRevision(changes, "direct_chat"), eventRevision(changes, "bot"));
   const index = useQuery<ConversationIndex>(subscribed ? api + "/conversations" : "", Math.max(channelRevision, directRevision) + revision);
-  const projects = useCatalog<Pick<Project, "id" | "name">>(subscribed ? api + "/projects" : "", projectRevision + revision);
+  const projects = useCatalog<ProjectSummary>(subscribed ? api + "/projects" : "", projectRevision + revision);
   const chats = useCatalog<DirectChat>(subscribed ? directChatsPath : "", directRevision + revision);
   const data = useMemo(() => index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
     [index.data, projects.data, chats.data]);
@@ -115,7 +119,7 @@ export function RemoteWorkspace({ host, onHosts, verify }: { host: string; onHos
     <aside>
       <header>
         <h1>会话</h1>
-        <Button variant="icon" aria-label="打开 Bot 私聊" data-tip="打开 Bot 私聊" disabled={!data || !online} onClick={() => setPicker(true)}>
+        <Button variant="icon" aria-label="打开 Bot 私聊" data-tip="开私聊" disabled={!data || !online} onClick={() => setPicker(true)}>
           <Icon name="plus" size={16} />
         </Button>
         {!current && <RemoteActions changes={changes} online={online} onSelect={select} />}

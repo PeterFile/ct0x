@@ -3,7 +3,7 @@ import { api, errorText, pendingWrites, query, request, type Write } from "../..
 import { branchesPath, directPath } from "../../api/directChats";
 import { eventRevision, type useEvents } from "../../api/events";
 import { useCatalog, useQuery } from "../../api/queries";
-import type { AgentRun, BotConversation, BranchSource, DirectActivity, DirectChat, InboxChannel, Member, Message, Page } from "../../api/types";
+import type { AgentRun, BotConversation, BranchInput, BranchSource, DirectActivity, DirectChat, InboxChannel, Member, Message, Page, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
@@ -32,7 +32,21 @@ type Props = {
   notice?: string; inbox?: InboxChannel; refresh: () => void; onSelect: (path: string) => void; back: () => void;
 };
 
-function Branch({ row, bots, message, online, close, open }: Pick<Props, "row" | "bots"> & {
+function inConversation(row: RemoteRow, target?: Partial<Scope> & { direct_chat_id?: string; subarea_id?: string }) {
+  if (!target || target.subarea_id) return false;
+  return row.chat ? target.direct_chat_id === row.chat.id :
+    target.project_id === row.scope.project_id && target.channel_id === row.scope.channel_id;
+}
+
+function pendingBranch(writes: Write[], row: RemoteRow, id: string) {
+  return writes.some(write => {
+    if (write.path !== branchesPath || write.method !== "POST") return false;
+    const source = (write.body as BranchInput | undefined)?.source;
+    return source?.message_id === id && inConversation(row, source);
+  });
+}
+
+function Branch({ row, bots, message, online, writes, close, open }: Pick<Props, "row" | "bots" | "writes"> & {
   message: Message; online: boolean; close: () => void; open: (path: string) => void;
 }) {
   const dialog = useDialogExit(close);
@@ -40,12 +54,12 @@ function Branch({ row, bots, message, online, close, open }: Pick<Props, "row" |
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const disabled = !online || busy || row.readOnly || !bots.some(item => item.id === bot);
+  const disabled = !online || busy || row.readOnly || !bots.some(item => item.id === bot) || pendingBranch(writes, row, message.id);
 
   async function create() {
     if (disabled) return;
     const source: BranchSource = row.scope ? { ...row.scope, message_id: message.id } : { direct_chat_id: row.chat.id, message_id: message.id };
-    if (pendingWrites().some(write => write.path === branchesPath)) {
+    if (pendingBranch(pendingWrites(), row, message.id)) {
       setFailure("已有分支写入待确认，请先核对结果。");
       return;
     }
@@ -131,7 +145,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
   const lastRead = useRef("");
   const through = inbox?.through_message_id;
   const pin = api + "/conversations/pin";
-  const pending = writes.some(write => write.path === path + "/messages");
+  const matchesPin = (write: Write) => write.path === pin && write.method === "PUT" &&
+    inConversation(row, write.body as Partial<Scope> | undefined);
   const pinLabel = pinned ? "取消置顶" : "置顶会话";
 
   useLayoutEffect(() => { timeline.list.current?.focus({ preventScroll: true }); }, [timeline.list]);
@@ -139,15 +154,17 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     if (!online || readOnly || !timeline.reading || !inbox || !through || lastRead.current === through ||
         !feed.items.some(message => message.id === through)) return;
     const read = api + "/me/inbox/read";
-    if (writes.some(write => write.path === read)) return;
+    if (pendingWrites().some(write => write.path === read && write.method === "POST" &&
+        (write.body as ReturnType<typeof inboxReadBody> | undefined)?.channels?.some(target =>
+          target.through_message_id === through && inConversation(row, target)))) return;
     lastRead.current = through;
     void request(read, { method: "POST", body: inboxReadBody([inbox]) })
       .catch(error => setFailure("已读位置更新失败，" + errorText(error)));
-  }, [online, readOnly, inbox, through, feed.items, timeline.reading, writes]);
+  }, [online, readOnly, inbox, row, through, feed.items, timeline.reading, writes]);
 
   async function togglePin() {
     const target = chat ? { direct_chat_id: chat.id } : scope;
-    if (!online || readOnly || pendingWrites().some(write => write.path === pin)) return;
+    if (!online || readOnly || pendingWrites().some(matchesPin)) return;
     setFailure("");
     try {
       await request(pin, { method: "PUT", body: { ...target, pinned: !pinned } });
@@ -159,9 +176,9 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
 
   return <section className="client-reader" aria-label={row.title}>
     <header>
-      <Button variant="icon" aria-label="返回会话列表" data-tip="返回会话列表" onClick={back}><Icon name="back" size={18} /></Button>
+      <Button variant="icon" aria-label="返回会话列表" data-tip="返回" onClick={back}><Icon name="back" size={18} /></Button>
       <h2>{row.title}</h2><small>{row.detail}</small>
-      <Button variant="icon" aria-label={pinLabel} data-tip={pinLabel} disabled={!online || readOnly || writes.some(write => write.path === pin)}
+      <Button variant="icon" aria-label={pinLabel} data-tip={pinned ? "取消" : "置顶"} disabled={!online || readOnly || writes.some(matchesPin)}
         onClick={() => void togglePin()}><Icon name={pinned ? "pinOff" : "pin"} size={16} /></Button>
       <RemoteActions scope={scope} chatId={chat?.id} changes={changes} online={online} readOnly={readOnly} onSelect={onSelect} />
     </header>
@@ -195,8 +212,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
                 onPreview={!readOnly && online ? setPreview : undefined} />
               {route && <small>{route.status === "pending" ? "正在安排" : routeText(route, undefined, false, false).text}</small>}
               {!!outcomes?.length && <DeliveryOutcomes outcomes={outcomes} names={names} />}
-              {!readOnly && <Button variant="icon" className="client-branch" aria-label="从此消息创建分支" data-tip="从此消息创建分支"
-                disabled={!online || !bots.length || writes.some(write => write.path === branchesPath)} onClick={() => setBranch(message)}>
+              {!readOnly && <Button variant="icon" className="client-branch" aria-label="从此消息创建分支" data-tip="建分支"
+                disabled={!online || !bots.length || pendingBranch(writes, row, message.id)} onClick={() => setBranch(message)}>
                 <Icon name="reply" size={15} />
               </Button>}
             </article>
@@ -210,13 +227,17 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
       {members.error && <p role="alert">无法读取频道成员，{members.error}</p>}
       {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
       {!timeline.following && <Button variant="link" onClick={timeline.latest}>返回最新消息</Button>}
-      {readOnly ? <p className="channel-read-only" role="status">{chat ? "关联项目已永久删除。此私聊仅保留只读历史。" : "此频道已归档，仅可查看历史。"}</p> : <>
+      {readOnly ? <p className="channel-read-only" role="status">{chat ? "关联项目已永久删除。此私聊仅保留只读历史。" : "项目或频道当前只读，仅可查看历史。"}</p> : <>
         <Activity row={row} events={events} names={names} revision={version} settled={reload} />
-        <RemoteComposer path={path} online={online} pending={pending} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
-          sent={message => { feed.add([message]); timeline.latest(); }} />
+        <RemoteComposer path={path} online={online} writes={writes} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
+          sent={message => {
+            if (chat) feed.add([message]);
+            else reload();
+            timeline.latest();
+          }} />
       </>}
     </div>
-    {branch && !readOnly && <Branch row={row} message={branch} bots={bots} online={online} close={() => setBranch(undefined)}
+    {branch && !readOnly && <Branch row={row} message={branch} writes={writes} bots={bots} online={online} close={() => setBranch(undefined)}
       open={path => { onSelect(path); refresh(); }} />}
     {preview && !readOnly && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
   </section>;

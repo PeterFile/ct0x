@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { pendingWrites, writeLocal } from "../../api/client";
+import { checkRemoteWrite, pendingWrites, writeLocal } from "../../api/client";
 import { restoreClientState } from "../../api/clientState";
 import { eventKey, type Changes } from "../../api/events";
 import type { Decision, DirectChat, EventType } from "../../api/types";
@@ -228,4 +228,93 @@ it("退役私聊的遗留问题不允许继续答复", async () => {
   expect(screen.queryByText("旧私聊问题")).toBeNull();
   expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
   expect(writes).toEqual([]);
+});
+
+it("待核的频道读位仅锁定原子区和消息边界，其他子区、私聊和新读位可继续", async () => {
+  const path = "/api/v1/me/inbox/read";
+  const first = { ...scope, subarea_id: "s1", through_message_id: "m1" };
+  const second = { ...scope, subarea_id: "s2", through_message_id: "m2" };
+  let latest = first;
+  const { writes, update } = fixture(url => {
+    if (url === "/api/v1/me/inbox") return [latest, second].map(row => ({ ...row, unread: 1, channel_name: row.subarea_id }));
+    if (url === "/api/v1/direct-chats") return page([{ id: "d", title: "私聊", unread: 1, last_message_id: "dm" }]);
+  }, url => {
+    if (url.endsWith("/receipt")) return new Response(null, { status: 404 });
+    if (writes.length === 1) return new Response(null, { status: 502 });
+    return Response.json(1);
+  });
+  tab("收件箱");
+  const read = () => screen.getAllByRole("button", { name: "标为已读" });
+  await waitFor(() => expect(read()).toHaveLength(3));
+  fireEvent.click(read()[0]);
+  await screen.findByText(/已读位置写入待确认/);
+  const prior = pendingWrites()[0];
+  await expect(checkRemoteWrite(prior, new AbortController().signal)).rejects.toMatchObject({ status: 404 });
+  expect(read()[0]).toBeDisabled();
+  expect(read()[1]).toBeEnabled();
+  expect(read()[2]).toBeEnabled();
+  fireEvent.click(read()[1]);
+  await waitFor(() => expect(writes).toHaveLength(3));
+  latest = { ...first, through_message_id: "m3" };
+  update(changes(1, "inbox"));
+  await waitFor(() => expect(read()[0]).toBeEnabled());
+  fireEvent.click(read()[0]);
+  await waitFor(() => expect(writes).toHaveLength(4));
+  expect(writes).toEqual([[path, { channels: [first] }], [path + "/receipt", { channels: [first] }],
+    [path, { channels: [second] }], [path, { channels: [latest] }]]);
+  expect(pendingWrites()).toEqual([prior]);
+});
+
+it("私聊的一次读位无法核对时，不影响其他聊天和后续新消息", async () => {
+  let last = "dm1";
+  const { writes, update } = fixture(path => {
+    if (path === "/api/v1/me/inbox") return [];
+    if (path === "/api/v1/direct-chats") return page([{ id: "one", title: "校对", unread: 1, last_message_id: last },
+      { id: "two", title: "开发", unread: 1, last_message_id: "dm2" }]);
+  }, () => new Response(null, { status: 502 }));
+  tab("收件箱");
+  const read = () => screen.getAllByRole("button", { name: "标为已读" });
+  await waitFor(() => expect(read()).toHaveLength(2));
+  fireEvent.click(read()[0]);
+  await screen.findByText(/已读位置写入待确认/);
+  expect(read()[0]).toBeDisabled();
+  expect(read()[1]).toBeEnabled();
+  last = "dm3";
+  update(changes(1));
+  await waitFor(() => expect(read()[0]).toBeEnabled());
+  expect(writes).toEqual([["/api/v1/direct-chats/one/read", { through_message_id: "dm1" }]]);
+  expect(pendingWrites()).toMatchObject([{ path: writes[0][0], body: writes[0][1] }]);
+});
+
+it("创建任务丢响应且只读核对未找到时，保留原键并允许其他目标或负责人", async () => {
+  const { writes } = fixture(path => {
+    if (path === channel + "/members") return page(["worker", "other"].map(id => ({ ...scope, id, name: id, status: "active" })));
+  }, (url, body) => {
+    if (url.endsWith("/receipt")) return new Response(null, { status: 404 });
+    if (writes.length === 1) return new Response(null, { status: 502 });
+    return Response.json({ ...task, ...(body as object) });
+  });
+  tab("任务");
+  const title = await screen.findByLabelText("任务目标");
+  const owner = await screen.findByRole("combobox", { name: "负责成员" });
+  const start = button("创建并启动");
+  fireEvent.change(title, { target: { value: "向导出文件添加日期" } });
+  fireEvent.change(owner, { target: { value: "worker" } });
+  fireEvent.click(start);
+  await screen.findByText("创建任务的写入待确认。");
+  const prior = pendingWrites()[0];
+  await expect(checkRemoteWrite(prior, new AbortController().signal)).rejects.toMatchObject({ status: 404 });
+  expect(start).toBeDisabled();
+  fireEvent.change(owner, { target: { value: "other" } });
+  expect(start).toBeEnabled();
+  fireEvent.change(owner, { target: { value: "worker" } });
+  fireEvent.change(title, { target: { value: " 向导出文件添加日期 " } });
+  expect(start).toBeDisabled();
+  fireEvent.change(title, { target: { value: "修复换行" } });
+  expect(start).toBeEnabled();
+  fireEvent.click(start);
+  await waitFor(() => expect(title).toHaveValue(""));
+  expect(writes).toEqual([[tasks, prior.body], [tasks + "/receipt", prior.body],
+    [tasks, { title: "修复换行", kind: "general", assignee_member_id: "worker" }]]);
+  expect(pendingWrites()).toEqual([prior]);
 });

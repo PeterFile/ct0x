@@ -2,7 +2,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { channelPath, pendingWrites, request, subscribeJournal } from "../../api/client";
 import { eventRevision, type Changes } from "../../api/events";
 import { useCatalog, useQuery } from "../../api/queries";
-import type { Member, Scope, Task, TaskDetails } from "../../api/types";
+import type { Member, Scope, Task, TaskDetails, TaskInput } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { SelectField } from "../../ui/FormControls";
@@ -31,14 +31,18 @@ export function RemoteTasks({ scope, changes, revision, refresh, online, readOnl
   const members = useCatalog<Member>(channel + "/members", roster);
   const people = memberOptions((members.data ?? []).filter(member => !member.task_id && channelPath(member) === channel));
   const write = useWrite(request, refresh);
-  const creating = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item => item.path === path));
+  const input: TaskInput = { title: title.trim(), kind: "general", assignee_member_id: assignee };
+  const creating = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item => {
+    const body = item.body as TaskInput | undefined;
+    return item.method === "POST" && item.path === path && body?.title === input.title &&
+      body.assignee_member_id === assignee && (body.kind ?? "general") === input.kind;
+  }));
   const disabled = !online || write.busy || !!readOnly;
   const ready = !disabled && !creating && !members.error && members.revision === roster &&
-    !!title.trim() && people.some(([id]) => id === assignee);
+    !!input.title && people.some(([id]) => id === assignee);
   async function create() {
     if (!ready) return;
-    const result = await write.send<Task>(path, "POST",
-      { title: title.trim(), kind: "general", assignee_member_id: assignee }, "任务已创建，等待主机执行。");
+    const result = await write.send<Task>(path, "POST", input, "任务已创建，等待主机执行。");
     if (result) {
       setTitle("");
       select(result.id);

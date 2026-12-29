@@ -18,7 +18,7 @@ import { SignedCounts } from "../changes/DiffStat";
 import { useWorkspaceChanges } from "../changes/useWorkspaceChanges";
 import { DecisionCard } from "../inbox/Inbox";
 import { inboxReadBody } from "../inbox/inboxData";
-import { usePage, useWrite } from "../operations/shared";
+import { usePage, useWrite, type Write } from "../operations/shared";
 import { RemoteTasks } from "./RemoteTasks";
 import "./remote-actions.css";
 
@@ -36,7 +36,7 @@ type Panel = Props & { revision: number; refresh: () => void };
 export function RemoteActions(props: Props) {
   const [trigger, setTrigger] = useState<HTMLButtonElement>();
   return <>
-    <Button variant="icon" aria-label="打开待办与操作" data-tip="打开待办与操作" disabled={!props.online}
+    <Button variant="icon" aria-label="打开待办与操作" data-tip="待办" disabled={!props.online}
       aria-haspopup="dialog" aria-expanded={!!trigger}
       onClick={event => setTrigger(event.currentTarget)}><Icon name="inbox" size={17} /></Button>
     {trigger && createPortal(<ActionDrawer key={props.chatId ?? (props.scope && channelPath(props.scope))}
@@ -140,15 +140,11 @@ function Unread({ changes, revision, refresh, online, onSelect }: Panel) {
   const chats = useCatalog<DirectChat>(directChatsPath, current);
   const write = useWrite(request, refresh);
   const unread = chats.data?.filter(chat => chat.unread > 0);
-  const path = api + "/me/inbox/read";
-  const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item =>
-    item.path === path || item.path.startsWith(directChatsPath + "/") && item.path.endsWith("/read")));
-  const disabled = !online || write.busy || pending;
+  const disabled = !online || write.busy;
   const error = channels.error ?? chats.error;
   const [selected, select] = useState("");
   return <>
     {write.feedback}
-    {pending && !write.busy && <p role="status">已读位置写入待确认。</p>}
     <Data data={channels.data && unread && [...channels.data, ...unread]} error={error} retry={refresh} label="收件箱" empty="暂无未读消息">
       {channels.data?.map(row => {
         const target = channelPath(row);
@@ -161,9 +157,7 @@ function Unread({ changes, revision, refresh, online, onSelect }: Panel) {
           <div className="remote-action-row">
             <span>{row.unread} 条未读{row.mentions ? "，" + row.mentions + " 条提及" : ""}</span>
             {onSelect && <Button variant="link" onClick={() => onSelect(target)}>打开频道</Button>}
-            <Button variant="secondary" size="sm" disabled={disabled || !!channels.error || channels.revision !== current}
-              onClick={() => void write.send(path, "POST", inboxReadBody([row]),
-                { target: row.channel_name, action: "标为已读", receipt: "已标为已读" })}>标为已读</Button>
+            <MarkRead item={row} write={write} disabled={disabled || !!channels.error || channels.revision !== current} />
           </div>
         </div>;
       })}
@@ -172,12 +166,29 @@ function Unread({ changes, revision, refresh, online, onSelect }: Panel) {
         <div className="remote-action-row">
           <span>{chat.unread} 条未读</span>
           {onSelect && <Button variant="link" onClick={() => onSelect(directPath(chat.id))}>打开私聊</Button>}
-          {!chat.read_only && <Button variant="secondary" size="sm" disabled={disabled || !chat.last_message_id || !!chats.error || chats.revision !== current}
-            onClick={() => void write.send(directPath(chat.id) + "/read", "POST",
-              { through_message_id: chat.last_message_id }, "已标为已读")}>标为已读</Button>}
+          {!chat.read_only && <MarkRead item={chat} write={write} disabled={disabled || !!chats.error || chats.revision !== current} />}
         </div>
       </div>)}
     </Data>
+  </>;
+}
+
+function MarkRead({ item, write, disabled }: { item: InboxChannel | DirectChat; write: Write; disabled: boolean }) {
+  const channel = "channel_id" in item;
+  const path = channel ? api + "/me/inbox/read" : directPath(item.id) + "/read";
+  const through = channel ? item.through_message_id : item.last_message_id;
+  const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(entry => {
+    if (entry.method !== "POST" || entry.path !== path) return false;
+    if (!channel) return (entry.body as { through_message_id?: string } | undefined)?.through_message_id === through;
+    const bounds = (entry.body as ReturnType<typeof inboxReadBody> | undefined)?.channels;
+    return Array.isArray(bounds) && bounds.some(bound => bound?.project_id === item.project_id &&
+      bound.channel_id === item.channel_id && bound.subarea_id === item.subarea_id && bound.through_message_id === through);
+  }));
+  return <>
+    {pending && !write.busy && <span role="status">已读位置写入待确认。</span>}
+    <Button variant="secondary" size="sm" disabled={disabled || pending || !through}
+      onClick={() => void write.send(path, "POST", channel ? inboxReadBody([item]) : { through_message_id: through },
+        { target: channel ? item.channel_name : item.title, action: "标为已读", receipt: "已标为已读" })}>标为已读</Button>
   </>;
 }
 

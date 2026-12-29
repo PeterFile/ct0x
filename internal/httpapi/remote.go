@@ -76,8 +76,9 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 }
 
 type remoteProject struct {
-	ID   domain.ID `json:"id"`
-	Name string    `json:"name"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	ID         domain.ID  `json:"id"`
+	Name       string     `json:"name"`
 }
 
 type remoteChannel struct {
@@ -253,7 +254,13 @@ func remoteChatRoutes(s domain.Service, workspace bool) []Route {
 	routes := []Route{
 		remoteRead("/api/v1/projects", pageFields, func(q request) (domain.Page[remoteProject], error) {
 			page, err := s.Projects(q.ctx, q.page)
-			return remotePage(page, func(p domain.Project) remoteProject { return remoteProject{ID: p.ID, Name: p.Name} }), err
+			return remotePage(page, func(p domain.Project) remoteProject {
+				project := remoteProject{ID: p.ID, Name: p.Name}
+				if workspace {
+					project.ArchivedAt = p.ArchivedAt
+				}
+				return project
+			}), err
 		}),
 		remoteRead("/api/v1/conversations", "", func(q request) (remoteConversations, error) {
 			index, err := s.Conversations(q.ctx)

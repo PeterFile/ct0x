@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { errorText, pendingWrites, readLocal, request, writeLocal, type Write } from "../../api/client";
 import type { Message, MessageInput, MessageResult } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
@@ -12,8 +12,8 @@ import type { RecipientNames } from "../chat/mentions";
 import type { PreviewReference } from "../chat/MessageContent";
 import type { useChatUploads } from "../chat/uploads";
 
-export function RemoteComposer({ path, online, pending, names, uploads, sent, preview }: {
-  path: string; online: boolean; pending: boolean; names?: RecipientNames; uploads: ReturnType<typeof useChatUploads>;
+export function RemoteComposer({ path, online, writes, names, uploads, sent, preview }: {
+  path: string; online: boolean; writes: Write[]; names?: RecipientNames; uploads: ReturnType<typeof useChatUploads>;
   sent: (message: Message) => void; preview: (item: PreviewReference) => void;
 }) {
   const key = draftStorageKey(path);
@@ -28,7 +28,17 @@ export function RemoteComposer({ path, online, pending, names, uploads, sent, pr
   const popupId = useId();
   const files = uploads.uploads.filter(upload => upload.path === path);
   const content = draftContent(draft);
-  const disabled = !online || busy || pending || !!files.length || !content;
+  const target = path + "/messages";
+  const body: MessageInput = { content, attachment_ids: draftAttachmentIDs(draft) };
+  if (names && draft.recipients.length) body.recipient_member_ids = draft.recipients;
+  function matches(write: Write) {
+    if (write.path !== target || write.method !== "POST") return false;
+    const input = write.body as MessageInput | undefined;
+    return input?.content === content && !input.reply_to_message_id && !input.subarea_id && !input.task_id &&
+      JSON.stringify(input.attachment_ids ?? []) === JSON.stringify(body.attachment_ids ?? []) &&
+      JSON.stringify(input.recipient_member_ids ?? []) === JSON.stringify(body.recipient_member_ids ?? []);
+  }
+  const disabled = !online || busy || !!files.length || !content || writes.some(matches);
   const choices = trigger && names ? [...names].filter(([id, member]) => member.active &&
     !draft.recipients.includes(id) && member.recipient.toLocaleLowerCase().includes(trigger.query.toLocaleLowerCase())) : [];
   const current = Math.max(0, choices.findIndex(([id]) => id === selected));
@@ -58,10 +68,7 @@ export function RemoteComposer({ path, online, pending, names, uploads, sent, pr
 
   async function send() {
     if (disabled || composing.current || document.hidden) return;
-    const target = path + "/messages";
-    if (pendingWrites().some(write => write.path === target)) return;
-    const body: MessageInput = { content, attachment_ids: draftAttachmentIDs(draft) };
-    if (names && draft.recipients.length) body.recipient_member_ids = draft.recipients;
+    if (pendingWrites().some(matches)) return;
     setTrigger(undefined);
     setBusy(true);
     setFailure("");
@@ -70,7 +77,7 @@ export function RemoteComposer({ path, online, pending, names, uploads, sent, pr
       clearSentDraft(target, body);
       sent(message);
     } catch (error) {
-      if (!pendingWrites().some(write => write.path === target)) setFailure(errorText(error));
+      if (!pendingWrites().some(matches)) setFailure(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -117,7 +124,7 @@ export function RemoteComposer({ path, online, pending, names, uploads, sent, pr
             else void send();
           }} />
         <div className="composer-toolbar">
-          <Button variant="icon" className="composer-add-button" aria-label="添加附件" data-tip="添加附件"
+          <Button variant="icon" className="composer-add-button" aria-label="添加附件" data-tip="附件"
             disabled={!online || busy} onClick={() => picker.current?.click()}><Icon name="plus" size={18} /></Button>
           <input ref={picker} hidden multiple type="file" aria-label="选择附件" onChange={event => {
             const files = event.currentTarget.files;

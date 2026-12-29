@@ -220,6 +220,11 @@ func (remoteBusinessStub) DecisionReceipts(_ context.Context, scope domain.Scope
 		Status: domain.DecisionAnswered, AuthorTurnID: "turn", AnswerMessageID: "answer", MandateID: "private"}}}, nil
 }
 
+func (remoteBusinessStub) Projects(context.Context, domain.PageQuery) (domain.Page[domain.Project], error) {
+	at := time.Unix(0, 0).UTC()
+	return domain.Page[domain.Project]{Items: []domain.Project{{ID: "p", ArchivedAt: &at, ProjectInput: domain.ProjectInput{Name: "项目", RootPath: "private"}}}}, nil
+}
+
 func TestRemoteWorkspaceQueries(t *testing.T) {
 	handler, err := routeHandler(remoteRoutes(remoteBusinessStub{}))
 	if err != nil {
@@ -227,6 +232,7 @@ func TestRemoteWorkspaceQueries(t *testing.T) {
 	}
 	const channel = "/api/v1/projects/p/channels/c"
 	for path, want := range map[string]string{
+		"/api/v1/projects":                     `"archived_at":"1970-01-01T00:00:00Z"`,
 		"/api/v1/bots":                         `"model":"basic"`,
 		channel + "/members":                   `"task_id":"area"`,
 		channel + "/tasks/t":                   `"startable":true`,

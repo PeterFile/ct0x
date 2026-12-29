@@ -14,7 +14,7 @@ const original = { project_id: "", sender_id: "bot", source_kind: "agent_chat", 
 const page = (items: unknown[]) => ({ items, next_cursor: "" });
 
 function fixture(initial: object = selected, workspace = false, legacy = false) {
-  const state = { status: initial, deny: false, readOnly: false, pinned: true, lost: false, final: false };
+  const state = { status: initial, deny: false, archived: false, readOnly: false, pinned: true, lost: false, final: false };
   class Stream extends EventTarget {
     onopen?: () => void;
     onerror?: () => void;
@@ -69,7 +69,7 @@ function fixture(initial: object = selected, workspace = false, legacy = false) 
       case "/api/v1/projects/p/channels/c/members?limit=100": return Response.json(page([{ id: "a", name: "小林", status: "active" }]));
       case "/api/v1/conversations": return Response.json({ bots: [{ id: "bot", name: "小林" }],
         items: [...chats.map(chat => ({ direct_chat_id: chat.id })), { channel }, { direct_chat_id: "b", pinned: state.pinned }] });
-      case "/api/v1/projects?limit=100": return Response.json(page([{ id: "p", name: "项目甲" }]));
+      case "/api/v1/projects?limit=100": return Response.json(page([{ id: "p", name: "项目甲", archived_at: state.archived ? original.created_at : undefined }]));
       case "/api/v1/direct-chats?limit=100": return Response.json(page([...chats, {
         id: "b", title: "校对", read_only: state.readOnly, bot_id: "bot", bot_name: "小林", branch: { source_title: "原始讨论", anchor_message_id: "m" },
       }]));
@@ -298,4 +298,122 @@ it("活动快照只显示临时文字，私聊事件只刷新当前会话与列�
   expect(calls.slice(before)).toContain(path + "/messages?limit=50&after_sequence=2");
   expect(calls.slice(before)).not.toContain("/api/v1/projects?limit=100");
   expect(calls.slice(before)).not.toContain("/api/v1/me/inbox");
+});
+
+it("主机归档或恢复项目后，已打开的频道随项目切换只读状态", async () => {
+  const { streams, state } = await connected();
+  fireEvent.click(screen.getByText("讨论"));
+  expect(await screen.findByLabelText("消息内容")).toBeEnabled();
+  const stream = streams.at(-1)!;
+  act(() => stream.onopen?.());
+  const archive = (archived: boolean) => {
+    state.archived = archived;
+    act(() => stream.dispatchEvent(new MessageEvent("project", {
+      data: JSON.stringify({ type: "project", project_id: "p", id: archived ? "epoch.2" : "epoch.3" }),
+    })));
+  };
+  archive(true);
+  await waitFor(() => expect(screen.getByLabelText("置顶会话")).toBeDisabled());
+  expect(screen.queryByLabelText("消息内容")).toBeNull();
+  archive(false);
+  expect(await screen.findByLabelText("消息内容")).toBeEnabled();
+  expect(screen.getByLabelText("置顶会话")).toBeEnabled();
+});
+
+it("待确认的置顶和分支仅阻止原会话及原消息锚点", async () => {
+  const original = [
+    { key: "pending-pin", path: "/api/v1/conversations/pin", method: "PUT", body: { project_id: "p", channel_id: "c", pinned: true } },
+    { key: "pending-branch", path: "/api/v1/direct-chats/branches", method: "POST", body: { bot_id: "bot", source: { direct_chat_id: "b", message_id: "n" } } },
+  ];
+  localStorage.setItem("aw:v1:writes", JSON.stringify(original));
+  const { fetch } = await connected();
+  fireEvent.click(screen.getByText("讨论"));
+  expect(screen.getByLabelText("置顶会话")).toBeDisabled();
+  fireEvent.click(screen.getByText("校对"));
+  fireEvent.click(screen.getByLabelText("取消置顶"));
+  await screen.findByLabelText("置顶会话");
+  expect(screen.getByLabelText("从此消息创建分支")).toBeDisabled();
+  fireEvent.click(screen.getByText("查看更早消息"));
+  await screen.findByText("原会话消息");
+  fireEvent.click(within(document.querySelector<HTMLElement>('article[data-message="m"]')!).getByLabelText("从此消息创建分支"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("分支名称（可选）"), { target: { value: "另一处锚点" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建分支" }));
+  await screen.findByRole("heading", { name: "另一处锚点" });
+  expect(fetch.mock.calls.filter(([, opts]) => opts?.method !== "GET").map(([url]) => url))
+    .toEqual(["/api/v1/conversations/pin", "/api/v1/direct-chats/branches"]);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual(original);
+});
+
+it("消息结果未知时保留原键，允许继续发不同正文并拦截原消息的回车重发", async () => {
+  const { fetch, state } = await connected();
+  fireEvent.click(screen.getByText("校对"));
+  const input = screen.getByLabelText("消息内容");
+  state.lost = true;
+  fireEvent.change(input, { target: { value: "待核" } });
+  fireEvent.click(screen.getByLabelText("发送"));
+  await screen.findByText(/笔写入待确认/);
+  const saved = JSON.parse(localStorage.getItem("aw:v1:writes")!);
+  state.lost = false;
+  fireEvent.change(input, { target: { value: "另一笔消息" } });
+  expect(screen.getByLabelText("发送")).toBeEnabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("另一笔消息");
+  fireEvent.change(input, { target: { value: " 待核 " } });
+  expect(screen.getByLabelText("发送")).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  const writes = fetch.mock.calls.filter(([url]) => url === path + "/messages");
+  expect(writes.map(([, opts]) => JSON.parse(String(opts?.body)).content)).toEqual(["待核", "另一笔消息"]);
+  expect(new Set(writes.map(([, opts]) => new Headers(opts?.headers).get("Idempotency-Key"))).size).toBe(2);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual(saved);
+});
+
+it("频道发送回执迟到时不会覆盖事件已同步的处理结果，其他频道待核不挡当前读位", async () => {
+  const read = "/api/v1/me/inbox/read";
+  const pending = { key: "other-read", path: read, method: "POST",
+    body: { channels: [{ project_id: "p", channel_id: "other", through_message_id: "other-message" }] } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([pending]));
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    const { streams, fetch } = await connected();
+    const upstream = fetch.getMockImplementation()!;
+    const messages = "/api/v1/projects/p/channels/c/messages";
+    const scope = { project_id: "p", channel_id: "c" };
+    const sent = { ...scope, id: "order", sequence: 1, content: "请核对", source_kind: "local_user_chat", sender_id: "user" };
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    let complete = false;
+    fetch.mockImplementation(async (url, options) => {
+      if (url === messages && options?.method === "POST") return delayed;
+      if (url === messages + "?limit=50" && complete) {
+        return Response.json(page([{ ...sent, route: { status: "resolved", work_input_state: "processed" } }]));
+      }
+      if (url === messages + "?limit=50&after_sequence=1") return Response.json(page([]));
+      if (url === "/api/v1/me/inbox" && complete) return Response.json([{ ...scope, unread: 1, through_message_id: "order" }]);
+      if (url === read) return Response.json(1);
+      return upstream(url, options);
+    });
+    fireEvent.click(screen.getByText("讨论"));
+    await screen.findByText("暂无消息");
+    fireEvent.change(screen.getByLabelText("消息内容"), { target: { value: sent.content } });
+    fireEvent.click(screen.getByLabelText("发送"));
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === messages)).toBe(true));
+    complete = true;
+    act(() => {
+      streams.at(-1)!.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "message", ...scope, entity_id: sent.id, id: "epoch.1" }),
+      }));
+    });
+    await screen.findByText("负责人已处理");
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(read, expect.objectContaining({
+      method: "POST", body: JSON.stringify({ channels: [{ ...scope, through_message_id: sent.id }] }),
+    })));
+    await act(async () => release(Response.json({ message: { ...sent, route: { status: "pending" } } })));
+    await waitFor(() => expect(screen.getByLabelText("消息内容")).toHaveValue(""));
+    expect(screen.getByText("负责人已处理")).toBeVisible();
+    expect(screen.queryByText("正在安排")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([pending]);
+  } finally {
+    focused.mockRestore();
+  }
 });
