@@ -20,6 +20,9 @@
   scrollbar-gutter: stable both-edges;
   scrollbar-color: transparent transparent;
 }
+.message-history:has(.scroll-mark:focus, [data-message][aria-current="location"]:focus-within) {
+  scroll-padding-block: 0;
+}
 .message-history::-webkit-scrollbar-thumb,
 .message-history::-webkit-scrollbar-thumb:hover {
   background: transparent;

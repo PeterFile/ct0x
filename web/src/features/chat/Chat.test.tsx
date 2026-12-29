@@ -2936,7 +2936,11 @@ it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡�
   dates[1].getBoundingClientRect = () => new DOMRect(0, 410 - top, 400, 20);
   act(() => { observers.forEach(update => update()); });
   const mark = within(list).getByRole("button", { name: "跳转到第 1 轮提问" });
-  fireEvent.pointerEnter(mark);
+  act(() => list.focus());
+  const reading = list.scrollTop;
+  act(() => mark.focus());
+  expect(mark).toHaveFocus();
+  expect(list.scrollTop).toBe(reading);
   expect(screen.getByRole("tooltip")).toHaveTextContent("问 能发布吗 答 请确认版本");
   fireEvent.keyDown(mark, { key: "ArrowDown" });
   const next = within(list).getByRole("button", { name: "跳转到第 2 轮提问" });
@@ -2944,9 +2948,14 @@ it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡�
   expect(screen.getByRole("tooltip")).toHaveTextContent(/^问 更新了吗$/);
   fireEvent.keyDown(next, { key: "ArrowUp" });
   expect(mark).toHaveFocus();
-  fireEvent.click(mark);
+  fireEvent.click(mark, { detail: 0 });
   expect(row).toHaveAttribute("aria-current", "location");
+  expect(row).toHaveFocus();
   expect(list.scrollTop).toBe(60);
+  act(() => list.focus());
+  fireEvent.pointerEnter(mark);
+  fireEvent.click(mark, { detail: 1 });
+  expect(list).toHaveFocus();
   fireEvent.pointerLeave(mark);
   const thumb = list.querySelector<HTMLElement>(".scroll-thumb")!;
   const track = thumb.parentElement!;

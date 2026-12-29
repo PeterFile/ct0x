@@ -1258,6 +1258,7 @@ export function Chat({
             </>;
             const grouped = !share && consecutive && !gap && !interrupted;
             const inherited = !!message.inherited_author;
+            const focusable = message.source_kind === "local_user_chat" || jump?.source && timeline.located === message.id;
             const steps = inherited ? undefined : replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const waiting = steps && replies.waitingFor(message, steps);
@@ -1344,7 +1345,7 @@ export function Chat({
             </Button>;
             if (entry) return <Fragment key={message.id}>
               {separators}
-              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
+              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 onContextMenu={openMessageMenu} onKeyDown={menuKey} aria-current={timeline.located === message.id ? "location" : undefined}>
                 {entry}
                 {branchAction && trigger}
@@ -1357,7 +1358,7 @@ export function Chat({
             if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
-                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
+                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                   aria-current={timeline.located === message.id ? "location" : undefined}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
@@ -1378,7 +1379,7 @@ export function Chat({
             }
             return <Fragment key={message.id}>
               {separators}
-              <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
+              <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 data-inherited={inherited || undefined}
                 aria-current={timeline.located === message.id ? "location" : undefined}
                 data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}

@@ -180,7 +180,11 @@ export function ScrollRail(props: Props) {
         onPointerEnter={() => preview(mark)} onFocus={() => preview(mark)}
         onPointerLeave={() => { hint.current!.hidden = true; }} onBlur={() => { hint.current!.hidden = true; }}
         onMouseDown={event => event.preventDefault()}
-        onClick={() => { hint.current!.hidden = true; mark.jump(); }}
+        onClick={event => {
+          hint.current!.hidden = true;
+          if (mode === "turn" && event.detail === 0) mark.target.focus({ preventScroll: true });
+          mark.jump();
+        }}
         onKeyDown={event => {
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();
