@@ -3,9 +3,11 @@ import { importKind, localWatch, matchesImport } from "../../api/skills";
 import type {
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillLocation, SkillPreview, SkillPreviewInput, SkillPreviewItem, SkillSnapshot,
 } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
-import { Form, SelectField, Submit, value } from "../../ui/FormControls";
+import { Form, SelectField, value } from "../../ui/FormControls";
 import { Switch } from "../../ui/Switch";
 import { SkillContents, SkillOrigin, watchLabels } from "./SkillRecord";
 import { SkillHistory } from "./SkillHistory";
@@ -47,15 +49,15 @@ function LocalWatch({ disabled, skill, onChange }: { disabled: boolean } & (
 )) {
   const hint = useId();
   const state = skill && localWatch(skill);
-  return <div>
+  return <div className="skill-watch-block">
     <div className="skill-destination">
-      <Switch className="skill-watch" label="监听本地更新" name="watch_local" aria-describedby={hint}
+      <Switch size="sm" className="skill-watch" label="监听本地更新" name="watch_local" aria-describedby={hint}
         disabled={disabled} checked={skill ? !!state : undefined} onCheckedChange={onChange} />
-      {skill && <span role="status" className={state && state !== "watching" ? "skill-notice" : undefined}>{state && watchLabels[state]}</span>}
+      {skill && state && state !== "watching" && <Badge tone="warning" size="sm" role="status">{watchLabels[state]}</Badge>}
     </div>
     <p className="skill-target" id={hint}>{!skill && disabled ? "所选项包含已有技能。请单独选择新增技能以开启监听。" :
-      state === "unavailable" ? "请检查本地目录和读取权限。当前快照仍可用。" :
-      state === "update" ? "选择「检查更新」预览变化。确认后才会替换当前快照。" :
+      state === "unavailable" ? "请检查本地目录和读取权限。当前技能仍可使用。" :
+      state === "update" ? "选择「检查更新」预览变化。确认后才会更新当前技能。" :
       "本地文件变化时仅提示，预览并确认后才会更新。"}</p>
   </div>;
 }
@@ -95,10 +97,12 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
               onChange={event => setSelected(event.target.checked ? [...selected, name] : selected.filter(item => item !== name))} />
             {name}
           </label>}
-          <span className={skill.conflict || directory_revision ? "skill-notice" : undefined}>
-            {skill.conflict ? "名称冲突，来源不同" : directory_revision ? "目录已更换" : unchanged ? "已是最新版本" :
-              current_id === skill.id ? "仅更新 Git 提交" : current_id ? "有更新" : "新增"}
-          </span>
+          {skill.conflict ? <Badge tone="warning" size="sm">名称冲突，来源不同</Badge> :
+            directory_revision ? <Badge tone="warning" size="sm">目录已更换</Badge> :
+            unchanged ? <span className="skill-item-state">已是最新版本</span> :
+            current_id === skill.id ? <span className="skill-item-state">仅更新 Git 提交</span> :
+            current_id ? <Badge tone="warning" size="sm">有更新</Badge> :
+            <span className="skill-item-state">新增</span>}
         </div>
         {directory_revision && !skill.conflict && <p className="skill-target">
           勾选并确认后将授权使用新目录，沿用现有监听设置。{current_id === skill.id ? "内容相同，不会新建版本。" : "正文和资源将更新为预览版本。"}
@@ -115,7 +119,9 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
         : "仅导入可信来源的技能。更新内容会替换当前正文和资源，可在版本历史中回滚。"}</p>
       <div className="skill-destination">
         <span>{update ? destination : "已选 " + chosen.length + " 项 → " + destination}</span>
-        <Submit label={update ? "确认更新" : "确认导入"} busy={locked || !chosen.length} primary />
+        <Button type="submit" variant="primary" size="sm" disabled={locked || !chosen.length}>
+          {update ? "确认更新" : "确认导入"}
+        </Button>
       </div>
     </>}
   </Form>;
@@ -129,7 +135,7 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
   const project = skill ? skill.project_id : context.scope?.project_id;
   const scope = project ? { project_id: project } : {};
   const destination = project ? "项目「" + (context.projectName || project) + "」" : "工作区技能库";
-  const target = destination + (project ? " · 所有频道可用" : " · 所有项目可用");
+  const target = destination + (project ? "（所有频道可用）" : "（所有项目可用）");
   const loading = stage?.kind === "loading";
   const busy = loading || write.busy || !!refreshing;
   const locked = busy || !!context.readOnly;
@@ -182,7 +188,7 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     const body: SkillLocalWatchInput = { ...scope, enabled };
     const action = enabled ? "开启本地更新监听" : "关闭本地更新监听";
     void write.send<SkillSnapshot>(watchPath, "PUT", body, {
-      target: skill.name + " · " + target, action, receipt: "已" + action + "。", skillChecksum: skill.content_sha256,
+      target: skill.name + " " + target, action, receipt: "已" + action + "。", skillChecksum: skill.content_sha256,
     });
   }
 
@@ -228,25 +234,27 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
         <p className="skill-target">若目录已更换，请在「{project ? "项目技能" : "工作区技能库"}」选择「导入技能」，重新输入目录路径并预览确认。关闭监听无需重新授权。</p>}
     </>}
     {skill ? <div className="button-row">
-      <Button variant="secondary" ref={checkButton} type="button" disabled={locked} onClick={() => void preview({ ...scope, snapshot_id: skill.id })}>检查更新</Button>
-      <Button variant="secondary" type="button" disabled={busy} aria-expanded={stage?.kind === "history"}
+      <Button variant="secondary" size="sm" ref={checkButton} type="button" disabled={locked} onClick={() => void preview({ ...scope, snapshot_id: skill.id })}>检查更新</Button>
+      <Button variant="secondary" size="sm" type="button" disabled={busy} aria-expanded={stage?.kind === "history"}
         onClick={() => setStage(stage?.kind === "history" ? undefined : { kind: "history" })}>版本历史</Button>
     </div> : <div onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onChange={() => { setStage(undefined); write.dismiss(); }}>
       <Form readOnly={locked} onSubmit={readSource}>
         <SelectField label="来源类型" name="kind" selected={kind} options={[["local", "本地目录"], ["git", "Git 仓库"]]}
           onChange={next => setKind(next === "git" ? "git" : "local")} />
-        <Input label={kind === "git" ? "仓库地址" : "目录路径"}
+        <Input size="sm" label={kind === "git" ? "仓库地址" : "目录路径"}
           name="location" required spellCheck={false} autoComplete="off" autoCapitalize="none"
           placeholder={kind === "git" ? "HTTPS 地址或本地仓库绝对路径" : "服务所在主机的绝对路径"} />
-        {kind === "git" && <Input label="Git 引用"
+        {kind === "git" && <Input size="sm" label="Git 引用"
           name="ref" placeholder="分支、标签或提交，默认 HEAD" spellCheck={false} autoCapitalize="none" />}
-        <Input label="子目录" name="subdir" placeholder="可选，填写相对路径" spellCheck={false} autoCapitalize="none" />
-        <Submit label="预览导入" busy={locked} primary={stage?.kind !== "preview"} />
+        <Input size="sm" label="子目录" name="subdir" placeholder="可选，填写相对路径" spellCheck={false} autoCapitalize="none" />
+        <div className="skill-actions">
+          <Button type="submit" variant={stage?.kind === "preview" ? "secondary" : "primary"} size="sm" disabled={locked}>预览导入</Button>
+        </div>
       </Form>
     </div>}
     {loading && <p role="status">正在读取来源中的技能…</p>}
-    {stage?.kind === "error" && <p role="alert" className="ops-page-error">{stage.message}</p>}
+    {stage?.kind === "error" && <AlertBanner size="sm" variant="danger" title={stage.message} />}
     {stage?.kind === "preview" && <ImportPreview key={String(context.readOnly)} result={stage.result}
       cancel={skill ? cancelUpdate : undefined} destination={destination} locked={locked} confirm={confirm} />}
     {skill && stage?.kind === "history" && <SkillHistory context={context} write={write} skill={skill}

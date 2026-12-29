@@ -1,21 +1,25 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { SkillImport } from "./SkillImport";
+import { validId } from "../../api/directChats";
 import { importKind } from "../../api/skills";
 import { useSkillDraft } from "./skill-draft";
 import { SkillRecord, skillLabel, skillSource, skillWarnings } from "./SkillRecord";
 import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
+import { Icon } from "../../Icon";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
+import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { Field, Form, optional, Search, Submit, value } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { PickList, RecordView } from "../../ui/RecordDisplay";
+import { pushView, readView, viewLink, viewParams } from "../../viewLink";
 import { ExperienceEvidence } from "./ExperienceEvidence";
 import { PeoplePicker, personChoices } from "./PeoplePicker";
 import "./experience-list.css";
@@ -31,20 +35,220 @@ import {
 
 type ViewProps = { context: PanelContext; write: Write };
 const importView = "";
+const skillsPath = "/api/v1/skills";
 
-export function Skills({ context, write }: ViewProps) {
-  const path = "/api/v1/skills";
-  const [keyword, setKeyword] = useState("");
-  const [selected, setSelected] = useState<string | null>();
-  const skills = usePage<SkillSnapshot>(context, query(path, {
-    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, q: keyword,
-  }));
-  const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined);
+function readGlobalSkillView() {
+  if (readView().page !== "skills") return { keyword: "", selected: undefined as string | undefined };
+  const params = viewParams();
+  const keyword = params.get("q")?.trim() ?? "";
+  const raw = params.get("skill")?.trim() ?? "";
+  const selected = raw === "import" ? importView : validId(raw) ? raw : undefined;
+  return { keyword, selected };
+}
+
+function linkGlobalSkillView(keyword: string, selected: string | undefined, replace = false) {
+  const { page, direct } = readView();
+  if (page !== "skills") return;
+  const params = new URLSearchParams({ page });
+  if (direct) params.set("direct", direct);
+  if (keyword) params.set("q", keyword);
+  if (selected === importView) params.set("skill", "import");
+  else if (selected) params.set("skill", selected);
+  const url = viewLink(params);
+  if (url === window.location.pathname + window.location.search + window.location.hash) return;
+  if (replace) window.history.replaceState(window.history.state, "", url);
+  else pushView(params);
+}
+
+function renderSkillRow(item: SkillSnapshot) {
+  const warnings = skillWarnings(item);
+  return <>
+    <span>{item.name}</span>
+    <span className="skill-source">
+      <span>{skillSource(item)}</span>
+      {warnings.map(warning => <Badge key={warning} tone="warning" size="sm">{warning}</Badge>)}
+    </span>
+  </>;
+}
+
+function SkillDetail({ context, write, selected, onSaved }: ViewProps & { selected: string; onSaved: (id: string) => void }) {
+  const detail = useRead<SkillSnapshot>(context, scopedQuery(skillsPath + "/" + id(selected), context.scope));
   const record = detail.error ? undefined : detail.data;
   const skill = record && record.id === selected &&
     (!record.project_id || record.project_id === context.scope?.project_id) &&
     (!record.channel_id || record.channel_id === context.scope?.channel_id) ? record : undefined;
-  const error = record && !skill ? "快照与所选技能或当前范围不符。" : detail.error;
+  const error = record && !skill ? "技能内容与所选项目或当前范围不符。" : detail.error;
+  function handleSaved(savedId: string) {
+    if (savedId === selected) detail.retry();
+    onSaved(savedId);
+  }
+  return <Data {...detail} label="技能详情" skeleton="detail" data={skill} error={error}>{skill && <>
+    <SkillRecord skill={skill} key={skill.id} />
+    {importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
+      write={write} skill={skill} refreshing={detail.loading} onSaved={handleSaved} />}
+    {skill.source === "project_draft" && skill.content !== undefined &&
+      <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill}
+        refreshing={detail.loading} context={context} write={write} onSaved={handleSaved} />}
+  </>}</Data>;
+}
+
+function GlobalSkills({ context, write }: ViewProps) {
+  const [initial] = useState(readGlobalSkillView);
+  const [keyword, setKeyword] = useState(initial.keyword);
+  const [draft, setDraft] = useState(initial.keyword);
+  const [selected, setSelected] = useState<string | undefined>(initial.selected);
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const importRef = useRef<HTMLButtonElement>(null);
+  const composing = useRef(false);
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const previousSelected = useRef<string | undefined>(selected);
+  const returnTarget = useRef<string | undefined>(selected);
+  const skills = usePage<SkillSnapshot>(context, query(skillsPath, { q: keyword }));
+  const items = skills.data?.items ?? [];
+
+  useEffect(() => {
+    const sync = () => {
+      if (readView().page !== "skills") return;
+      if (debounce.current) clearTimeout(debounce.current);
+      const next = readGlobalSkillView();
+      setKeyword(next.keyword);
+      setDraft(next.keyword);
+      setSelected(next.selected);
+    };
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      if (debounce.current) clearTimeout(debounce.current);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (previousSelected.current === selected) return;
+    previousSelected.current = selected;
+    if (selected !== undefined) {
+      detailRef.current?.focus({ preventScroll: true });
+      detailRef.current?.scrollIntoView?.({ block: "start" });
+      return;
+    }
+    const target = returnTarget.current;
+    returnTarget.current = undefined;
+    if (target === importView) {
+      const trigger = importRef.current ?? listRef.current?.querySelector<HTMLButtonElement>(".skill-empty button");
+      (trigger ?? listRef.current)?.focus({ preventScroll: true });
+      return;
+    }
+    const index = target ? items.findIndex(item => item.id === target) : -1;
+    const row = index >= 0 ? listRef.current?.querySelectorAll<HTMLButtonElement>(".ops-pick button")[index] : undefined;
+    (row ?? searchRef.current ?? listRef.current)?.focus({ preventScroll: true });
+  }, [selected, items]);
+
+  function openSkill(next: string | undefined, replace = false) {
+    if (debounce.current) clearTimeout(debounce.current);
+    setDraft(keyword);
+    if (next !== undefined) returnTarget.current = next;
+    setSelected(next);
+    linkGlobalSkillView(keyword, next, replace);
+  }
+
+  function applySearch(next: string, refetchSame = false) {
+    if (debounce.current) {
+      clearTimeout(debounce.current);
+      debounce.current = undefined;
+    }
+    if (next === keyword) {
+      if (refetchSame) {
+        skills.first();
+        if (!skills.before && !skills.nextFailed) skills.retry();
+      }
+      return;
+    }
+    setKeyword(next);
+    setSelected(undefined);
+    linkGlobalSkillView(next, undefined, true);
+  }
+
+  function showSaved(savedId: string) {
+    if (previousSelected.current !== selected) return;
+    setSelected(savedId);
+    linkGlobalSkillView(keyword, savedId, true);
+  }
+
+  if (selected !== undefined) {
+    return <section className="skill-subview" aria-label="技能详情" tabIndex={-1} ref={detailRef}>
+      <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={() => openSkill(undefined)}>
+        <Icon name="back" size={14} />返回技能库
+      </Button>
+      {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
+        <SkillDetail key={selected} context={context} write={write} selected={selected} onSaved={showSaved} />}
+    </section>;
+  }
+
+  const emptyAll = skills.data !== undefined && items.length === 0 && !keyword && !skills.before && !skills.error;
+  const showToolbar = !emptyAll && (skills.data !== undefined || !!keyword || !!skills.before);
+
+  return <section className="skill-index" aria-label="技能列表" tabIndex={-1} ref={listRef}>
+    {showToolbar && <div className="skill-toolbar">
+      <form role="search" aria-label="技能库" className="skill-search-form" onSubmit={event => {
+        event.preventDefault();
+        if (!composing.current) applySearch(draft.trim(), true);
+      }}>
+        <Input ref={searchRef} type="search" size="sm" leadingIcon={<Icon name="search" size={14} />}
+          clearable placeholder="搜索技能" aria-label="搜索技能" name="q" value={draft}
+          onCompositionStart={() => {
+            composing.current = true;
+            if (debounce.current) {
+              clearTimeout(debounce.current);
+              debounce.current = undefined;
+            }
+          }}
+          onCompositionEnd={event => {
+            composing.current = false;
+            const next = event.currentTarget.value;
+            setDraft(next);
+            debounce.current = setTimeout(() => applySearch(next.trim()), 250);
+          }}
+          onValueChange={next => {
+            setDraft(next);
+            if (debounce.current) clearTimeout(debounce.current);
+            if (!composing.current) debounce.current = setTimeout(() => applySearch(next.trim()), 250);
+          }}
+          onClear={() => {
+            setDraft("");
+            applySearch("");
+          }}
+          onKeyDown={event => {
+            if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && (draft || keyword)) {
+              event.preventDefault();
+              event.stopPropagation();
+              setDraft("");
+              applySearch("");
+            }
+          }} />
+      </form>
+      <Button ref={importRef} type="button" variant="primary" size="sm"
+        disabled={context.readOnly || write.busy} onClick={() => openSkill(importView)}>导入技能</Button>
+    </div>}
+    <Data {...skills} label="技能列表" skeleton="rows">
+      {emptyAll ? <EmptyState className="skill-empty" title="暂无技能"
+        primaryAction={context.readOnly ? undefined : { label: "导入技能", onClick: () => openSkill(importView) }} /> :
+        items.length === 0 ? <EmptyState variant="no-results" size="sm" className="skill-empty" title="没有匹配的技能"
+          secondaryAction={{ label: "清除筛选", onClick: () => { setDraft(""); applySearch(""); searchRef.current?.focus(); } }} /> :
+        <PickList items={items} selected={selected} onPick={item => openSkill(item.id)} itemLabel={skillLabel}
+          render={renderSkillRow} empty="暂无技能" />}
+    </Data>
+    {skills.controls}
+  </section>;
+}
+
+function ScopedSkills({ context, write }: ViewProps) {
+  const [keyword, setKeyword] = useState("");
+  const [selected, setSelected] = useState<string | null>();
+  const skills = usePage<SkillSnapshot>(context, query(skillsPath, {
+    project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, q: keyword,
+  }));
   function search(q: string) {
     if (q === keyword) {
       skills.first();
@@ -57,45 +261,33 @@ export function Skills({ context, write }: ViewProps) {
   const dirty = !!(editor.draft.name || editor.draft.content);
   const status = editor.draft.pending ? (write.busy ? undefined : "等待回执") :
     editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
-  function showSaved(id: string) {
-    if (id === selected) detail.retry();
-    setSelected(current => current === selected ? id : current);
+  function showSaved(savedId: string) {
+    setSelected(current => current === selected ? savedId : current);
   }
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
     toolbar={<>
       {context.scope && <ResourceScope context={context} />}
-      <Button type="button" variant={context.scope || selected === importView ? "secondary" : "primary"}
+      <Button type="button" size="sm" variant="secondary"
         disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>导入技能</Button>
     </>} showCreateLabel createDisabled={context.readOnly}
     createStatus={status}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={false} label="技能关键词" action="搜索技能"
+      <Search scope="项目技能" showScope={false} label="搜索技能" action="搜索技能"
         keyword={keyword} onSearch={search} />
-      <Data {...skills} label="技能列表">
+      <Data {...skills} label="技能列表" skeleton="rows">
         <PickList items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)} itemLabel={skillLabel}
-          render={item => <>
-            <span>{item.name}</span>
-            <span className="skill-source">{skillSource(item)}
-              {skillWarnings(item).map(warning => <small key={warning}>{warning}</small>)}
-            </span>
-          </>} empty={keyword ? "本页没有匹配的技能。" : "本页暂无可见的技能。"} />
+          render={renderSkillRow} empty={keyword ? "没有匹配的技能" : "暂无技能"} />
       </Data>
       {skills.controls}
-      {!context.scope?.channel_id && <Disclosure className="skill-help" label="在哪里新建草稿">
-        <p>进入频道，在频道侧栏打开「项目技能」，再选「新建技能草稿」。</p>
-      </Disclosure>}
     </>}>
       {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
-        selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
-        <SkillRecord skill={skill} key={skill.id} />
-        {importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
-          write={write} skill={skill} refreshing={detail.loading} onSaved={showSaved} />}
-        {skill.source === "project_draft" && skill.content !== undefined &&
-          <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill}
-            refreshing={detail.loading} context={context} write={write} onSaved={showSaved} />}
-      </>}</Data> : context.scope?.channel_id ?
-        <SkillEditor context={context} write={write} editor={editor} onSaved={showSaved} /> : null}
+        selected ? <SkillDetail key={selected} context={context} write={write} selected={selected} onSaved={showSaved} /> :
+        context.scope?.channel_id ? <SkillEditor context={context} write={write} editor={editor} onSaved={showSaved} /> : null}
   </RecordView>;
+}
+
+export function Skills({ context, write }: ViewProps) {
+  return context.scope ? <ScopedSkills context={context} write={write} /> : <GlobalSkills context={context} write={write} />;
 }
 
 export function Experiences({ context, write }: ViewProps) {

@@ -157,9 +157,11 @@ it("批量处理逐条展示结果，结果待核对的记录不能重放或改�
   expect(button("批量重放")).toBeDisabled();
   fireEvent.click(checkbox(/选择消息 #7/));
   fireEvent.click(button("批量重放"));
-  const status = await screen.findByRole("status");
-  expect(status).toHaveTextContent(/#5.*原成员已离开/);
-  expect(status).toHaveTextContent(/#6.*已请求重放/);
+  await waitFor(() => {
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/#5.*原成员已离开/);
+    expect(status).toHaveTextContent(/#6.*已请求重放/);
+  });
   expect(checkbox(/选择消息 #5/)).toBeChecked();
   expect(checkbox(/选择消息 #6/)).not.toBeChecked();
   fireEvent.click(checkbox(/选择消息 #7/));
