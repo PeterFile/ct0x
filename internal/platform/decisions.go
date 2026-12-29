@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 func (s *Service) DecisionReceipts(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
@@ -274,7 +275,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			if err := attachPublicationOwner(tx, events, source, task); err != nil {
+			if err := attachPublicationOwner(tx, events, source, task, remote.DeviceID(ctx) == ""); err != nil {
 				return d, err
 			}
 		case domain.HandoverTask:

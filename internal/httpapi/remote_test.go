@@ -150,7 +150,7 @@ func (remoteReader) AgentRuns(_ context.Context, scope domain.Scope, _ domain.ID
 }
 
 func TestRemoteReads(t *testing.T) {
-	handler, err := routeHandler(remoteRoutes(remoteReader{}))
+	handler, err := routeHandler(remoteReadRoutes(remoteReader{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestRemoteReads(t *testing.T) {
 }
 
 func TestRemoteAllowlist(t *testing.T) {
-	handler, err := routeHandler(remoteRoutes(remoteReader{}))
+	handler, err := routeHandler(remoteReadRoutes(remoteReader{}))
 	if err != nil {
 		t.Fatal(err)
 	}

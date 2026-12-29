@@ -1,0 +1,152 @@
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { api, channelPath, errorText, pendingWrites, request, subscribeJournal } from "../../api/client";
+import { directChatsPath, directPath } from "../../api/directChats";
+import { eventRevision, useEvents } from "../../api/events";
+import { useCatalog, useQuery } from "../../api/queries";
+import type { BotConversation, ConversationIndex, DirectChat, InboxChannel, Project } from "../../api/types";
+import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
+import { EmptyState } from "../../ui/EmptyState";
+import { useIconTips } from "../../ui/useIconTips";
+import { extractChannelScope } from "../chat/composerTokens";
+import { useChatUploads } from "../chat/uploads";
+import { summarizeInbox } from "../inbox/inboxData";
+import { RemoteActions } from "./RemoteActions";
+import { RemoteConversation } from "./RemoteConversation";
+import { RemoteWrites } from "./RemoteWrites";
+
+function conversations(index: ConversationIndex, projects: Pick<Project, "id" | "name">[], chats: DirectChat[]) {
+  const names = new Map(projects.map(p => [p.id, p.name]));
+  const direct = new Map(chats.map(chat => [chat.id, chat]));
+  const rows: RemoteRow[] = [];
+  for (const { pinned = false, channel, direct_chat_id } of index.items ?? []) {
+    if (channel) {
+      const scope = { project_id: channel.project_id, channel_id: channel.id };
+      const detail = [names.get(channel.project_id), channel.archived_at ? "已归档" : "频道"].filter(Boolean).join(" · ");
+      rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly: !!channel.archived_at });
+    } else {
+      const chat = direct.get(direct_chat_id);
+      if (!chat) continue;
+      const detail = [chat.project_name, chat.branch ? "分支" : "私聊", chat.bot_name, chat.read_only && "历史"].filter(Boolean).join(" · ");
+      rows.push({ path: directPath(chat.id), chat, title: chat.title, detail, pinned, readOnly: !!chat.read_only });
+    }
+  }
+  rows.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  return { rows, bots: index.bots ?? [] };
+}
+
+export type RemoteRow = { path: string; title: string; detail: string; pinned: boolean; readOnly: boolean } & (
+  { chat: DirectChat; scope?: never } | { chat?: never; scope: { project_id: string; channel_id: string } }
+);
+
+function BotPicker({ bots, online, open, close }: {
+  bots: BotConversation[]; online: boolean; open: (path: string) => void; close: () => void;
+}) {
+  const dialog = useDialogExit(close);
+  const [busy, setBusy] = useState("");
+  const [failure, setFailure] = useState("");
+  async function choose(bot: BotConversation) {
+    if (busy || !online || bot.primary_unavailable) return;
+    const path = api + "/bots/" + encodeURIComponent(bot.id) + "/primary-chat";
+    if (!bot.primary_chat_id && pendingWrites().some(write => write.path === path)) {
+      setFailure("主会话写入待确认，请先核对结果。");
+      return;
+    }
+    setBusy(bot.id);
+    setFailure("");
+    try {
+      const id = bot.primary_chat_id || (await request<DirectChat>(path, { method: "POST", body: {} })).id;
+      dialog.onDismiss();
+      open(directPath(id));
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy("");
+    }
+  }
+  return <Dialog {...dialog} title="打开 Bot 私聊" icon={<Icon name="bots" size={18} />} busy={!!busy}>
+    {!bots.length && <EmptyState compact title="暂无 Bot" description="请先在主机上添加 Bot。" />}
+    {bots.map(bot => <Button key={bot.id} variant="link" className="client-row" disabled={!online || !!busy || bot.primary_unavailable}
+      onClick={() => void choose(bot)}>
+      <Icon name="thread" size={16} /><span>{bot.name}{bot.primary_unavailable && <small>主会话暂不可用</small>}</span>
+      <Icon name="chevronRight" size={16} />
+    </Button>)}
+    {failure && <p role="alert">{failure}</p>}
+  </Dialog>;
+}
+
+export function RemoteWorkspace({ host, onHosts, verify }: { host: string; onHosts: () => void; verify: () => void }) {
+  useIconTips();
+  const [selection, select] = useState("");
+  const events = useEvents(extractChannelScope(selection));
+  const { status, changes } = events;
+  const online = status === "live";
+  const [revision, refresh] = useReducer(n => n + 1, 0);
+  const subscribed = changes.reset > 0;
+  const projectRevision = eventRevision(changes, "project");
+  const channelRevision = Math.max(projectRevision, eventRevision(changes, "channel"), eventRevision(changes, "message"));
+  const directRevision = Math.max(projectRevision, eventRevision(changes, "direct_chat"), eventRevision(changes, "bot"));
+  const index = useQuery<ConversationIndex>(subscribed ? api + "/conversations" : "", Math.max(channelRevision, directRevision) + revision);
+  const projects = useCatalog<Pick<Project, "id" | "name">>(subscribed ? api + "/projects" : "", projectRevision + revision);
+  const chats = useCatalog<DirectChat>(subscribed ? directChatsPath : "", directRevision + revision);
+  const data = useMemo(() => index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
+    [index.data, projects.data, chats.data]);
+  const error = index.error || projects.error || chats.error;
+  useEffect(() => {
+    if (status === "offline" && !document.hidden) verify();
+  }, [status, verify]);
+  const inbox = useQuery<InboxChannel[]>(subscribed ? api + "/me/inbox" : "", Math.max(channelRevision, eventRevision(changes, "inbox")) + revision);
+  const summary = useMemo(() => summarizeInbox(inbox.data), [inbox.data]);
+  const [writes, setWrites] = useState(pendingWrites);
+  const [picker, setPicker] = useState(false);
+  const uploads = useChatUploads();
+  const current = data?.rows.find(row => row.path === selection);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => subscribeJournal(() => setWrites(pendingWrites())), []);
+  useEffect(() => {
+    window.addEventListener("aw:remote-confirmed", refresh);
+    return () => window.removeEventListener("aw:remote-confirmed", refresh);
+  }, [refresh]);
+
+  const notice = status === "offline" ? "连接中断，正在重连。当前内容可能已过期。" : error || inbox.error;
+  return <main className="client-workspace client-active" data-selected={!!current}>
+    <RemoteWrites online={online} />
+    <aside>
+      <header>
+        <h1>会话</h1>
+        <Button variant="icon" aria-label="打开 Bot 私聊" data-tip="打开 Bot 私聊" disabled={!data || !online} onClick={() => setPicker(true)}>
+          <Icon name="plus" size={16} />
+        </Button>
+        {!current && <RemoteActions changes={changes} online={online} onSelect={select} />}
+        <Button variant="link" onClick={onHosts}>切换主机</Button>
+      </header>
+      <div className="client-host"><Icon name="providers" size={14} /><span>{host}</span></div>
+      <nav aria-label="会话">
+        {notice && data && <p role="status">{notice}</p>}
+        {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
+          : !data ? <p role="status">{notice || "正在读取会话…"}</p> : !data.rows.length ? <EmptyState compact title="暂无会话" />
+          : data.rows.map(row => {
+            const unread = row.chat ? row.chat.unread : summary.channelUnread.get(row.path);
+            return <Button key={row.path} variant="link" className="client-row" aria-current={row === current ? "page" : undefined}
+              onClick={event => { trigger.current = event.currentTarget; select(row.path); }}>
+              <Icon name={row.scope ? "hash" : row.chat.branch ? "reply" : "thread"} size={16} />
+              <span>{row.title}<small>{row.detail}</small></span>
+              <span className="client-count">
+                {!!unread && <small aria-label={unread + " 条未读"}>{unread}</small>}
+                {row.pinned && <Icon name="pin" size={14} />}
+              </span>
+            </Button>;
+          })}
+      </nav>
+    </aside>
+    {current && data ? <RemoteConversation key={current.path} row={current} bots={data.bots} events={events} writes={writes}
+      inbox={summary.byPath.get(current.path)} uploads={uploads} notice={notice} refresh={refresh} onSelect={select}
+      back={() => {
+        select("");
+        requestAnimationFrame(() => trigger.current?.focus());
+      }} /> : <div className="client-center"><EmptyState title="选择会话查看消息" /></div>}
+    {picker && <BotPicker bots={data?.bots ?? []} online={online} close={() => setPicker(false)}
+      open={path => { select(path); refresh(); }} />}
+  </main>;
+}

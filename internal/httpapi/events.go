@@ -16,6 +16,10 @@ const (
 )
 
 func events(s domain.Service) http.HandlerFunc {
+	return eventStream(s, false)
+}
+
+func eventStream(s domain.Service, remote bool) http.HandlerFunc {
 	slots := make(chan struct{}, 32)
 	return func(w http.ResponseWriter, r *http.Request) {
 		q, err := readRequest(r, "project_id channel_id after activity_project_id activity_channel_id activity_subarea_id")
@@ -120,6 +124,9 @@ func events(s domain.Service) http.HandlerFunc {
 					if update.SubareaID != subarea {
 						continue
 					}
+					if remote {
+						update.Tools, update.Reason, update.Steerable = nil, "", false
+					}
 					data, err := json.Marshal(update)
 					if err != nil || len(data) > 4096 || !send(fmt.Sprintf("event: activity\ndata: %s\n\n", data)) {
 						return
@@ -133,6 +140,9 @@ func events(s domain.Service) http.HandlerFunc {
 			case event, ok := <-stream:
 				if !ok {
 					return
+				}
+				if remote && !remoteEvent(event.Type) {
+					continue
 				}
 				if !bounded(string(event.Type), 64) || event.Type == "" || !bounded(event.ID, 256) {
 					return

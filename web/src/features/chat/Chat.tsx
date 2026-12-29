@@ -225,6 +225,7 @@ type Props = {
   renderSubarea?: (id: string) => ReactNode;
   members: Member[];
   messageRevision: number;
+  resetRevision?: number;
   receiptRevision?: number;
   changes?: ChangeScope;
   policyRevision?: number;
@@ -260,7 +261,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision,
+  channelName, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
   experienceShares, onOpenExperience, directCheck, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
@@ -304,7 +305,7 @@ export function Chat({
   const tokenCounterRef = useRef(0);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
-  const feed = useFeed(path, messageRevision, activityFresh, subareaId, jump?.source && (direct?.project_id ?? jump.source.project_id ?? ""));
+  const feed = useFeed(path, messageRevision, activityFresh, subareaId, jump?.source && (direct?.project_id ?? jump.source.project_id ?? ""), resetRevision);
   const constraints = useConstraintNotices(path, composerOnly ? undefined : subareaId, feed.items);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal, direct?.first_unread_message_id);
   const noticeButton = useRef<HTMLButtonElement>(null);

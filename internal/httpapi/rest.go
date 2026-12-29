@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 const (
@@ -179,7 +180,11 @@ func (noBody) decodeRequest(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func change[B, R any](method, path, fields string, status int, call func(request, B, domain.Mutation) (R, error)) Route {
-	return Route{method, path, func(w http.ResponseWriter, r *http.Request) {
+	return Route{method, path, changeHandler(method, "", fields, status, call)}
+}
+
+func changeHandler[B, R any](method, suffix, fields string, status int, call func(request, B, domain.Mutation) (R, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		q, err := readRequest(r, fields)
 		if err != nil {
 			writeProblem(w, err)
@@ -202,14 +207,23 @@ func change[B, R any](method, path, fields string, status int, call func(request
 		} else if !DecodeJSON(w, r, &body) {
 			return
 		}
-		mutation.PayloadSHA256 = canonicalSHA(struct {
-			Path  string `json:"path"`
-			Query string `json:"query"`
-			Body  B      `json:"body"`
-		}{r.URL.Path, q.query.Encode(), body})
+		mutation.PayloadSHA256 = mutationSHA(method, strings.TrimSuffix(r.URL.Path, suffix), q.query.Encode(), remote.DeviceID(q.ctx), body)
 		result, err := call(q, body, mutation)
 		respond(w, status, result, err)
-	}}
+	}
+}
+
+func mutationSHA(method, path, query, device string, body any) string {
+	if device == "" {
+		method = ""
+	}
+	return canonicalSHA(struct {
+		Path   string `json:"path"`
+		Query  string `json:"query"`
+		Body   any    `json:"body"`
+		Method string `json:"method,omitempty"`
+		Device string `json:"device,omitempty"`
+	}{path, query, body, method, device})
 }
 
 func canonicalSHA(value any) string {

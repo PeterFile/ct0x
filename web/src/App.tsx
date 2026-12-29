@@ -6,7 +6,7 @@ import type { BranchSource } from "./api/types";
 import type { InspectionGrant, InspectionReference } from "./api/suggestions";
 import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
-import { eventKey, useEvents } from "./api/events";
+import { eventRevision, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
@@ -144,29 +144,6 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
   skills: ["skill"], reconcile: ["turn", "task"],
 };
-
-function useChannelTasks(path: string, revision: number, live: boolean) {
-  const connection = useRef({ path, live, pending: false });
-  const [refresh, recheck] = useReducer((value: number) => value + 1, 0);
-  const current = revision + refresh;
-  const result = useCatalog<Task>(path ? path + "/tasks" : "", current);
-  useEffect(() => {
-    const last = connection.current;
-    if (!path || last.path !== path) {
-      connection.current = { path, live, pending: false };
-      return;
-    }
-    if (last.live !== live) {
-      last.live = live;
-      last.pending = true;
-    }
-    if (last.pending && result.revision === current) {
-      last.pending = false;
-      recheck();
-    }
-  }, [path, live, current, result.revision]);
-  return result;
-}
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   useIconTips();
@@ -326,7 +303,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   const inlineSearch = !mobile && !compactSearch && space !== "narrow";
-  const tasks = useChannelTasks(path, revision("task", scope) + revision("turn", scope) + revision("decision", scope), status === "live");
+  const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const runTargets = useRunTargets(!scopeArchived && !page ? scope : undefined,
     revision("turn", scope) + revision("task", scope) + Number(status === "live"), status === "offline");
@@ -412,7 +389,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const queued = writes.length;
 
   function revision(type: EventType, eventScope?: Partial<Scope> & { entity_id?: string }) {
-    return (local.reset ?? 0) + (local[type] ?? 0) + changes.reset + (changes.events.get(eventKey(type, eventScope))?.revision ?? 0);
+    return (local.reset ?? 0) + (local[type] ?? 0) + eventRevision(changes, type, eventScope);
   }
 
   useLayoutEffect(() => {
@@ -1029,7 +1006,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
-      messageRevision={directMessageRevision} activityFresh={status === "live"}
+      messageRevision={directMessageRevision} resetRevision={changes.reset} activityFresh={status === "live"}
       decisionsByMessage={directQuestions.pending} answersByMessage={directQuestions.history} onAnswer={refreshDecisions}
       questionError={directHistory.error || directList.error || decisions.error}
       questionChecking={!directReady || !decisionsReady || directHistory.revision !== directQuestionRevision}
@@ -1057,7 +1034,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
       receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
       policyRevision={revision("policy", scope)}
-      messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
+      messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)} resetRevision={changes.reset}
       inbox={summary.byPath.get(areaLocation)} onRead={markRead}
       visible={composerOnly ? false : primary ? visible : !inbox && showSplitSubarea}
       layoutSignal={layoutSignal}

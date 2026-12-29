@@ -23,6 +23,14 @@ export async function restoreClientState() {
   values = restored;
 }
 
+export async function flushClientState() {
+  let pending;
+  do {
+    pending = saved;
+    await pending;
+  } while (pending !== saved);
+}
+
 export function readStored(key: string) {
   return isClient ? values?.get(key) ?? null : localStorage.getItem(key);
 }

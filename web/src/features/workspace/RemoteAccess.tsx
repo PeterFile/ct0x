@@ -10,7 +10,7 @@ import { Switch } from "../../ui/Switch";
 import { formatDateTime, timestamp } from "../../ui/format";
 import "./remote-access.css";
 
-type Device = { id: string; name: string; last_seen?: string };
+type Device = { id: string; name: string; last_seen?: string; workspace?: boolean };
 type Invitation = { invitation_id: string; qr: string; expires_at: string };
 type Status = {
   enabled: boolean;
@@ -26,7 +26,7 @@ type Command =
   | { action: "enable"; interface: string }
   | { action: "disable" | "invite" }
   | { action: "cancel"; invitation_id: string }
-  | { action: "approve" | "reject"; invitation_id: string; id: string }
+  | { action: "approve" | "approve_workspace" | "reject"; invitation_id: string; id: string }
   | { action: "remove"; id: string };
 
 async function settings(command?: Command, signal?: AbortSignal) {
@@ -43,19 +43,21 @@ async function settings(command?: Command, signal?: AbortSignal) {
 }
 
 function ConfirmDevice({ device, disabled, decide }: {
-  device: Device; disabled: boolean; decide: (action: "approve" | "reject") => void;
+  device: Device; disabled: boolean; decide: (action: "approve" | "approve_workspace" | "reject") => void;
 }) {
   const [matched, setMatched] = useState(false);
+  const blocked = disabled || !matched || !/^[a-f0-9]{64}$/.test(device.id);
   return <div className="ws-stack">
     <h2>确认配对 · <bdi>{device.name}</bdi></h2>
     <p>请核对另一台设备上显示的名称和完整公钥指纹。同名设备也可能来自他人。</p>
     <code dir="ltr">{device.id}</code>
+    <p>只读设备可查看会话和运行状态。允许操作工作区后，设备还可发送消息、上传附件、查看变更、管理任务和批准单次命令。任务和消息可能使用主机的模型额度。</p>
     <label className="remote-access-match"><input type="checkbox" checked={matched} disabled={disabled}
       onChange={event => setMatched(event.currentTarget.checked)} />两端名称和指纹一致</label>
     <div className="button-row">
       <Button variant="secondary" disabled={disabled} onClick={() => decide("reject")}>拒绝</Button>
-      <Button disabled={disabled || !matched || !/^[a-f0-9]{64}$/.test(device.id)}
-        onClick={() => decide("approve")}>允许只读访问</Button>
+      <Button variant="outline" disabled={blocked} onClick={() => decide("approve")}>允许只读访问</Button>
+      <Button disabled={blocked} onClick={() => decide("approve_workspace")}>允许操作工作区</Button>
     </div>
   </div>;
 }
@@ -64,7 +66,7 @@ function PairedDevice({ device, busy, remove }: { device: Device; busy: boolean;
   const [confirm, setConfirm] = useState(false);
   return <article className="remote-access-row">
     <div>
-      <h3><bdi>{device.name}</bdi></h3>
+      <h3><bdi>{device.name}</bdi> <Badge size="sm">{device.workspace ? "可操作工作区" : "只读"}</Badge></h3>
       <p>最近连接　{timestamp(device.last_seen, "尚未连接") ?? "尚未连接"}</p>
       <code dir="ltr">{device.id}</code>
       {confirm && <p>移除后将立即断开这台设备的连接。再次访问需要重新扫码，设备上已有的副本不会被删除。</p>}
@@ -174,7 +176,7 @@ export function RemoteAccess() {
             <h2>局域网访问 <Badge size="sm" dot tone={waiting ? "warning" : status.enabled ? "success" : "neutral"}>
               {waiting ? "等待恢复" : status.enabled ? "已开启" : "已关闭"}
             </Badge></h2>
-            <p>配对设备只能查看项目、频道、私聊、分支和运行状态，不能发送消息或操作终端。公网访问已关闭。</p>
+            <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。远程终端和公网访问已关闭。</p>
             {status.enabled && <p>关闭后将断开所有远程连接，保留已配对的设备。</p>}
           </div>
           <Switch aria-label="局域网访问" checked={status.enabled} disabled={busy || !status.enabled && (!ready || !!readError)}

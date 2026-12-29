@@ -20,9 +20,10 @@ import (
 )
 
 type device struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	LastSeen string `json:"last_seen,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	LastSeen  string `json:"last_seen,omitempty"`
+	Workspace bool   `json:"workspace,omitempty"`
 }
 
 type record struct {
@@ -336,7 +337,7 @@ func (m *Manager) manage(c command) (any, error) {
 		return nil, m.remove(c.ID)
 	case "invite":
 		return m.begin(rand.Text())
-	case "approve", "reject", "cancel":
+	case "approve", "approve_workspace", "reject", "cancel":
 		return nil, m.decide(c)
 	default:
 		return nil, errors.New("不支持的设备操作")

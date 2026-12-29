@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 func attachmentUploadRoute(s domain.Service, path string) Route {
@@ -30,6 +31,9 @@ func attachmentUploadRoute(s domain.Service, path string) Route {
 			attachment, err = s.UploadDirectAttachment(q.ctx, q.id("chat"), name, r.Body, keys[0])
 		} else {
 			attachment, err = s.UploadAttachment(q.ctx, q.scope, name, r.Body, keys[0])
+		}
+		if err != nil && remote.DeviceID(q.ctx) != "" {
+			err = resolveProblem(err).Code
 		}
 		respond(w, http.StatusCreated, attachment, err)
 	}}

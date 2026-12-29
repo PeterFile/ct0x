@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../../api/client";
+import { flushClientState } from "../../api/clientState";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { Input } from "../../ui/Input";
 import { ReadOnlyWorkspace } from "./ReadOnlyWorkspace";
+import { RemoteWorkspace } from "./RemoteWorkspace";
 import { useForeground } from "./useForeground";
 import "./remote.css";
 
@@ -12,6 +14,26 @@ type Host = { id: string; name: string };
 type Status = { active?: string; hosts: Host[]; pending?: Host; error?: string; camera: boolean };
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
+
+async function readAccess(signal: AbortSignal) {
+  try {
+    return await request<{ workspace: boolean }>("/api/v1/remote-access", { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { workspace: false };
+    throw error;
+  }
+}
+
+function Workspace({ host, onHosts }: { host: string; onHosts: () => void }) {
+  const { data, error, refresh } = useForeground(readAccess, 0, true);
+  if (!data) return <main className="client-center">
+    <EmptyState title={error || "正在连接主机…"} variant={error ? "error" : undefined}
+      primaryAction={error ? { label: "重试", onClick: refresh } : undefined}
+      secondaryAction={{ label: "切换主机", onClick: onHosts }} />
+  </main>;
+  return data.workspace === true ? <RemoteWorkspace host={host} onHosts={onHosts} verify={refresh} />
+    : <ReadOnlyWorkspace host={host} onHosts={onHosts} />;
+}
 
 export function RemoteClient() {
   const [settings, setSettings] = useState(false);
@@ -41,6 +63,7 @@ export function RemoteClient() {
     setBusy(action);
     setFailure("");
     try {
+      if (action !== "cancel") await flushClientState();
       const response = await fetch(control + action, {
         method: "POST", redirect: "error", mode: "same-origin",
         headers: body instanceof File ? { "Content-Type": body.type, "X-Device-Name": encodeURIComponent(name.trim()) }
@@ -64,7 +87,7 @@ export function RemoteClient() {
       primaryAction={error ? { label: "重试", onClick: refresh } : undefined} />
   </main>;
   if (current && !settings && !data.pending && !busy) {
-    return <ReadOnlyWorkspace key={current.id} host={current.name} onHosts={() => setSettings(true)} />;
+    return <Workspace key={current.id} host={current.name} onHosts={() => setSettings(true)} />;
   }
   const disabled = !!busy || !name.trim();
   return <main className="client-center">
@@ -83,7 +106,7 @@ export function RemoteClient() {
             <Icon name={host === current ? "check" : "providers"} size={16} /><span>{host.name}</span><Icon name="chevronRight" size={15} />
           </Button>)}
         </div>}
-        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可只读查看会话和运行状态。</p>
+        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务和审批。</p>
         <Input id="device-name" label="本机名称" placeholder="例如，随身平板" maxLength={64} autoComplete="off"
           value={name} disabled={!!busy} onValueChange={setName} />
         <div className="client-actions">

@@ -73,6 +73,9 @@ func (f *fixture) restart() {
 			f.t.Error("请求缺少身份或恢复了 TLS 会话")
 		}
 		f.reads.Add(1)
+		if WorkspaceAccess(r.Context()) {
+			id += ":workspace"
+		}
 		io.WriteString(w, id)
 		if r.URL.Path == "/stream" {
 			http.NewResponseController(w).Flush()
@@ -217,12 +220,18 @@ func submit(t *testing.T, c code, in application) <-chan result {
 
 func (f *fixture) approve(h handset) tls.Certificate {
 	f.t.Helper()
+	return f.approveAs(h, "approve")
+}
+
+func (f *fixture) approveAs(h handset, action string) tls.Certificate {
+	f.t.Helper()
 	c := f.scan()
 	reply := submit(f.t, c, h.request(f.t, c))
 	cmd := f.awaitPending()
 	if cmd.ID != h.id {
 		f.t.Fatal("申请指纹错误")
 	}
+	cmd.Action = action
 	f.call(cmd, 204)
 	r := <-reply
 	if r.status != 200 || len(r.certificate) == 0 {
@@ -603,5 +612,19 @@ func TestRemoteAddressChange(t *testing.T) {
 	f.restart()
 	if f.snapshot().Enabled || f.active.Load() != 0 {
 		t.Fatal("关闭后重新开启了远程访问")
+	}
+}
+
+func TestRemoteWorkspaceGrant(t *testing.T) {
+	f := setup(t)
+	f.enable()
+	reader, writer := phone(t), phone(t)
+	first := f.approve(reader)
+	second := f.approveAs(writer, "approve_workspace")
+	for range 2 {
+		addr := f.host.api.Addr().String()
+		read(t, client(t, f.state.Root, addr, &first), reader.id)
+		read(t, client(t, f.state.Root, addr, &second), writer.id+":workspace")
+		f.restart()
 	}
 }

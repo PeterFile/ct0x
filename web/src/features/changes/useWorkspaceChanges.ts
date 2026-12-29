@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { watchStreamConnection } from "../../api/events";
 import type { WorkspaceChanges } from "../../api/types";
 import { id, type ApiRequest } from "../operations/shared";
 
@@ -36,6 +37,7 @@ export function useWorkspaceChanges({
   const initializedRef = useRef<string | undefined>(undefined);
   const seenKeysRef = useRef<Set<string>>(new Set());
   const turnRef = useRef<string | undefined>(undefined);
+  const frameRef = useRef(0);
   const seqRef = useRef<number>(-1);
   const liveRef = useRef<boolean>(false);
 
@@ -126,14 +128,15 @@ export function useWorkspaceChanges({
     }
 
     const controller = new AbortController();
+    const frame = frameRef.current;
     const path = `/api/v1/projects/${id(projectId)}/workspace-changes`;
     request<WorkspaceChanges>(path, { signal: controller.signal }).then(
       data => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || frame !== frameRef.current) return;
         applySnapshot(projectId, data, false, { revision, attempt });
       },
       cause => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || frame !== frameRef.current) return;
         const message = typeof cause === "object" && cause !== null && "problem" in cause
           ? (cause as { problem?: { message?: string } }).problem?.message || "无法读取变更。"
           : "无法读取变更。";
@@ -155,39 +158,50 @@ export function useWorkspaceChanges({
     if (!projectId || readOnly || typeof EventSource === "undefined") return;
     let source: EventSource | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
     let delay = 800;
 
     function connect() {
-      if (disposed) return;
       const streamUrl = `/api/v1/projects/${id(projectId!)}/workspace-changes/stream`;
       const connection = new EventSource(streamUrl);
       source = connection;
+      let first = true;
       connection.onopen = () => {
-        delay = 800;
+        if (source === connection) delay = 800;
       };
       connection.addEventListener("workspace_changes", ((event: MessageEvent<string>) => {
-        if (disposed || source !== connection) return;
+        if (source !== connection) return;
         try {
           const parsed = JSON.parse(event.data) as WorkspaceChanges;
           if (parsed && parsed.project_id === projectId) {
+            if (first && parsed.sequence < seqRef.current) initializedRef.current = undefined;
+            first = false;
+            frameRef.current++;
             applySnapshot(projectId, parsed, true);
           }
         } catch {}
       }) as EventListener);
       connection.onerror = () => {
-        if (disposed || source !== connection) return;
+        if (source !== connection) return;
+        source = undefined;
         connection.close();
         retryTimer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15_000);
       };
     }
 
-    connect();
-    return () => {
-      disposed = true;
-      source?.close();
+    function stop() {
       clearTimeout(retryTimer);
+      source?.close();
+      source = undefined;
+    }
+    const unwatch = watchStreamConnection(visible => {
+      stop();
+      if (visible) connect();
+    });
+    if (!document.hidden) connect();
+    return () => {
+      unwatch();
+      stop();
     };
   }, [projectId, readOnly, applySnapshot]);
 

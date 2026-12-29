@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, request } from "../../api/client";
 import { directPath, validId } from "../../api/directChats";
@@ -71,6 +71,11 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
   </div>;
 }
 
+function watchVisibility(change: () => void) {
+  document.addEventListener("visibilitychange", change);
+  return () => document.removeEventListener("visibilitychange", change);
+}
+
 export function DirectActivity({ chat, messages, questions, revision, visible, refresh, onPreview }: {
   questions?: ReadonlyMap<string, Decision>;
   chat: DirectChat; messages: Message[]; revision: number; visible: boolean; refresh: () => void; onPreview: (preview: PreviewReference) => void;
@@ -78,7 +83,8 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   const path = directPath(chat.id);
   const [tick, poll] = useReducer(value => value + 1, 0);
   const [confirmed, setConfirmed] = useState("");
-  const snapshot = useQuery<Activity>(visible ? path + "/activity" : "", revision + tick);
+  const foreground = useSyncExternalStore(watchVisibility, () => !document.hidden);
+  const snapshot = useQuery<Activity>(visible && foreground ? path + "/activity" : "", revision + tick);
   const { data, error } = snapshot;
   const fresh = "revision" in snapshot && snapshot.revision === revision + tick;
   const state = data?.state;

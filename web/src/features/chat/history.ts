@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
 import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directChatsPath, directPath, inDirectChat } from "../../api/directChats";
 import { subscribeMessageUpdates } from "../../api/events";
+import { useRefresh } from "../../api/queries";
 import type { BranchSource, HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
@@ -26,7 +27,7 @@ export async function readSourceMessage(source: BranchSource, project: string | 
   const page = await history(messageLookup(path), { message_id: source.message_id, subarea_id: source.subarea_id }, signal);
   const message = page.items?.[0];
   if (page.items?.length !== 1 || page.next_cursor || !message || message.id !== source.message_id ||
-      !inChat(message, path) || message.subarea_id !== source.subarea_id || message.project_id !== (project ?? "") ||
+      !inChat(message, path) || message.subarea_id !== source.subarea_id || (message.project_id ?? "") !== (project ?? "") ||
       !Number.isSafeInteger(message.sequence) || message.sequence <= 0) {
     throw new ApiError(404, { code: "not_found", message: "原消息已不可用。" });
   }
@@ -57,7 +58,7 @@ function newerGap(gap: Gap, page: Page<Message>): Gap[] {
   return after_sequence && page.next_cursor ? [{ ...gap, after_sequence }] : [];
 }
 
-export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string, sourceProject?: string) {
+export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string, sourceProject?: string, reset = 0) {
   const [feed, setFeed] = useState<{ items: Message[]; ready: boolean }>({ items: [], ready: false });
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [failure, setFailure] = useState("");
@@ -68,15 +69,17 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
   const latest = useRef(0);
   const unsettled = useRef(new Set<string>());
   const routed = useRef(new Set<string>());
+  const changed = useRef(new Set<string>());
+  const lastReset = useRef(reset);
   useEffect(() => subscribeMessageUpdates((channel, id) => {
-    if (channel === path && routed.current.has(id)) unsettled.current.add(id);
+    if (channel === path) changed.current.add(id);
   }), [path]);
   const ready = useRef(false);
   const alive = useRef(false);
   const add = useCallback((items: Message[]) => {
     if (!alive.current) return;
-    items = items.filter(item => item.subarea_id === subarea_id &&
-      (sourceProject === undefined || item.project_id === sourceProject && inChat(item, path)));
+    items = items.filter(item => item.subarea_id === subarea_id && inChat(item, path) &&
+      (sourceProject === undefined || (item.project_id ?? "") === sourceProject));
     if (!items.length) return;
     for (const item of items) {
       if (item.route) routed.current.add(item.id);
@@ -92,61 +95,66 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    async function refresh() {
-      try {
-        if (!ready.current) {
-          const page = await history(`${path}/messages`, { subarea_id }, controller.signal);
-          if (controller.signal.aborted) return;
-          ready.current = true;
-          for (const item of page.items ?? []) latest.current = Math.max(latest.current, item.sequence);
-          setFeed(previous => ({ ...previous, ready: true }));
-          setGaps(olderGap(page));
+  const target = useMemo(() => ({ messageRevision, reset, live, reload }), [messageRevision, reset, live, reload]);
+  const refresh = useCallback(async ({ reset }: typeof target, signal: AbortSignal) => {
+    if (reset !== lastReset.current) {
+      for (const id of routed.current) changed.current.add(id);
+      lastReset.current = reset;
+    }
+    for (const id of changed.current) {
+      if (routed.current.has(id)) unsettled.current.add(id);
+    }
+    changed.current.clear();
+    const ids = [...unsettled.current];
+    try {
+      if (!ready.current) {
+        const page = await history(`${path}/messages`, { subarea_id }, signal);
+        if (signal.aborted) return;
+        ready.current = true;
+        for (const item of page.items ?? []) latest.current = Math.max(latest.current, item.sequence);
+        setFeed(previous => ({ ...previous, ready: true }));
+        setGaps(olderGap(page));
+        add(page.items ?? []);
+      } else {
+        const wasEmpty = latest.current === 0;
+        let before = "";
+        let highWater = latest.current;
+        do {
+          const page = await history(`${path}/messages`, { subarea_id, after_sequence: wasEmpty ? undefined : latest.current, before }, signal);
+          if (signal.aborted) return;
+          for (const item of page.items ?? []) highWater = Math.max(highWater, item.sequence);
           add(page.items ?? []);
-        } else {
-          const wasEmpty = latest.current === 0;
-          let before = "";
-          let highWater = latest.current;
-          do {
-            const page = await history(`${path}/messages`, { subarea_id, after_sequence: wasEmpty ? undefined : latest.current, before }, controller.signal);
-            if (controller.signal.aborted) return;
-            for (const item of page.items ?? []) highWater = Math.max(highWater, item.sequence);
-            add(page.items ?? []);
-            if (!page.next_cursor) break;
-            if (wasEmpty) {
-              if (before === page.next_cursor) break;
-              before = page.next_cursor;
-            } else {
-              if (highWater <= latest.current) break;
-              latest.current = highWater;
-            }
-          } while (true);
-          latest.current = highWater;
-        }
-        setFailure("");
-      } catch (error) {
-        if (!controller.signal.aborted) setFailure(errorText(error));
-      } finally {
-        if (!controller.signal.aborted) setRetrying(false);
+          if (!page.next_cursor) break;
+          if (wasEmpty) {
+            if (before === page.next_cursor) break;
+            before = page.next_cursor;
+          } else {
+            if (highWater <= latest.current) break;
+            latest.current = highWater;
+          }
+        } while (true);
+        latest.current = highWater;
       }
-    }
-    async function refreshUnsettled() {
-      const ids = [...unsettled.current];
-      for (let i = 0; i < ids.length && !controller.signal.aborted; i += 8) {
+      let failed: PromiseRejectedResult | undefined;
+      for (let i = 0; i < ids.length && !signal.aborted; i += 8) {
         const group = ids.slice(i, i + 8);
-        const pages = await Promise.allSettled(group.map(message_id => history(messageLookup(path), { message_id }, controller.signal)));
-        if (controller.signal.aborted) return;
-        const messages = pages.flatMap((result, index) => result.status === "fulfilled"
-          ? result.value.items?.filter(message => message.id === group[index]) ?? []
-          : []);
-        if (messages.length) add(messages);
+        const pages = await Promise.allSettled(group.map(message_id => history(messageLookup(path), { message_id }, signal)));
+        if (signal.aborted) return;
+        failed ??= pages.find(page => page.status === "rejected");
+        add(pages.flatMap((page, index) => page.status === "fulfilled"
+          ? page.value.items?.filter(message => message.id === group[index]) ?? []
+          : []));
       }
+      if (failed) throw failed.reason;
+      setFailure("");
+    } catch (error) {
+      if (!signal.aborted) setFailure(errorText(error));
+      throw error;
+    } finally {
+      if (!signal.aborted) setRetrying(false);
     }
-    void refreshUnsettled();
-    void refresh();
-    return () => controller.abort();
-  }, [path, messageRevision, live, add, subarea_id, reload]);
+  }, [path, add, subarea_id]);
+  useRefresh(target, refresh);
 
   const loadAround = useCallback(async (source: Message, signal: AbortSignal) => {
     const gap = gaps.find(item => (item.after_sequence ?? 0) < source.sequence && source.sequence < item.end);

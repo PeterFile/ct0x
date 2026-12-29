@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"time"
 )
@@ -61,6 +62,15 @@ func (p Problem) Unwrap() error { return p.Code }
 type Mutation struct {
 	Key           string
 	PayloadSHA256 string
+}
+
+type ReceiptQuery struct {
+	Operation string
+	Scope
+	TargetID ID
+	Source   BranchSource
+	Answer   AnswerInput
+	Channels []InboxBoundary
 }
 
 type EventType string
@@ -131,6 +141,7 @@ type ModelAccountProvider interface {
 }
 
 type Service interface {
+	ReadReceipt(context.Context, ReceiptQuery, Mutation) (json.RawMessage, error)
 	Conversations(context.Context) (Conversations, error)
 	SetConversationPin(context.Context, ConversationPin, Mutation) (ConversationPin, error)
 	OpenPrimaryChat(context.Context, ID, Mutation) (DirectChat, error)

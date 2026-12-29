@@ -325,3 +325,65 @@ func TestStorageFailureDoesNotAcknowledge(t *testing.T) {
 		t.Fatal("写入失败后发布了新记录")
 	}
 }
+
+func TestReconnectUsesFreshTransport(t *testing.T) {
+	root := issue(t, nil, "")
+	stale := paired(t, root, shell.ServerName, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "stale")
+	})
+	current := paired(t, root, shell.ServerName, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/events" {
+			w.Header().Set("Content-Type", "text/event-stream")
+		}
+		io.WriteString(w, "current")
+	})
+	var moved atomic.Bool
+	p := stale
+	p.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if moved.Load() {
+			return current.DialContext(ctx, network, address)
+		}
+		return stale.DialContext(ctx, network, address)
+	}
+	v := open(t, &p)
+	if body(t, send(t, request(t, v, "GET", "api/v1/projects", ""), 200)) != "stale" {
+		t.Fatal("未建立旧连接")
+	}
+	moved.Store(true)
+	r := request(t, v, "GET", "api/v1/events", "")
+	r.Header.Set("Accept", "text/event-stream")
+	if body(t, send(t, r, 200)) != "current" {
+		t.Fatal("重新订阅时仍在使用旧网络的连接")
+	}
+	if body(t, send(t, request(t, v, "GET", "api/v1/projects", ""), 200)) != "current" {
+		t.Fatal("恢复后的查询仍在使用旧连接")
+	}
+}
+
+func TestTruncatedWriteKeepsResponseHeaders(t *testing.T) {
+	var writes atomic.Int32
+	p := paired(t, issue(t, nil, ""), shell.ServerName, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			io.WriteString(w, "ready")
+			return
+		}
+		writes.Add(1)
+		if r.Header.Get("Idempotency-Key") != "original" {
+			t.Error("未保留原幂等键")
+		}
+		w.Header().Set("Content-Length", "20")
+		w.WriteHeader(http.StatusCreated)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	v := open(t, &p)
+	if body(t, send(t, request(t, v, "GET", "api/v1/projects", ""), 200)) != "ready" {
+		t.Fatal("未建立回环连接")
+	}
+	r := request(t, v, "POST", "api/v1/projects", "{}")
+	r.Header.Set("Idempotency-Key", "original")
+	response := send(t, r, http.StatusCreated)
+	if _, err := io.ReadAll(response.Body); err == nil || writes.Load() != 1 {
+		t.Fatal("回执中断未被识别或写入已重复")
+	}
+}

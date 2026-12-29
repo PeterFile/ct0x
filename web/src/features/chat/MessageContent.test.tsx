@@ -384,3 +384,15 @@ it("staticLinks 为 true 时不挂载任何 HoverCard，且未打开卡片时 Me
   view.rerender(<Harness tick={3} offline={true} />);
   expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("连接中断，当前动作未知");
 });
+
+it("禁用外链时只允许预览同会话附件", () => {
+  const path = "/api/v1/direct-chats/chat";
+  const url = path + "/attachments/id/content";
+  const onPreview = vi.fn();
+  const content = "[外部链接](https://example.test) [其他会话](/api/v1/direct-chats/other/attachments/id/content) [文档](" + url + ")";
+  render(<MessageContent staticLinks path={path} content={content} onPreview={onPreview} />);
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "文档" }));
+  expect(onPreview).toHaveBeenCalledWith({ url, name: "文档" });
+});
