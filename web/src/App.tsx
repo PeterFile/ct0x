@@ -52,7 +52,7 @@ import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
 import { RemoteAccess } from "./features/workspace/RemoteAccess";
-import { messageParams, objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
+import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
 import { ProjectTree } from "./features/workspace/ProjectTree";
@@ -558,7 +558,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     else {
       const params = viewParams();
       params.delete("inbox");
-      history.replaceState(null, "", viewLink(params));
+      history.replaceState({ awIndex: viewIndex() }, "", viewLink(params));
       setInbox(undefined);
     }
   }
@@ -571,7 +571,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       history.go(1 - depth);
       return;
     }
-    history.replaceState(null, "", viewLink(new URLSearchParams()));
+    history.replaceState({ awIndex: viewIndex() }, "", viewLink(new URLSearchParams()));
     restored.current = true;
     setOrigins([...origins, { selection, pane, panel, page, path: directId ? location : path, focusedMember, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
@@ -622,6 +622,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source]);
 
   useLayoutEffect(() => {
+    const index = viewIndex();
     function back() {
       if (afterHistoryStep.current) {
         const jump = afterHistoryStep.current;
@@ -662,22 +663,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setMention(undefined);
         setTaskReference(undefined);
       }
-      if (page && exit.current) {
-        let accepted = false;
-        let deferred = false;
-        exit.current(() => {
-          accepted = true;
-          if (!deferred) return apply();
-          afterHistoryStep.current = apply;
-          history.back();
-        });
-        if (!accepted) {
-          deferred = true;
-          const current = new URLSearchParams(route);
-          if (directId) current.set("direct", directId);
-          pushView(current);
-        }
-      } else apply();
+      if (!page || !exit.current) return apply();
+      const delta = viewIndex() - index || -1;
+      function leave() {
+        afterHistoryStep.current = apply;
+        history.go(delta);
+      }
+      afterHistoryStep.current = () => exit.current ? exit.current(leave) : leave();
+      history.go(-delta);
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);

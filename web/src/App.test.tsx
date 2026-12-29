@@ -358,6 +358,9 @@ function setupBotDocument() {
     if (path === base + "/bots/writer/documents/user") return Response.json({
       kind: "user", path: "/工作区/USER.md", revision: "r1", origin: "initial", content: "偏好", updated_at: now,
     });
+    if (path === base + "/bots/writer/documents/soul") return Response.json({
+      kind: "soul", bot_id: bot.id, path: "/工作区/SOUL.md", revision: "r1", origin: "disk", content: "核对材料", updated_at: now,
+    });
     if (path.startsWith(base + "/bots?")) return page([bot]);
     return fallback(path, init);
   });
@@ -389,6 +392,51 @@ it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关�
   expect(screen.queryByLabelText("USER.md 内容")).toBeNull();
 });
 
+it("取消后退和前进时保留私聊中的 Bot 文档链接、草稿和前后两条历史", async () => {
+  setupBotDocument();
+  const direct = "d".repeat(32);
+  history.replaceState(null, "", "/#aw?page=profiles&direct=" + direct + "&q=review");
+  render(<App />);
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
+  await settings.findByText("暂无预设模板");
+  const previous = location.hash;
+  fireEvent.click(settings.getByRole("tab", { name: "Bot" }));
+  fireEvent.change(await settings.findByRole("searchbox", { name: "搜索 Bot" }), { target: { value: "复核" } });
+  fireEvent.click(await settings.findByRole("button", { name: "Bot 文档" }));
+  fireEvent.click(settings.getByRole("tab", { name: "角色设定" }));
+  await settings.findByDisplayValue("核对材料");
+  const documentLink = location.hash;
+  expect(Object.fromEntries(new URLSearchParams(documentLink.slice(4)))).toEqual({
+    page: "bots", direct, q: "复核", bot: "writer", doc: "soul",
+  });
+  fireEvent.click(settings.getByRole("tab", { name: "预设模板" }));
+  await settings.findByText("暂无预设模板");
+  const next = location.hash;
+  const length = history.length;
+  history.back();
+  const input = await settings.findByDisplayValue("核对材料");
+  fireEvent.change(input, { target: { value: "未保存的角色设定" } });
+  for (const delta of [-1, 1]) {
+    history.go(delta);
+    const keep = await settings.findByRole("button", { name: "继续编辑" });
+    expect(location.hash).toBe(documentLink);
+    fireEvent.click(keep);
+    expect(input).toHaveValue("未保存的角色设定");
+    expect(location.hash).toBe(documentLink);
+    expect(history.length).toBe(length);
+  }
+  history.back();
+  fireEvent.click(await settings.findByRole("button", { name: "放弃修改" }));
+  await waitFor(() => expect(location.hash).toBe(previous));
+  expect(settings.queryByLabelText("SOUL.md 内容")).toBeNull();
+  history.forward();
+  expect(await settings.findByDisplayValue("核对材料")).toBeVisible();
+  expect(location.hash).toBe(documentLink);
+  history.forward();
+  await waitFor(() => expect(location.hash).toBe(next));
+  expect(history.length).toBe(length);
+});
+
 it("收件箱跳到频道作答后进入 Bot 文档，后退保留草稿", async () => {
   setupBotDocument();
   render(<App />);
@@ -414,13 +462,15 @@ it("收件箱跳到频道作答后进入 Bot 文档，后退保留草稿", async
       await changed;
     });
   }
+  const documentLink = location.hash;
   await back();
+  const keep = await settings.findByRole("button", { name: "继续编辑" });
   expect(input).toHaveValue("新的偏好");
-  expect(location.hash).toContain("page=bots");
-  fireEvent.click(settings.getByRole("button", { name: "继续编辑" }));
+  expect(location.hash).toBe(documentLink);
+  fireEvent.click(keep);
   expect(input).toBeInTheDocument();
   await back();
-  fireEvent.click(settings.getByRole("button", { name: "放弃修改" }));
+  fireEvent.click(await settings.findByRole("button", { name: "放弃修改" }));
   await waitFor(() => expect(location.hash).toContain("page=providers"));
   expect(screen.queryByLabelText("USER.md 内容")).toBeNull();
   await back();

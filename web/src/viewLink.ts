@@ -61,6 +61,10 @@ export function viewLink(params: URLSearchParams) {
   return location.pathname + location.search + (params.size ? "#aw?" + params : "");
 }
 
+export function viewIndex() {
+  return history.state?.awIndex ?? 0;
+}
+
 export function pushView(params: URLSearchParams, depth = 0) {
   const usage = params.get("page") === "usage";
   const awDirect = usage ? objectId(params.get("direct")) ?? readView().direct : undefined;
@@ -70,6 +74,6 @@ export function pushView(params: URLSearchParams, depth = 0) {
   }
   const url = viewLink(params);
   if (url !== location.pathname + location.search + location.hash) {
-    history.pushState({ awDepth: depth, awDirect }, "", url);
+    history.pushState({ awIndex: viewIndex() + 1, awDepth: depth, awDirect }, "", url);
   }
 }
