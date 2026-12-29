@@ -1989,7 +1989,7 @@ it("按住滚动条期间保持可见，松开后自动隐藏；隐藏面板或�
     expect(history).toHaveAttribute("data-scrolling", "true");
 
     fireEvent.pointerUp(window);
-    act(() => { vi.advanceTimersByTime(899); });
+    act(() => { vi.advanceTimersByTime(799); });
     expect(history).toHaveAttribute("data-scrolling", "true");
     act(() => { vi.advanceTimersByTime(1); });
     expect(history).not.toHaveAttribute("data-scrolling");
@@ -2906,4 +2906,55 @@ it("消息流跨消息悬停热切换同一时刻仅开一张只读卡，输入�
     vi.useRealTimers();
   }
   expect(fetcher.mock.calls.length).toBe(callsAfterLoad);
+});
+
+it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡只显示日期", async () => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly update: () => void) {}
+    observe() { observers.add(this.update); }
+    disconnect() { observers.delete(this.update); }
+  });
+  vi.stubGlobal("matchMedia", (media: string) => ({ matches: media.includes("pointer: fine"), addEventListener() {}, removeEventListener() {} }));
+  const first: Message = { ...message, id: "q1", source_kind: "local_user_chat", sender_id: "user", content: "能发布吗" };
+  const second = { ...first, id: "q2", sequence: 2, content: "更新了吗", created_at: "2026-12-03T10:00:00" };
+  const reply = { ...message, id: "r1", sequence: 3, reply_to_message_id: first.id, created_at: second.created_at };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(reply, second, first)));
+  openChat();
+  const row = (await screen.findByText("能发布吗")).closest("article")!;
+  const list = screen.getByRole("region", { name: "消息时间线" });
+  let top = 0;
+  Object.defineProperties(list, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 900 },
+    scrollTop: { get: () => top, set: n => { top = Math.min(n, 700); } },
+  });
+  row.getBoundingClientRect = () => new DOMRect(0, 60 - top, 400, 80);
+  const dates = within(list).getAllByRole("separator");
+  dates[0].getBoundingClientRect = () => new DOMRect(0, 10 - top, 400, 20);
+  dates[1].getBoundingClientRect = () => new DOMRect(0, 410 - top, 400, 20);
+  act(() => { observers.forEach(update => update()); });
+  const mark = within(list).getByRole("button", { name: "跳转到第 1 轮提问" });
+  fireEvent.pointerEnter(mark);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("问 能发布吗 答 请确认版本");
+  fireEvent.keyDown(mark, { key: "ArrowDown" });
+  const next = within(list).getByRole("button", { name: "跳转到第 2 轮提问" });
+  expect(next).toHaveFocus();
+  expect(screen.getByRole("tooltip")).toHaveTextContent(/^问 更新了吗$/);
+  fireEvent.keyDown(next, { key: "ArrowUp" });
+  expect(mark).toHaveFocus();
+  fireEvent.click(mark);
+  expect(row).toHaveAttribute("aria-current", "location");
+  expect(list.scrollTop).toBe(60);
+  fireEvent.pointerLeave(mark);
+  const thumb = list.querySelector<HTMLElement>(".scroll-thumb")!;
+  const track = thumb.parentElement!;
+  track.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(thumb, { pointerId: 1, button: 0, clientY: 20 });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026年12月2日");
+  fireEvent.pointerMove(track, { pointerId: 1, clientY: 180 });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026年12月3日");
+  fireEvent.lostPointerCapture(track, { pointerId: 1 });
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });

@@ -20,6 +20,7 @@ import { Check, Search } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useOnePress } from "./useOnePress";
 import { fastSpring, useReduce } from "./useReduce";
+import { ScrollRail } from "./ScrollRail";
 import "./dropdown-menu.css";
 
 export type DropdownMenuPlacement = "top" | "bottom";
@@ -471,6 +472,7 @@ function DropdownMenuPanel({
           if (!normalizedQuery) setActiveId(null);
         }}
       >
+        <ScrollRail mode="menu" />
         {visibleGroups.length === 0 ? (
           <div className="ui-dropdown-empty" role="status">{emptyText}</div>
         ) : (
