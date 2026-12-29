@@ -494,8 +494,15 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   .im-chat { grid-area: 2 / 1; }
   .im-context, .ws-global { grid-area: 1 / 1 / -1 / -1; }
 }
-@container main (max-width: 370px) {
+@container main (max-width: 400px) {
   .channel-nav { gap: 0; }
+  .channel-nav .channel-sidebar-toggle:has(.channel-tab-count) {
+    flex-direction: column;
+    gap: 0;
+    padding-inline: 0;
+  }
+  .channel-nav .channel-tab-count { font-size: var(--text-micro); line-height: 14px; }
+  .im-chat-summary:has(.ui-badge) { flex-direction: column; align-items: flex-start; gap: 0; }
 }
 .channel-sidebar-toggle {
   display: inline-flex;

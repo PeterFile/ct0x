@@ -31,7 +31,7 @@ async page => {
   const members = page.getByRole("dialog", { name: "频道成员", exact: true });
   const search = page.getByRole("searchbox", { name: "搜索历史", exact: true });
   const widths = [];
-  for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360]) {
+  for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360, 320, 360]) {
     await resize(width);
     const data = await page.locator(".im-chat-header").evaluate(el => {
       const visible = selector => el.querySelector(selector)?.getBoundingClientRect().width ?? 0;
