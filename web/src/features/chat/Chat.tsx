@@ -1290,7 +1290,13 @@ export function Chat({
                   ...(syncAction ? [{ id: "sync", label: "同步到子区", icon: "reconcile" as const, onSelect: syncAction }] : []),
                 ],
                 [
-                  { id: "copy", label: "复制消息", icon: "copy" as const, onSelect: () => void copyMessage(message.id, message.content) },
+                  {
+                    id: "copy", label: "复制消息", icon: "copy", onSelect: () => void copyMessage(message.id, message.content),
+                    submenu: { label: "其他复制方式", items: [
+                      { id: "quote", label: "复制为引用", icon: "reply", onSelect: () => void copyMessage(message.id, message.content.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")) },
+                      { id: "id", label: "复制消息编号", icon: "hash", onSelect: () => void copyMessage(message.id, message.id) },
+                    ] },
+                  },
                   ...(!direct && !readOnly ? [{ id: "collect", label: "收录项目经验", icon: "experiences" as const, onSelect: () => setCollectMessage(message) }] : []),
                 ],
                 [
