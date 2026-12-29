@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -20,6 +21,13 @@ import (
 const virtualPort = ":8443"
 
 var errUnavailable = errors.New("暂时无法直连，请检查引导节点和网络，或回到局域网")
+
+//go:embed easytier.lock
+var coreLock string
+
+func matchesCore(core et.EmbeddedCoreInfo) bool {
+	return core.EasyTierCommit+" "+core.SHA256 == strings.TrimSpace(coreLock)
+}
 
 type Node struct {
 	host         *et.Host
@@ -97,9 +105,7 @@ func open(ctx context.Context, g Grant, sockets platform.SocketFactory, ips []ne
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	core := et.CoreInfo()
-	if core.EasyTierCommit != "469614084533781d4352668042a31594718f604a" ||
-		core.SHA256 != "23184c6e2619e1848e5d682d055911f4625eae77cc35020fcc83df1a4dd792ba" {
+	if !matchesCore(et.CoreInfo()) {
 		return nil, errors.New("公网组件版本不匹配，已停止连接")
 	}
 

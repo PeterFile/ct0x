@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,23 @@ import (
 	et "github.com/easytier/easytier/easytier-go"
 	"github.com/easytier/easytier/easytier-go/platform"
 )
+
+func TestPinnedCore(t *testing.T) {
+	actual := et.CoreInfo()
+	if !matchesCore(actual) || len(actual.EasyTierCommit) != 40 || len(actual.SHA256) != 64 {
+		t.Fatal("unverified embedded core")
+	}
+	other := actual
+	other.SHA256 = strings.Repeat("0", 64)
+	if matchesCore(other) {
+		t.Fatal("accepted unexpected wasm")
+	}
+	other = actual
+	other.EasyTierCommit = strings.Repeat("0", 40)
+	if matchesCore(other) {
+		t.Fatal("accepted unexpected revision")
+	}
+}
 
 type loopback struct {
 	discovery net.Listener

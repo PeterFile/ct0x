@@ -1,6 +1,6 @@
 # 公网连接的依赖与重新构建
 
-主机和客户端链接 [EasyTier Go 绑定](https://github.com/EasyTier/EasyTier/tree/2a1d058095a2dc265343efb611beaace529c5f2d/easytier-go)。它包含[另一提交构建的核心](https://github.com/EasyTier/EasyTier/tree/469614084533781d4352668042a31594718f604a)。两者均采用 LGPLv3。网络默认关闭，编译产物仍包含该库。[声明和许可文本](../../../web/public/assets/licenses/NOTICE.txt)随网页打包。
+主机和客户端链接 [EasyTier Go 绑定](https://github.com/EasyTier/EasyTier/tree/2a1d058095a2dc265343efb611beaace529c5f2d/easytier-go)。它包含[另一提交构建的核心](https://github.com/EasyTier/EasyTier/tree/469614084533781d4352668042a31594718f604a)。两者均采用 LGPLv3。[版本锁](easytier.lock)记录已验证客体的源提交和 SHA-256。网络默认关闭，编译产物仍包含该库。[声明和许可文本](../../../web/public/assets/licenses/NOTICE.txt)随网页打包。
 
 ## 从源码替换库
 
@@ -17,7 +17,7 @@ go build ./cmd/workspace
 (cd client && go build .)
 ```
 
-3. 重新验证设备认证、引导连接的数据限制、撤销和断流恢复。协议或帧格式变化时先核对实际收发与转发计数。移动版另见[客户端构建步骤](../../../client/README.md)。
+3. 重新验证设备认证、引导连接的数据限制、撤销和断流恢复。更换版本时，先在隔离环境核对客体摘要、实际收发与转发计数，再同步版本锁和声明。移动版另见[客户端构建步骤](../../../client/README.md)。
 
 ## 分发
 
