@@ -66,6 +66,7 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
     if (path === "/api/v1/bots") return page(bots);
     if (path === "/api/v1/projects/stock/channels") return page([{ project_id: project.id, id: "channel", name: "出库" }]);
     if (path === schedulesPath) return page([plan]);
+    if (path === suggestionsPath || path === inspectionsPath) return page([]);
     if (path.endsWith("/runs")) return page([run]);
     if (path === grantsPath) return Response.json([grant]);
     if (path === budgetsPath) return Response.json({
@@ -76,11 +77,13 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
   });
   function View() {
     const [selected, onSelect] = useState(initial);
-    const [entry, open] = useState<{ report: InspectionReference; trigger: HTMLButtonElement }>();
+    const [entry, open] = useState<{ report?: InspectionReference; trigger: HTMLButtonElement }>();
     return <>
       <Schedules selected={selected} onSelect={onSelect} openSource={vi.fn()} openMemory={vi.fn()}
-        projects={[project]} botRevision={0} refresh={vi.fn()} openInspection={(report, trigger) => open({ report, trigger })} />
-      {entry && <Suggestions {...entry} projects={[{ ...project, id: "other", name: "对账" }, project]} projectId="other"
+        projects={[project]} botRevision={0} refresh={vi.fn()} openSuggestions={trigger => open({ trigger })}
+        openInspection={(report, trigger) => open({ report, trigger })} />
+      {entry && <Suggestions {...entry} projects={[{ ...project, id: "other", name: "对账" }, project]} projectId={entry.report ? "other" : project.id}
+        onSchedule={grant => { open(undefined); onSelect(grant); }}
         revision={0} onRefresh={vi.fn()} onClose={() => open(undefined)} onLocate={onLocate} onAccepted={onAccepted} />}
     </>;
   }
@@ -91,6 +94,20 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("定时工作页内从主动建议安排巡检，沿用选定授权且不自动执行", async () => {
+  const { writes } = mount();
+  await screen.findByText(plan.title);
+  click("主动建议");
+  click("巡检与授权");
+  await waitFor(() => expect(button("安排巡检")).toBeEnabled());
+  click("安排巡检");
+  expect(screen.queryByRole("dialog", { name: "主动建议" })).toBeNull();
+  expect(screen.getByLabelText("计划名称")).toHaveFocus();
+  expect(screen.getByLabelText("执行内容")).toHaveValue("inspection");
+  await waitFor(() => expect(screen.getByLabelText("巡检授权")).toHaveValue(grant.id));
+  expect(writes).toEqual([]);
 });
 
 it("巡检排队时标记等待和最新合并时点，尚未开始时不显示结果链接", async () => {

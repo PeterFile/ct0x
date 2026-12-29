@@ -189,6 +189,14 @@ function selectProject(name: string) {
   fireEvent.click(screen.getByRole("option", { name: name + " 项目" }));
 }
 
+async function channelInput(name: string) {
+  const target = "发到 #" + name;
+  const form = await screen.findByRole("form", { name: target });
+  const input = within(form).getByRole("textbox", { name: "消息" });
+  expect(input).toHaveAccessibleDescription(target);
+  return input;
+}
+
 async function closeInbox() {
   fireEvent.click(screen.getByRole("button", { name: "关闭收件箱" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
@@ -691,20 +699,20 @@ describe("原生工作台", () => {
     expect(screen.queryByRole("button", { name: "规划" })).toBeNull();
     expect(input).toBeVisible();
     selectProject("结算");
-    const settlement = await screen.findByPlaceholderText("给 #告警 发消息");
+    const settlement = await channelInput("告警");
     expect(settlement).toHaveValue("");
     fireEvent.change(settlement, { target: { value: "核对结算金额" } });
     selectProject("支付");
-    const restored = await screen.findByPlaceholderText("给 #规划 发消息");
+    const restored = await channelInput("规划");
     expect(restored).toHaveValue("准备修订计划");
     expect(within(screen.getByRole("region", { name: "支付" })).getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.keyDown(restored, { key: "Enter" });
     await waitFor(() => expect(restored).toHaveValue(""));
     expect(writes).toMatchObject([{ path: c("p1", "c2") + "/messages", body: { content: "准备修订计划" } }]);
     selectProject("结算");
-    expect(await screen.findByPlaceholderText("给 #告警 发消息")).toHaveValue("核对结算金额");
+    expect(await channelInput("告警")).toHaveValue("核对结算金额");
     selectProject("支付");
-    expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("");
+    expect(await channelInput("规划")).toHaveValue("");
   });
 
   it("新项目的默认频道一显示就切回，仍停在原项目的上次频道", async () => {
@@ -714,7 +722,7 @@ describe("原生工作台", () => {
     fireEvent.change(input, { target: { value: "准备修订计划" } });
     const payment = screen.getByRole("button", { name: "支付" });
     const switchBack = new MutationObserver(() => {
-      if (!screen.queryByPlaceholderText("给 #告警 发消息")) return;
+      if (!screen.queryByRole("form", { name: "发到 #告警" })) return;
       switchBack.disconnect();
       selectProject("支付");
     });
@@ -723,7 +731,7 @@ describe("原生工作台", () => {
       const settlement = screen.getByRole("button", { name: "结算" });
       selectProject("结算");
       expect(settlement).toHaveAttribute("aria-current", "page");
-      expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("准备修订计划");
+      expect(await channelInput("规划")).toHaveValue("准备修订计划");
       expect(payment).toHaveAttribute("aria-current", "page");
     } finally {
       switchBack.disconnect();
@@ -753,7 +761,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道设置" }));
     const dialog = await screen.findByRole("dialog", { name: "频道设置" });
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
-    fireEvent.click(screen.getByRole("button", { name: "会话" }));
+    fireEvent.click(tabs.getByRole("button", { name: "会话" }));
     expect(screen.getByRole("region", { name: "会话" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "项目变更" }));
     expect(screen.getByRole("region", { name: "项目变更" })).toBeVisible();
@@ -1260,6 +1268,7 @@ describe("原生工作台", () => {
     const area = within(await screen.findByRole("region", { name: "当前子区" }));
     const input = () => screen.getByRole("textbox", { name: "消息" });
     expect(input()).toHaveAccessibleDescription("发到 修复旧版 CSV 导出列顺序");
+    expect(input()).toHaveAttribute("placeholder", "给「修复旧版 CSV 导出列顺序」负责人发消息");
     fireEvent.change(input(), { target: { value: "保留原话" } });
     (input() as HTMLTextAreaElement).setSelectionRange(1, 3);
     fireEvent.click(area.getByRole("button", { name: "详情" }));
@@ -2444,6 +2453,7 @@ it("频道标题为纯展示不含点击资料弹层，单栏侧栏可切换项�
     fireEvent.change(input, { target: { value: "跨栏草稿" } });
     const heading = screen.getByRole("heading", { name: "告警", level: 2 });
     expect(heading).toHaveClass("channel-name");
+    expect(heading.querySelector("svg")).toBeNull();
     expect(within(heading).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /查看频道资料/ })).toBeNull();
     fireEvent.click(heading);

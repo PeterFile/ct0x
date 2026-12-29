@@ -9,6 +9,30 @@ async page => {
       unexpected.push(path);
     }
   });
+  const views = page.getByRole("group", { name: "会话导航", exact: true });
+  const fillsSidebar = () => views.evaluate(node => {
+    const nav = node.closest("nav");
+    const style = getComputedStyle(nav);
+    const width = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const buttons = node.querySelectorAll("button");
+    return Math.abs(width - node.getBoundingClientRect().width) <= 1 && buttons.length === 2 &&
+      Math.abs(buttons[0].getBoundingClientRect().width - buttons[1].getBoundingClientRect().width) <= 1;
+  });
+  if (!await fillsSidebar()) throw Error("会话和 Bot 没有平分侧栏可用宽度");
+  await page.emulateMedia({ forcedColors: "active" });
+  if (!await fillsSidebar()) throw Error("强制颜色下选中边框挤占另一分段");
+  await page.emulateMedia({ forcedColors: null });
+  const recent = button("最近会话");
+  const arrowVisible = () => recent.locator(".tree-chevron").evaluate(icon => getComputedStyle(icon).opacity === "1");
+  await views.hover();
+  if (await arrowVisible()) throw Error("折叠箭头不应常驻");
+  await recent.hover();
+  if (!await arrowVisible()) throw Error("悬停时未显示折叠箭头");
+  await views.hover();
+  await recent.press("Enter");
+  if (!await arrowVisible() || await recent.getAttribute("aria-expanded") !== "false") throw Error("键盘折叠后未显示箭头");
+  await recent.press("Space");
+  if (await recent.getAttribute("aria-expanded") !== "true") throw Error("键盘未能展开最近会话");
   await button("项目").click();
   await page.getByRole("button", { name: /^(从文件夹创建|打开已有文件夹)$/ }).click();
   const project = page.getByRole("dialog", { name: "从文件夹新建项目" });
@@ -40,6 +64,8 @@ async page => {
   await page.screenshot({ path: "channel.png" });
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
+  if (await input.getAttribute("placeholder") !== "描述任务，或 @ 提及 Bot" ||
+      await input.getAttribute("aria-description") !== "发到 #日常") throw Error("频道输入提示或发送目标不符");
   for (const [request, summary] of [
     ["请只读调查项目中的样本", "已核对项目样本"],
     ["请修改项目样本并测试", "已写入验证文件"],

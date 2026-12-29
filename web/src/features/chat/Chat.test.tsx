@@ -227,7 +227,8 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   openChat();
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
-  expect(input).toHaveAttribute("placeholder", "给 #导出 发消息");
+  expect(input).toHaveAttribute("placeholder", "描述任务，或 @ 提及 Bot");
+  expect(input).toHaveAccessibleDescription("发到 #导出");
   fireEvent.change(input, { target: { value: "继续核查 @" } });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -1202,6 +1203,8 @@ it("输入区保留多附件和待重试文件，换行和上传失败时均不�
   expect(screen.queryByText("甲.csv")).toBeNull();
   expect(screen.getByText("乙.csv")).toBeVisible();
   expect(input).toHaveValue("保留\n换行");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(input).toHaveAttribute("placeholder", "写消息");
 });
 
 it("同名成员的同文消息不替代正在回答的人，核对失败时保留正文并可重查原轮", async () => {

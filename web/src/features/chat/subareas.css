@@ -411,7 +411,7 @@
   .im-chat-header:has(.subarea-bar) { flex-wrap: wrap; }
   .subarea-bar { order: 1; flex-basis: 100%; }
   .subarea-bar .subarea-parent { padding: 0 5px; }
-  .subarea-parent span, .subarea-parent svg + svg { display: none; }
+  .subarea-parent span { display: none; }
   .subarea-bar strong { font-size: var(--text-small); }
 }
 .subarea-bar > span { overflow-wrap: anywhere; }

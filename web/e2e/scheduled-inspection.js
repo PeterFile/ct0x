@@ -142,7 +142,9 @@ async page => {
     const draft = by(page, "textbox", "消息");
     await draft.fill("待确认的库存草稿");
     const before = await snapshot();
-    await button(page, "主动建议").press("Enter");
+    await button(page, "工作区设置").click();
+    await button(settings(page), "定时工作").click();
+    await button(settings(page), "主动建议").press("Enter");
     await button(suggestions, "巡检与授权").click();
     const first = await authorize("主动巡检");
     await suggestions.getByText("授权其他 Bot", { exact: true }).click();
@@ -192,7 +194,9 @@ async page => {
     await button(result(touch), "关闭巡检结果").tap();
     await focus(duplicate.link, "触屏历史入口");
 
-    await button(page, "主动建议").click();
+    await button(page, "工作区设置").click();
+    await button(settings(page), "定时工作").click();
+    await button(settings(page), "主动建议").click();
     await button(suggestions, "巡检与授权").click();
     const author = by(suggestions, "article", "主动巡检");
     await request(page, "DELETE", grants + "/" + first.id, button(author, "撤销授权"));

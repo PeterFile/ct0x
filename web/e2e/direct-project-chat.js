@@ -2,6 +2,7 @@ async page => {
   page.setDefaultTimeout(15000);
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Bot", page.getByRole("group", { name: "会话导航" })).click();
   await button("新建私聊").click();
   const modal = page.getByRole("dialog", { name: "新建私聊" });
   await button("林星", modal).click();

@@ -17,9 +17,9 @@ import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasCha
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
 import { BotPortrait } from "../members/Bots";
-import { Tabs } from "../../ui/Tabs";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { ConversationGroup, ConversationSearch, conversationRows, type ConversationRow } from "./Conversations";
-import { NewDirectButton, type DirectList } from "./DirectChats";
+import { NewDirectChat, type DirectList } from "./DirectChats";
 
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
@@ -122,6 +122,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
   const emptyProjects = !error && projects?.every(p => p.unassigned);
   const nav = useRef<HTMLElement>(null);
+  const activeView = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef<string | null>(null);
   const [savingPin, setSavingPin] = useState(false);
   const [openingBot, setOpeningBot] = useState(false);
@@ -133,6 +134,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project; origin?: string }>();
   const { form, channelProject, origin } = creation ?? {};
   const [createTrigger, setCreateTrigger] = useState<HTMLElement>();
+  const [directTrigger, setDirectTrigger, directKey] = useDialogEntry<HTMLButtonElement>();
   const [settings, setSettings, settingsKey] = useDialogEntry<Settings>();
   const [rootPath, setRootPath] = useState("");
   const nameField = useRef<HTMLInputElement>(null);
@@ -164,7 +166,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     const selector = restoreFocus.current;
     if (!selector) return;
     restoreFocus.current = null;
-    const node = nav.current?.querySelector<HTMLElement>(selector) ?? nav.current?.querySelector<HTMLElement>('[role="tab"]');
+    const node = nav.current?.querySelector<HTMLElement>(selector) ?? activeView.current;
     node?.focus();
   }, [view, recentLimit]);
 
@@ -338,7 +340,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
           }}
           onClick={() => openRow(row)}>
           {chat ? <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={18} /> :
-            <Icon name={archived ? "archive" : "hash"} size={archived ? 13 : 15} />}
+            archived && <Icon name="archive" size={13} />}
           <span className="tree-title">{name}</span>
           {chat?.branch && <small>分支</small>}
           {chat?.read_only && <small>只读</small>}
@@ -474,9 +476,9 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
         </> : view === "all" ? <>
           {active.map(renderRow)}
           {!failed && !loading && !active.length && <EmptyState compact announce={false} className="tree-empty" title="暂无会话" />}
-        </> : <Tabs<"chats" | "bots"> label="会话导航" className="tree-tabs" size="sm" focusPanel={false}
-          value={view} onValueChange={setView} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]}
-          feedback={direct && <NewDirectButton list={direct} projects={projects} />}>
+        </> : <>
+          <SegmentedControl<"chats" | "bots"> label="会话导航" className="tree-views" activeRef={activeView}
+            value={view} onChange={setView} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]} />
           {view === "chats" ? <>
             {renderGroup("pinned", pinned)}
             {renderGroup("recent", recent)}
@@ -484,6 +486,8 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
               <Icon name="folder" size={16} />项目<Icon name="chevronRight" size={14} />
             </Button>
           </> : <>
+            {direct && <Button variant="link" className="tree-new-direct" aria-haspopup="dialog"
+              onClick={event => setDirectTrigger(event.currentTarget)}>新建私聊</Button>}
             {bots.map(bot => <Button variant="link" className="tree-bot" aria-label={bot.name} key={bot.id}
               aria-current={bot.primary_chat_id && bot.primary_chat_id === direct?.current ? "page" : undefined}
               aria-description={bot.primary_unavailable ? "主会话暂不可用" : bot.last_message}
@@ -492,9 +496,16 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
             </Button>)}
             {!loading && !failed && !bots.length && <EmptyState compact announce={false} className="tree-empty" title="暂无 Bot" />}
           </>}
-        </Tabs>}
+        </>}
       </nav>
     </div>
+    {direct && directTrigger && <NewDirectChat key={directKey} projects={projects}
+      list={{ ...direct, open: id => {
+        setView("chats");
+        setCollapsed(previous => ({ ...previous, recent: false }));
+        direct.open(id);
+      } }}
+      returnFocus={() => directTrigger.focus({ preventScroll: true })} close={() => setDirectTrigger(undefined)} />}
     {channelMenu && <ContextMenu
       key={channelMenu.channel.id}
       x={channelMenu.x}

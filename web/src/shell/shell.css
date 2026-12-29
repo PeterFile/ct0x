@@ -248,12 +248,9 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
 .im-chat-summary h2 { min-width: 0; font-size: var(--text-body); line-height: 22px; }
 .channel-name {
   display: flex;
-  align-items: center;
-  gap: 6px;
   max-width: 100%;
   color: var(--color-heading);
 }
-.channel-name svg { color: var(--color-muted); flex: none; }
 .channel-nav { gap: 4px; }
 .channel-search-trigger {
   color: var(--color-muted);
@@ -592,7 +589,6 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   .im-context, .ws-global { grid-area: 1 / 1 / -1 / -1; }
 }
 @container main (max-width: 370px) {
-  .channel-name svg:first-child { display: none; }
   .channel-nav { gap: 0; }
 }
 .channel-sidebar-toggle {

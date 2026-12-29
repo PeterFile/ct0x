@@ -25,7 +25,7 @@ const channels: Channel[] = Array.from({ length: 15 }, (_, i) => ({
   project_id: i < 2 ? "p0" : i < 13 ? "p1" : "p" + (i - 11), id: "c" + i, name: "讨论 " + i, created_at,
 }));
 const button = (name: string) => screen.getByRole("button", { name });
-const tab = (name: string) => screen.getByRole("tab", { name });
+const views = () => within(screen.getByRole("group", { name: "会话导航" }));
 const group = (name: string) => screen.getByRole("region", { name });
 const labels = (parent: HTMLElement) => Array.from(parent.querySelectorAll("button.tree-channel"), node => node.getAttribute("aria-label"));
 const channelRows = channels.map(channel => ({ channel, pinned: false }));
@@ -45,7 +45,7 @@ function fixture(initial: ConversationIndex = { bots: [bot], items }) {
 
 it.each([0, 5, 8, 10, 15])("最近 %i 条按 5、10 和全部逐级浏览", total => {
   fixture({ bots: [], items: channelRows.slice(0, total) });
-  expect(tab("会话")).toHaveAttribute("aria-selected", "true");
+  expect(views().getByRole("button", { name: "会话", pressed: true })).toBeVisible();
   expect(labels(group("最近会话"))).toHaveLength(Math.min(5, total));
   expect(!!screen.queryByRole("button", { name: "展开" })).toBe(total > 5);
   if (total <= 5) return;
@@ -59,6 +59,15 @@ it.each([0, 5, 8, 10, 15])("最近 %i 条按 5、10 和全部逐级浏览", tota
   expect(labels(screen.getByRole("navigation", { name: "项目与频道" }))).toHaveLength(total);
   fireEvent.click(button("返回会话"));
   expect(button("查看全部会话")).toHaveFocus();
+});
+
+it("全部会话缩短后返回时，焦点回到会话分段按钮", () => {
+  const { update } = fixture();
+  fireEvent.click(button("展开"));
+  fireEvent.click(button("查看全部会话"));
+  update({ bots: [bot], items: channelRows.slice(0, 2) });
+  fireEvent.click(button("返回会话"));
+  expect(views().getByRole("button", { name: "会话", pressed: true })).toHaveFocus();
 });
 
 it("频道与私聊按后端顺序混排，置顶不挤占最近，展开后全部会话仍按消息时间", () => {
@@ -121,13 +130,30 @@ it("置顶频道和取消置顶私聊都发送明确范围，收到回执才刷�
   expect(pendingWrites()).toEqual([]);
 });
 
+it("方向键只移动焦点，激活 Bot 后可从空列表新建私聊或进入 Bot 管理", async () => {
+  vi.stubGlobal("fetch", async (path: string) => Response.json(path.endsWith("/providers") ? [] : { items: [] }));
+  const { direct } = fixture({ items: [], bots: [] });
+  expect(views().getAllByRole("button")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "新建私聊" })).toBeNull();
+  fireEvent.keyDown(button("会话"), { key: "ArrowRight" });
+  expect(button("Bot")).toHaveFocus();
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "false");
+  expect(button("最近会话")).toBeVisible();
+  fireEvent.click(button("Bot"));
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("暂无 Bot")).toBeVisible();
+  expect(button("新建私聊")).toHaveTextContent("新建私聊");
+  fireEvent.click(button("新建私聊"));
+  fireEvent.click(await screen.findByRole("button", { name: "打开 Bot 管理" }));
+  expect(direct.manageBots).toHaveBeenCalledOnce();
+});
+
 it("Bot 只展示主聊摘要，已有主聊直接进入，缺少主聊时创建，不可见时不创建替代会话", async () => {
   const send = vi.fn(async () => Response.json({ id: "new", bot_id: "new-bot" }));
   vi.stubGlobal("fetch", send);
   const { direct } = fixture({ items, bots: [bot, { ...bot, id: "new-bot", name: "新同事", primary_chat_id: undefined, last_message: undefined },
     { ...bot, id: "old", name: "已归档", primary_chat_id: undefined, primary_unavailable: true, last_message: undefined }] });
-  fireEvent.keyDown(tab("会话"), { key: "ArrowRight" });
-  expect(tab("Bot")).toHaveFocus();
+  fireEvent.click(button("Bot"));
   expect(button("小林")).toHaveTextContent("第一段的最新回复");
   expect(screen.queryByText("支线")).toBeNull();
   fireEvent.click(button("小林"));
@@ -140,12 +166,23 @@ it("Bot 只展示主聊摘要，已有主聊直接进入，缺少主聊时创建
   expect(send).toHaveBeenCalledWith("/api/v1/bots/new-bot/primary-chat", expect.objectContaining({ method: "POST" }));
 });
 
+it("取消新建私聊后回到 Bot 列表的文字入口", async () => {
+  vi.stubGlobal("fetch", async (path: string) => Response.json(path.endsWith("/providers") ? [] : { items: [] }));
+  fixture();
+  fireEvent.click(button("Bot"));
+  const create = button("新建私聊");
+  expect(create.querySelector("svg")).toBeNull();
+  fireEvent.click(create);
+  fireEvent.click(await screen.findByRole("button", { name: "关闭新建私聊" }));
+  expect(create).toHaveFocus();
+});
+
 it("错配回执保留原请求，日志区分主聊与置顶", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ id: "other", bot_id: "other-bot" }));
   const { direct } = fixture({ items, bots: [{ ...bot, primary_chat_id: undefined }] });
   fireEvent.click(button("置顶 校对"));
   expect(await screen.findByRole("alert")).toHaveTextContent("置顶回执");
-  fireEvent.click(tab("Bot"));
+  fireEvent.click(button("Bot"));
   fireEvent.click(button("小林"));
   await screen.findByText(/主会话回执/);
   expect(direct.open).not.toHaveBeenCalled();
@@ -159,9 +196,12 @@ it("本地检索保留组合输入，支持方向键和回车，取消后还原�
   vi.stubGlobal("fetch", send);
   const { onChannel, onProject, direct } = fixture();
   const origin = button("搜索");
+  expect(button("讨论 0").querySelector("svg")).toBeNull();
   fireEvent.click(origin);
   const input = screen.getByRole("combobox");
   expect(input).toHaveFocus();
+  expect(screen.getByRole("option", { name: "讨论 0 日历" }).querySelector("svg")).toBeNull();
+  expect(screen.getByRole("option", { name: "日历 项目" }).querySelector("svg")).not.toBeNull();
   fireEvent.compositionStart(input);
   fireEvent.change(input, { target: { value: "讨论 1" } });
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
