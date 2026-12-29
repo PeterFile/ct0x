@@ -10,14 +10,18 @@ async page => {
     }
   });
   const views = page.getByRole("group", { name: "会话导航", exact: true });
-  if (!await views.evaluate(node => {
+  const fillsSidebar = () => views.evaluate(node => {
     const nav = node.closest("nav");
     const style = getComputedStyle(nav);
     const width = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const buttons = node.querySelectorAll("button");
-    return Math.abs(width - node.clientWidth) <= 1 && buttons.length === 2 &&
-      Math.abs(buttons[0].clientWidth - buttons[1].clientWidth) <= 1;
-  })) throw Error("会话和 Bot 没有平分侧栏可用宽度");
+    return Math.abs(width - node.getBoundingClientRect().width) <= 1 && buttons.length === 2 &&
+      Math.abs(buttons[0].getBoundingClientRect().width - buttons[1].getBoundingClientRect().width) <= 1;
+  });
+  if (!await fillsSidebar()) throw Error("会话和 Bot 没有平分侧栏可用宽度");
+  await page.emulateMedia({ forcedColors: "active" });
+  if (!await fillsSidebar()) throw Error("强制颜色下选中边框挤占另一分段");
+  await page.emulateMedia({ forcedColors: null });
   const recent = button("最近会话");
   const arrowVisible = () => recent.locator(".tree-chevron").evaluate(icon => getComputedStyle(icon).opacity === "1");
   await views.hover();
