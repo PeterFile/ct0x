@@ -11,6 +11,7 @@ import { Input } from "../../ui/Input";
 import { CursorPagination } from "../../ui/Pagination";
 import { questionPreview } from "../inbox/inboxData";
 import { plainMessageExcerpt } from "./MessageContent";
+import { usePanelEntrance } from "../../ui/usePanelEntrance";
 import "./history-search.css";
 
 const sourceLabels: Record<Message["source_kind"], string> = {
@@ -184,6 +185,8 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const [input, setInput] = useState(() => initial?.input ?? "");
   const [page, setPage] = useState(initial?.page);
   const [attempt, retry] = useReducer(n => n + 1, 0);
+  const panel = useRef<HTMLDivElement>(null);
+  usePanelEntrance(panel, true, "center");
   const results = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -261,7 +264,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : ""
     : search !== undefined && !error ? "正在搜索…" : "";
   const refreshing = "revision" in result && result.revision !== queryRevision;
-  return <div className="history-search"
+  return <div ref={panel} className="history-search"
     onKeyDown={event => {
       if (!onClose || event.key !== "Escape") return;
       event.stopPropagation();
