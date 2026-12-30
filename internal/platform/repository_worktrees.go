@@ -267,7 +267,7 @@ func (s *Service) captureRepositoryChanges(ctx context.Context, job run) (domain
 	return changes, complete
 }
 
-func saveWorktreeResult(tx domain.Transaction, t domain.Turn, tree worktreeRun, seal domain.WorktreeSeal) error {
+func saveWorktreeResult(tx domain.Transaction, t domain.Turn, project domain.Project, tree worktreeRun, seal domain.WorktreeSeal) error {
 	if seal.Revision == "" {
 		return nil
 	}
@@ -276,6 +276,12 @@ func saveWorktreeResult(tx domain.Transaction, t domain.Turn, tree worktreeRun, 
 	}
 	if tree.continuation == nil {
 		return nil
+	}
+	source := tree.artifactSource(project)
+	if source.PreviousRootKey != "" {
+		if err := tx.LinkArtifactRoots(t, source.RootKey, source.PreviousRootKey); err != nil {
+			return err
+		}
 	}
 	link := map[string]string{"source_revision": tree.previousRevision, "attempt_id": string(tree.treeID), "revision": seal.Revision}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: t.MemberID, Type: "worktree_continued",

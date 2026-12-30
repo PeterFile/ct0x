@@ -1,4 +1,5 @@
 import { t } from "../../i18n/remote";
+import { ArtifactLink } from "../artifacts/ArtifactNavigation";
 import { useId, useMemo, useRef, useState } from "react";
 import { HoverCard, HoverCardGroup } from "../../ui/HoverCard";
 import { deferredDialog } from "../../ui/deferredView";
@@ -113,6 +114,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
               </li>;
             })}
           </ul></HoverCardGroup>
+          {expanded && <ArtifactLink target={{ project_id: run.project_id, channel_id: run.channel_id, run_id: run.run_id }}>{t("本轮产物")}</ArtifactLink>}
         </div>
       </div>
     </section>
