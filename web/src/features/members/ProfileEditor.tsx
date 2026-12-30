@@ -22,7 +22,7 @@ export function SkillInput({ skills, autoFocus, onChange, workspace }: {
   const catalog = useCatalog<SkillSnapshot>(workspace && (browse || pinned) ? api + "/skills" : "", 0);
   const suggestions = catalog.data?.filter(item => (item.source === "user" || item.source === "builtin") &&
     !item.project_id && !item.channel_id && !item.source_missing && !item.conflict).map(item => ({
-    value: item.id, label: item.name + " · " + item.content_sha256.slice(0, 8), description: item.description,
+    value: item.id, matchName: item.name, label: item.name + " · " + item.content_sha256.slice(0, 8), description: item.description,
   }));
   const field = <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
     placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}

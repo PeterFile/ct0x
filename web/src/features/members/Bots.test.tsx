@@ -387,12 +387,11 @@ it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版�
   expect(writes).toEqual([expect.objectContaining({ skills: [snapshot.id, builtin.id] })]);
 });
 
-it("手填技能名后转到保存按钮不收起行内候选，保存名称且不自动锁定版本", async () => {
-  const skill = { id: "c".repeat(64), name: "ct0x-skill-creator", source: "builtin", content_sha256: "1".repeat(64) };
+async function editSkills(catalog: unknown[]) {
   const writes: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url.startsWith(path + "?")) return page([bot]);
-    if (url.startsWith("/api/v1/skills?")) return page([skill]);
+    if (url.startsWith("/api/v1/skills?")) return page(catalog);
     const body = JSON.parse(String(init.body));
     writes.push(body);
     return Response.json({ ...bot, ...body });
@@ -400,6 +399,12 @@ it("手填技能名后转到保存按钮不收起行内候选，保存名称且�
   const { save } = open({ kind: "edit", id: bot.id });
   const input = await screen.findByLabelText("技能");
   fireEvent.focus(input);
+  return { input, save, writes };
+}
+
+it("手填技能名后转到保存按钮不收起行内候选，保存名称且不自动锁定版本", async () => {
+  const skill = { id: "c".repeat(64), name: "ct0x-skill-creator", source: "builtin", content_sha256: "1".repeat(64) };
+  const { input, save, writes } = await editSkills([skill]);
   fireEvent.change(input, { target: { value: skill.name } });
   await screen.findByRole("option", { name: /ct0x-skill-creator/ });
   fireEvent.blur(input, { relatedTarget: screen.getByRole("button", { name: "保存更改" }) });
@@ -408,4 +413,34 @@ it("手填技能名后转到保存按钮不收起行内候选，保存名称且�
   click("保存更改");
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(writes).toEqual([expect.objectContaining({ skills: [skill.name] })]);
+});
+
+it.each([
+  { action: "英文逗号", keys: [","], expected: "review" },
+  { action: "中文逗号", keys: ["，"], expected: "review" },
+  { action: "回车", keys: ["Enter"], expected: "b".repeat(64) },
+  { action: "方向键后回车", keys: ["ArrowDown", "Enter"], expected: "a".repeat(64) },
+  { action: "方向键后逗号", keys: ["ArrowDown", ","], expected: "a".repeat(64) },
+  { action: "粘贴", keys: [], expected: "review" },
+])("输入完整技能名时用 $action 区分同名后缀，保留用户选定的名称或版本", async ({ keys, expected }) => {
+  const catalog = ["code-review", "data-review", "file-review", "review-db", "review-web", "review"].map((name, i) => ({
+    name, source: "user", id: (name === "review" ? "b" : i ? String(i) : "a").repeat(64), content_sha256: String(i).repeat(64),
+  }));
+  const { input, save, writes } = await editSkills(catalog);
+  fireEvent.change(input, { target: { value: "review" } });
+  await screen.findByRole("option", { name: /code-review/ });
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/^review ·/);
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveValue("review");
+  fireEvent.compositionEnd(input);
+  if (keys.length) {
+    for (const key of keys) fireEvent.keyDown(input, { key });
+  } else {
+    fireEvent.paste(input, { clipboardData: { getData: () => "，" } });
+  }
+  expect(writes).toHaveLength(0);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [expected] })]);
 });

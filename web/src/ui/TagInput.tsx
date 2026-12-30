@@ -8,6 +8,7 @@ import { useOnePress } from "./useOnePress";
 
 export interface ChipInputSuggestion {
   value: string;
+  matchName?: string;
   label?: string;
   description?: string;
 }
@@ -87,7 +88,7 @@ export function ChipInput({
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState<number>();
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [said, setSaid] = useState("");
@@ -101,7 +102,7 @@ export function ChipInput({
       setText("");
       setSelected(null);
       setMenu(false);
-      setActive(0);
+      setActive(undefined);
       setSaid("");
     };
     form.addEventListener("reset", reset);
@@ -117,11 +118,14 @@ export function ChipInput({
 
   const q = key(text);
   const taken = new Set(chips.map(key));
-  const matches = q
-    ? suggestions.filter((s) => !taken.has(key(s.value)) && (key(s.value).includes(q) || (s.label ? key(s.label).includes(q) : false))).slice(0, 5)
+  const filtered = q
+    ? suggestions.filter((s) => !taken.has(key(s.value)) && (key(s.value).includes(q) || (s.label ? key(s.label).includes(q) : false)))
     : [];
+  const exact = inlineSuggestions ? filtered.findIndex(s => s.matchName === q) : -1;
+  if (exact > 0) filtered.unshift(...filtered.splice(exact, 1));
+  const matches = filtered.slice(0, 5);
   const showMenu = menu && matches.length > 0 && !disabled;
-  const hot = Math.min(active, Math.max(matches.length - 1, 0));
+  const hot = Math.min(active ?? 0, Math.max(matches.length - 1, 0));
   const invalidCount = chips.filter((c) => !valid(c)).length;
   const message = error || hint;
 
@@ -154,7 +158,7 @@ export function ChipInput({
     }
     setText(draft);
     setSelected(null);
-    setActive(0);
+    setActive(undefined);
   };
 
   const remove = (i: number) => {
@@ -177,7 +181,7 @@ export function ChipInput({
       e.preventDefault();
       setActive((hot + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
     } else if (e.key === "Enter" || e.key.length === 1 && e.key.search(separators ?? /[,;]/) >= 0) {
-      if (showMenu) {
+      if (showMenu && (!inlineSuggestions || e.key === "Enter" || active !== undefined)) {
         e.preventDefault();
         add([matches[hot].value]);
       } else if (text.trim()) {
@@ -218,7 +222,7 @@ export function ChipInput({
       add(parts, tail);
     } else {
       setText(next);
-      setActive(0);
+      setActive(undefined);
       setSelected(null);
     }
     setMenu(true);
