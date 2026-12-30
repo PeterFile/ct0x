@@ -1032,33 +1032,63 @@ it("关联项目核对失败时暂停发送，不把暂时失败当删除，恢�
 
 it("只有服务端确认只读后才能清除待确认发送与核对，已读请求仍有效", async () => {
   const chats: DirectChat[] = [];
-  const { options, writes, reads } = setup(chats);
+  const { options, writes, reads, fetcher } = setup(chats);
   const saved = [
     { path: direct + "/" + a + "/messages", body: { content: "原消息" } },
     { path: direct + "/" + a + "/reconcile", body: { turn_id: "old" } },
     { path: direct + "/" + a + "/read", body: { through_message_id: "m1" } },
   ].map((write, index) => ({ ...write, key: "key" + index, method: "POST" }));
+  const lookup = { path: saved[2].path + "/receipt", key: saved[2].key, body: saved[2].body };
+  const checks: typeof writes = [];
+  let confirmedKey = "other";
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path !== lookup.path || init?.method !== "POST") return fetcher(path, init);
+    const key = new Headers(init.headers).get("Idempotency-Key");
+    const body = JSON.parse(String(init.body));
+    checks.push({ path, key, body });
+    if (key !== confirmedKey || body.through_message_id !== "m1") return new Response(null, { status: 404 });
+    return Response.json({ id: a, through_message_id: "m1" });
+  });
   localStorage.setItem("aw:v1:writes", JSON.stringify(saved));
   options.unavailable = true;
   render(<App />);
   await screen.findByText(/私聊读取失败/);
   fireEvent.click(button("写入待确认"));
   const journal = within(screen.getByRole("region", { name: "工作区设置" }));
-  for (const retry of journal.getAllByRole("button", { name: "重试原请求" })) expect(retry).toBeDisabled();
+  const verify = () => journal.getByRole("button", { name: "核对已读回执" });
+  const retries = journal.getAllByRole("button", { name: "重试原请求" });
+  expect(retries).toHaveLength(2);
+  for (const retry of retries) expect(retry).toBeDisabled();
+  expect(verify()).toBeDisabled();
+  expect(checks).toEqual([lookup]);
   expect(journal.queryByText("清除失效记录")).toBeNull();
   options.unavailable = false;
   Events.projectChanged();
   await waitFor(() => expect(reads.filter(path => path.startsWith(direct + "?"))).toHaveLength(2));
   expect(journal.queryByText("清除失效记录")).toBeNull();
+  expect(verify()).toBeDisabled();
   expect(pendingWrites()).toEqual(saved);
   chats.push(retired);
   Events.projectChanged();
   await waitFor(() => expect(journal.getAllByText(/关联项目已永久删除，此私聊已只读/)).toHaveLength(2));
-  expect(journal.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(verify()).toBeEnabled();
   const clear = journal.getAllByRole("button", { name: "清除失效记录" });
   expect(clear).toHaveLength(2);
   clear.forEach(button => fireEvent.click(button));
   expect(pendingWrites()).toEqual([saved[2]]);
+  expect(writes).toEqual([]);
+  fireEvent.click(verify());
+  await journal.findByText(/已读回执尚未确认，原记录已保留/);
+  expect(checks).toEqual([lookup, lookup]);
+  expect(pendingWrites()).toEqual([saved[2]]);
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(journal.queryByText("清除失效记录")).toBeNull();
+  confirmedKey = saved[2].key;
+  fireEvent.click(verify());
+  await journal.findByText(/已核对私聊已读回执/);
+  expect(checks).toEqual([lookup, lookup, lookup]);
+  expect(pendingWrites()).toEqual([]);
   expect(writes).toEqual([]);
 });
 
