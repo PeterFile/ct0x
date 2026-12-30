@@ -403,14 +403,20 @@ const (
 	BoundaryUnavailable BoundaryEnforcement = "unavailable"
 )
 
+type RelayWorkspace struct {
+	Input  string `json:"input,omitempty"`
+	Output string `json:"output"`
+}
+
 type RunBoundary struct {
-	DataDir         string   `json:"data_dir,omitempty"`
-	HostRepoRoot    string   `json:"host_repo_root,omitempty"`
-	ProjectWorkDir  string   `json:"project_work_dir,omitempty"`
-	ReadOnlyRoots   []string `json:"read_only_roots,omitempty"`
-	WritableRoots   []string `json:"writable_roots,omitempty"`
-	ProtectedHomes  []string `json:"protected_homes,omitempty"`
-	WorktreeMarkers []string `json:"worktree_markers,omitempty"`
+	DataDir         string          `json:"data_dir,omitempty"`
+	HostRepoRoot    string          `json:"host_repo_root,omitempty"`
+	ProjectWorkDir  string          `json:"project_work_dir,omitempty"`
+	ReadOnlyRoots   []string        `json:"read_only_roots,omitempty"`
+	WritableRoots   []string        `json:"writable_roots,omitempty"`
+	ProtectedHomes  []string        `json:"protected_homes,omitempty"`
+	WorktreeMarkers []string        `json:"worktree_markers,omitempty"`
+	Relay           *RelayWorkspace `json:"relay,omitempty"`
 }
 
 func (b *RunBoundary) Fingerprint() string {
@@ -425,6 +431,7 @@ func (b *RunBoundary) Fingerprint() string {
 		WritableRoots:   slices.Clone(b.WritableRoots),
 		ProtectedHomes:  slices.Clone(b.ProtectedHomes),
 		WorktreeMarkers: slices.Clone(b.WorktreeMarkers),
+		Relay:           b.Relay,
 	}
 	slices.Sort(normalized.ReadOnlyRoots)
 	normalized.ReadOnlyRoots = slices.Compact(normalized.ReadOnlyRoots)
