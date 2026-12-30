@@ -49,6 +49,13 @@ func (r repository) HandoffRecipient(name string) (domain.Bot, error) {
 	return readOne(r, scanBot, botSelect+` AND name=?`, defaultWorkspaceID, name)
 }
 
+func (r repository) HandoffNameExtensions(first string) ([]string, error) {
+	return readList(r, func(row scanner) (name string, err error) {
+		err = row.Scan(&name)
+		return
+	}, `SELECT name FROM bots WHERE workspace_id=?1 AND length(name)>length(?2) AND instr(lower(name),lower(?2))=1`, defaultWorkspaceID, first)
+}
+
 const handoffSelect = `SELECT source_chat_id,source_message_id,sender_id,recipient_id,recipient_name,content,grant_key,state,
 	COALESCE(delivery_chat_id,''),COALESCE(turn_id,''),COALESCE(report_id,'') FROM bot_handoffs`
 

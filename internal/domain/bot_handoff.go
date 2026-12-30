@@ -26,11 +26,12 @@ type BotMessagingInput struct {
 }
 
 type HandoffPreview struct {
-	ID            ID     `json:"id"`
-	RecipientID   ID     `json:"recipient_id"`
-	RecipientName string `json:"recipient_name"`
-	Content       string `json:"content"`
-	Blocked       bool   `json:"blocked,omitempty"`
+	ID               ID     `json:"id"`
+	RecipientID      ID     `json:"recipient_id"`
+	RecipientName    string `json:"recipient_name"`
+	Content          string `json:"content"`
+	Blocked          bool   `json:"blocked,omitempty"`
+	RecipientChanged bool   `json:"recipient_changed,omitempty"`
 }
 
 type HandoffState string
@@ -72,6 +73,7 @@ type BotHandoffService interface {
 type BotHandoffReader interface {
 	BotContactRule(ID) (BotContactRule, error)
 	HandoffRecipient(string) (Bot, error)
+	HandoffNameExtensions(string) ([]string, error)
 	BotHandoff(ID, ID) (BotHandoff, error)
 	DeliveryHandoff(ID) (BotHandoff, error)
 	PendingHandoffs(ID) ([]HandoffPreview, error)

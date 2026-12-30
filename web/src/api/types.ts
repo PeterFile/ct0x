@@ -267,6 +267,7 @@ export interface HandoffPreview {
   recipient_name: string;
   content: string;
   blocked?: boolean;
+  recipient_changed?: boolean;
 }
 
 export interface HandoffReceipt {

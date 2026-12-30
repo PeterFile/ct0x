@@ -52,6 +52,22 @@ it("敏感的旧交接只允许取消，不展示原文或提交确认", async (
   expect(writes).toEqual([{ action: "dismiss" }]);
 });
 
+it("收件人无法核实时只允许取消，不展示旧名和正文", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_: string, init: RequestInit) => {
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ id: item.id, state: "dismissed" });
+  }));
+  render(<HandoffApproval chat="source" item={{ ...item, recipient_changed: true }} fresh refresh={vi.fn()} />);
+  expect(screen.getByText("收件人无法核实，未发送。请取消后用完整名称和冒号重新填写。")).toBeVisible();
+  expect(screen.queryByText(item.content)).toBeNull();
+  expect(screen.queryByText(/小圆/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "仅这一次" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "取消交接" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "确认交接" })).toBeNull());
+  expect(writes).toEqual([{ action: "dismiss" }]);
+});
+
 it("工作区互发开关以服务端版本提交，写后重新读取", async () => {
   let settings = { enabled: true, version: 4 };
   let reads = 0;

@@ -40,7 +40,7 @@ export function BotMessaging({ revision }: { revision: number }) {
       description={t("关闭后，Bot 不能再接收新的私下交接，原交接也不会继续回传结果。")} /> :
       !settings.error && <p role="status">{t("正在读取协作设置…")}</p>}
     <Disclosure label={t("在私聊中交接")}>
-      <p>{t("输入「发给小圆：请核对这份名单」或「@小圆 请核对这份名单」。只交接指定的文字，结果会回到原私聊。")}</p>
+      <p>{t("输入「发给小圆：请核对这份名单」或「@小圆：请核对这份名单」。请在完整的 Bot 名称后加冒号。只交接指定的文字，结果会回到原私聊。")}</p>
       <p>{t("你可以对单个 Bot 说「不要私下联系其他 Bot，先问我」「禁止联系其他 Bot」或「允许联系其他 Bot」。")}</p>
     </Disclosure>
   </div>;
@@ -52,9 +52,10 @@ export function HandoffApproval({ chat, item, fresh, refresh }: {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [resolved, setResolved] = useState(false);
+  const blocked = item.blocked || item.recipient_changed;
 
   async function decide(action: "confirm" | "dismiss") {
-    if (busy || !fresh || !validId(item.id) || !validId(chat) || action === "confirm" && item.blocked) return;
+    if (busy || !fresh || !validId(item.id) || !validId(chat) || action === "confirm" && blocked) return;
     setBusy(true);
     setFailure("");
     try {
@@ -75,14 +76,15 @@ export function HandoffApproval({ chat, item, fresh, refresh }: {
 
   if (resolved) return null;
   return <div className="handoff-approval" role="group" aria-label={t("确认交接")}>
-    {item.blocked ? <AlertBanner size="sm" variant="danger" title={t("交接含有敏感内容，已隐藏。请取消后重新填写。")} /> : <>
+    {blocked ? <AlertBanner size="sm" variant="danger" title={item.recipient_changed
+      ? t("收件人无法核实，未发送。请取消后用完整名称和冒号重新填写。") : t("交接含有敏感内容，已隐藏。请取消后重新填写。")} /> : <>
       <strong>{t("发送给 {0}？", item.recipient_name)}</strong>
       <p>{item.content}</p>
     </>}
     {failure && <AlertBanner size="sm" variant="danger" title={failure} />}
     <div>
       <Button size="sm" variant="secondary" disabled={busy || !fresh} onClick={() => void decide("dismiss")}>{t("取消交接")}</Button>
-      {!item.blocked && <Button size="sm" disabled={busy || !fresh} onClick={() => void decide("confirm")}>{t("仅这一次")}</Button>}
+      {!blocked && <Button size="sm" disabled={busy || !fresh} onClick={() => void decide("confirm")}>{t("仅这一次")}</Button>}
     </div>
   </div>;
 }

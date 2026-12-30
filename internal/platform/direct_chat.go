@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -325,6 +326,16 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 					a.Handoffs[i].Blocked = true
 					a.Handoffs[i].Content = ""
 					a.Handoffs[i].RecipientName = publicHandoffText(item.RecipientName)
+					continue
+				}
+				if err := verifyHandoffRecipient(r, c, item); err != nil {
+					if !errors.Is(err, domain.PreconditionFailed) {
+						return domain.DirectActivity{}, err
+					}
+					a.Handoffs[i].Blocked = true
+					a.Handoffs[i].RecipientChanged = true
+					a.Handoffs[i].Content = ""
+					a.Handoffs[i].RecipientName = ""
 				}
 			}
 		}

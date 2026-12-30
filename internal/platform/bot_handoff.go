@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/remote"
@@ -13,7 +14,11 @@ import (
 
 var handoffAddress = regexp.MustCompile(`^(?:请)?(?:发给|发消息给|交给|转交给|委托)\s*@?([^：:\r\n]{1,120})[：:]\s*(.+)$`)
 var handoffMessage = regexp.MustCompile(`^(?:请)?给\s*@?([^：:\r\n]{1,120})(?:发送消息|发消息|发条消息)\s*[：:]\s*(.+)$`)
-var handoffMention = regexp.MustCompile(`^@([^\s：:]+)(?:[：:]|\s+)\s*(.+)$`)
+var handoffSeparator = regexp.MustCompile(`[：:]`)
+var handoffNameSeparator = regexp.MustCompile(`[\s\p{Zs}]*[：:][\s\p{Zs}]*`)
+var handoffReportedName = regexp.MustCompile(`(?:[\s\p{Zs}])(?:刚才|曾经?|之前)?(?:说过|提到过|写道|说|回复)$`)
+
+const handoffBreaks = "\r\n\v\f\u0085\u2028\u2029"
 
 const handoffAction = `(?:发(?:送|出|给|消息|信|起交接|这条|一条|[了呀吧啊哦。！!，,；;？?\s]|$)|转发|转交|转给|投递|交接|联系|执行|派工|委托)`
 
@@ -58,7 +63,7 @@ var sensitiveHandoff = domain.Problem{Code: domain.Invalid, Message: "请填写�
 var staleHandoff = domain.Problem{Code: domain.PreconditionFailed, Message: "交接对象、权限或执行配置已变化，请重新发起交接"}
 
 func directContactRule(text string) domain.BotContactMode {
-	if strings.ContainsAny(text, "\n\r") {
+	if strings.ContainsAny(text, handoffBreaks) {
 		return ""
 	}
 	text = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(text), " ", ""))
@@ -152,45 +157,128 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 		return false, nil
 	}
 	text := strings.TrimSpace(source.Content)
-	if strings.ContainsAny(text, "\r\n") {
+	if strings.ContainsAny(source.Content, handoffBreaks) {
 		return false, nil
 	}
 	if mode := directContactRule(text); mode != "" {
 		return true, setContactRule(tx, events, c, mode)
 	}
-	parts := handoffAddress.FindStringSubmatch(text)
-	if parts == nil {
-		parts = handoffMessage.FindStringSubmatch(text)
+	preview, err := parseHandoff(tx, c, source)
+	if err != nil || preview.ID == "" {
+		return err != nil, err
 	}
-	if parts == nil {
-		parts = handoffMention.FindStringSubmatch(text)
+	h := domain.BotHandoff{SourceChatID: c.ID, SenderID: c.BotID, State: domain.HandoffPending, HandoffPreview: preview}
+	return true, s.proposeHandoff(ctx, tx, events, c, h)
+}
+
+var unclearRecipient = domain.Problem{Code: domain.Invalid, Message: "无法确定收件人，未发送。请在完整 Bot 名称后加冒号，例如「@小圆：请核对名单」。"}
+var withheldRequest = domain.Problem{Code: domain.Invalid, Message: "交接指令不明确，未发送。请单独写明现在要发送的内容。"}
+
+func handoffParts(r domain.Reader, text string) (string, string, error) {
+	for _, form := range []*regexp.Regexp{handoffAddress, handoffMessage} {
+		if match := form.FindStringSubmatchIndex(text); match != nil {
+			name := strings.TrimSpace(text[match[2]:match[3]])
+			body := strings.TrimSpace(text[match[4]:match[5]])
+			return handoffAddressParts(r, name, body, text[match[2]:])
+		}
 	}
-	if parts == nil {
-		return false, nil
+	rest, ok := strings.CutPrefix(text, "@")
+	if !ok {
+		return "", "", nil
 	}
-	name, content := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
-	if content == "" || publicHandoffText(content) != content {
-		return true, sensitiveHandoff
+	space := strings.IndexFunc(rest, unicode.IsSpace)
+	if space == 0 {
+		return "", "", nil
+	}
+	parts := handoffSeparator.Split(rest, 2)
+	if len(parts) == 2 && space > 0 && space < len(parts[0]) {
+		possible := strings.TrimSpace(rest[space:])
+		if discussedHandoff.MatchString(possible) {
+			return "", "", nil
+		}
+		if withheldHandoff.MatchString(possible) {
+			return "", "", withheldRequest
+		}
+	}
+	if len(parts) == 2 {
+		return handoffAddressParts(r, strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), rest)
+	}
+	if space < 0 {
+		return "", "", nil
+	}
+	return handoffAddressParts(r, rest[:space], strings.TrimSpace(rest[space:]), rest)
+}
+
+func handoffAddressParts(r domain.Reader, name, body, original string) (string, string, error) {
+	if name == "" || body == "" || handoffReportedName.MatchString(name) {
+		return "", "", unclearRecipient
+	}
+	others, err := r.HandoffNameExtensions(name)
+	if err != nil {
+		return "", "", err
+	}
+	if len(others) > 0 {
+		normalize := func(s string) string {
+			return strings.ToLower(strings.Join(strings.Fields(handoffNameSeparator.ReplaceAllString(s, ":")), " "))
+		}
+		address := normalize(original)
+		for _, other := range others {
+			if strings.HasPrefix(address, normalize(other)) {
+				return "", "", unclearRecipient
+			}
+		}
+	}
+	return name, body, nil
+}
+
+func parseHandoff(r domain.Reader, chat domain.DirectChat, source domain.Message) (domain.HandoffPreview, error) {
+	var empty domain.HandoffPreview
+	if source.DirectChatID != chat.ID || source.SourceKind != domain.SourceUser || source.SenderID != chat.OwnerID || source.ReplyToMessageID != "" ||
+		source.InheritedAuthor != "" || strings.ContainsAny(source.Content, handoffBreaks) {
+		return empty, nil
+	}
+	name, content, err := handoffParts(r, strings.TrimSpace(source.Content))
+	if err != nil || name == "" {
+		return empty, err
+	}
+	if publicHandoffText(source.Content) != source.Content || publicHandoffText(content) != content {
+		return empty, sensitiveHandoff
 	}
 	if discussedHandoff.MatchString(content) {
-		return false, nil
+		return empty, nil
 	}
 	if withheldHandoff.MatchString(content) {
-		return true, domain.Problem{Code: domain.Invalid, Message: "交接指令不明确，未发送。请单独写明现在要发送的内容。"}
+		return empty, withheldRequest
 	}
-	recipient, err := tx.HandoffRecipient(name)
+	recipient, err := r.HandoffRecipient(name)
 	if errors.Is(err, domain.NotFound) {
-		return true, domain.Problem{Code: domain.NotFound, Message: "没有找到这个 Bot，请核对名称"}
+		if strings.HasPrefix(strings.TrimSpace(source.Content), "@") {
+			return empty, unclearRecipient
+		}
+		return empty, domain.Problem{Code: domain.NotFound, Message: "没有找到这个 Bot，请核对名称"}
 	}
 	if err != nil {
-		return true, err
+		return empty, err
 	}
-	if c.BotID == recipient.ID || recipient.WorkspaceID != c.WorkspaceID {
-		return true, domain.Problem{Code: domain.Invalid, Message: "请选择工作区内的另一个 Bot"}
+	if chat.BotID == recipient.ID || recipient.WorkspaceID != chat.WorkspaceID {
+		return empty, domain.Problem{Code: domain.Invalid, Message: "请选择工作区内的另一个 Bot"}
 	}
-	h := domain.BotHandoff{SourceChatID: c.ID, SenderID: c.BotID, State: domain.HandoffPending,
-		HandoffPreview: domain.HandoffPreview{ID: source.ID, RecipientID: recipient.ID, RecipientName: recipient.Name, Content: content}}
-	return true, s.proposeHandoff(ctx, tx, events, c, h)
+	return domain.HandoffPreview{ID: source.ID, RecipientID: recipient.ID, RecipientName: recipient.Name, Content: content}, nil
+}
+
+func verifyHandoffRecipient(r domain.Reader, chat domain.DirectChat, h domain.HandoffPreview) error {
+	source, err := r.DirectMessage(chat.ID, h.ID)
+	if err != nil {
+		return err
+	}
+	current, err := parseHandoff(r, chat, source)
+	if err != nil && !errors.Is(err, domain.Invalid) && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if err != nil || current.RecipientID != h.RecipientID || current.RecipientName != h.RecipientName || current.Content != h.Content {
+		return staleHandoff
+	}
+	return nil
 }
 
 func (s *Service) proposeHandoff(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, h domain.BotHandoff) error {
@@ -300,6 +388,11 @@ func handoffGrant(r domain.Reader, source domain.DirectChat, h domain.BotHandoff
 		source.Branch != nil || source.ReadOnly || source.Handoff {
 		return "", "", staleHandoff
 	}
+	if h.Grant != "" {
+		if err := verifyHandoffRecipient(r, source, h.HandoffPreview); err != nil {
+			return "", "", err
+		}
+	}
 	rules, err := readContactRules(r, h.SenderID)
 	if err != nil {
 		return "", "", err
@@ -318,7 +411,7 @@ func handoffGrant(r domain.Reader, source domain.DirectChat, h domain.BotHandoff
 	if err != nil {
 		return "", "", err
 	}
-	return rules.mode(), routeIdentity([]any{h.SourceChatID, h.ID, h.SenderID, h.RecipientID, h.Content, source.NodeID,
+	return rules.mode(), routeIdentity([]any{"full-recipient-v2", h.SourceChatID, h.ID, h.SenderID, h.RecipientID, h.Content, source.NodeID,
 		source.ProjectID, a.project.RootResourceKey, sender.UpdatedAt, a.bot.UpdatedAt, a.route, a.status.Selection(),
 		a.status.Capabilities, a.status.Connection.ConnectionEvidence, rules, budget.Revision}), nil
 }
