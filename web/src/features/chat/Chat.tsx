@@ -244,6 +244,7 @@ type Props = {
   questionError?: string;
   onRefreshQuestions?: () => void;
   onDirectChange?: () => void;
+  checkin?: ReactNode;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
   administratorId?: string;
@@ -297,7 +298,7 @@ export function Chat({
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
-  onDecision, onAnswer,
+  onDecision, onAnswer, checkin,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const readOnly = Boolean(archived || direct?.read_only || direct?.handoff || directCheck);
@@ -1310,7 +1311,7 @@ export function Chat({
       <HoverCardGroup>
         <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">{t("正在读取历史消息…")}</p>}
-        {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
+        {!checkin && feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? t("本子区暂无历史消息") : t("暂无历史消息")} />}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
@@ -1546,6 +1547,7 @@ export function Chat({
             </Fragment>;
           }}
         </LiveActivity>
+        {direct && !readOnly && feed.ready && !feed.failure && checkin}
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
           {!direct.read_only && !directCheck && !archived && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}

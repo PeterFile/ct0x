@@ -144,6 +144,8 @@ type Service interface {
 	ArtifactNotes(context.Context, ID, ID, PageQuery) (Page[ArtifactNote], error)
 	ChangeArtifactNotes(context.Context, ID, ArtifactNoteAction, Mutation) (ArtifactNoteResult, error)
 	ReadReceipt(context.Context, ReceiptQuery, Mutation) (json.RawMessage, error)
+	BotCheckins(context.Context, ID) (BotCheckins, error)
+	DismissBotCheckin(context.Context, ID, BotCheckinKey, Mutation) (BotCheckinKey, error)
 	Conversations(context.Context) (Conversations, error)
 	SetConversationPin(context.Context, ConversationPin, Mutation) (ConversationPin, error)
 	OpenPrimaryChat(context.Context, ID, Mutation) (DirectChat, error)

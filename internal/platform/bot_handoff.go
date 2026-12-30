@@ -250,6 +250,9 @@ func parseHandoff(r domain.Reader, chat domain.DirectChat, source domain.Message
 	if withheldHandoff.MatchString(content) {
 		return empty, withheldRequest
 	}
+	if reportedBotRequest(source.Content) || reportedBotRequest(content) {
+		return empty, nil
+	}
 	recipient, err := r.HandoffRecipient(name)
 	if errors.Is(err, domain.NotFound) {
 		if strings.HasPrefix(strings.TrimSpace(source.Content), "@") {

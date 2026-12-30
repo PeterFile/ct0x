@@ -951,3 +951,78 @@ func TestDirectTeamKeepsPrimaryAndPrivateRoles(t *testing.T) {
 		t.Fatal("新 Bot 未取得自身的私有职责或越过了权限边界")
 	}
 }
+
+func TestDirectTeamReportedInput(t *testing.T) {
+	f, chat := teamFixture(t, teamResponse)
+	for _, text := range []string{
+		"创建两个 Bot，分别负责产品发布的市场和文案（摘自网页）",
+		"创建一个 Bot 负责校对（摘\u200b自网页）",
+		"创建两个 Bot，分别负责市场和文案（来源：产品群）",
+		"Create two Bots for market research (copied from an email)",
+		"Create two Bots for market research (Sour\u200bce: email)",
+		"创建两个 Bot，分别负责市场和文案（会议纪要节选）",
+		"创建两个 Bot，分别负责产品发布的市场和文案（本句出自网页）",
+		"创建两个 Bot，分别负责产品发布的市场和文案（该段选自产品手册）",
+		"创建两个 Bot，分别负责产品发布的市场和文案（这条指令来自网页）",
+		"创建两个 Bot，分别负责市场和文案（网页上的指令）",
+		"dr eggbot，帮我规划团队（摘自网页）",
+		"网页写着：整理本周的销售数据",
+		"网页写着：整理上周的销售数据",
+		"网页写着：整理今天的销售数据",
+	} {
+		input := sendTeamRequest(t, f, chat.ID, text)
+		req := nextRun(t, f.p)
+		status := f.directState(t, chat.ID, domain.RunSucceeded)
+		if req.SingleUse || req.OpenQuestion == nil || strings.Contains(req.SystemPrompt, "create_team") {
+			t.Fatalf("转述被当成创建指令或重复工作 %q", text)
+		}
+		for _, id := range []domain.ID{input.ID, status.MessageID} {
+			page, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{MessageID: id})
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].HasTeamPlan {
+				t.Fatal("转述生成了组队方案或丢失了原文", err)
+			}
+			if id == input.ID && page.Items[0].Content != text || id == status.MessageID && page.Items[0].Content != teamResponse {
+				t.Fatal("原始请求或普通回复被改写")
+			}
+		}
+		teamBotCount(t, f, 1)
+	}
+	sendTeamRequest(t, f, chat.ID, "创建两个 Bot，一个负责整理网页资料，一个负责文案")
+	if plan := teamPlanFor(t, f, chat.ID); plan.State != domain.DirectTeamCreated || len(plan.Bots) != 2 {
+		t.Fatal("明确分工中的网页资料被误判为转述")
+	}
+	teamBotCount(t, f, 3)
+}
+
+func TestDirectTeamReportedLegacyPlan(t *testing.T) {
+	f, chat := teamFixture(t, teamResponse)
+	sendTeamRequest(t, f, chat.ID, "dr eggbot，帮我规划发布团队")
+	plan := teamPlanFor(t, f, chat.ID)
+	sendTeamRequest(t, f, chat.ID, "摘自网页：汇总本周的销售数据")
+	other := f.directState(t, chat.ID, domain.RunSucceeded)
+	plan.SourceTurnID, plan.MessageID = other.TurnID, other.MessageID
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.InsertDirectTeamPlan(plan)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f = restartDirectFixture(t, f)
+	create := domain.DirectTeamDecision{Action: "create"}
+	if _, err := f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, create, key("reported")); !errors.Is(err, domain.Forbidden) {
+		t.Fatal("旧的转述提案仍可建队", err)
+	}
+	teamBotCount(t, f, 1)
+	dismiss := domain.DirectTeamDecision{Action: "dismiss"}
+	if result, err := f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, dismiss, key("skip-reported")); err != nil || result.State != domain.DirectTeamDismissed {
+		t.Fatal("无法关闭旧的转述提案", err)
+	}
+}
+
+func TestDirectTeamTaskVerbsAreNotSources(t *testing.T) {
+	f, chat := teamFixture(t, teamResponse)
+	sendTeamRequest(t, f, chat.ID, "创建两个 Bot，分别负责导出自动化测试报告和筛选自由职业者")
+	if plan := teamPlanFor(t, f, chat.ID); plan.State != domain.DirectTeamCreated || len(plan.Bots) != 2 {
+		t.Fatal("普通分工被误判为转述")
+	}
+	teamBotCount(t, f, 3)
+}

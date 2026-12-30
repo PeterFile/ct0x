@@ -135,8 +135,8 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     .map(file => ({ rel: relative(srcRoot, file).replaceAll("\\", "/"), file }))
     .filter(entry => inScope(entry.rel));
 
-  it("enforces token-only radii and explicit corner-shape: round exemptions across all 60 scoped stylesheets", () => {
-    expect(scopedCssFiles.length).toBe(60);
+  it("enforces token-only radii and explicit corner-shape: round exemptions across all 61 scoped stylesheets", () => {
+    expect(scopedCssFiles.length).toBe(61);
 
     const rawRadiusViolations: string[] = [];
     const missingRoundExemptions: string[] = [];
