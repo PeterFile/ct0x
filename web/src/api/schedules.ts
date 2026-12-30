@@ -1,7 +1,7 @@
 import { t } from "../i18n/remote";
 import type { Write } from "./client";
 import { validBranchSource, validId } from "./directChats";
-import type { BranchSource } from "./types";
+import type { BranchSource, ID, Page, Timestamp } from "./types";
 
 export const schedulesPath = "/api/v1/schedules";
 export const failuresPath = "/api/v1/schedule-failures";
@@ -13,6 +13,12 @@ export type ScheduleRule =
   | { kind: "once"; at: string }
   | { kind: "interval"; interval_minutes: number; at?: string }
   | Calendar & ({ kind: "daily" } | { kind: "weekly"; weekdays: number[] } | { kind: "monthly"; day: number });
+
+export type SchedulePreviewInput = ScheduleRule & (
+  | { schedule_id: ID; version: number }
+  | { schedule_id?: never; version?: never }
+);
+export type SchedulePreview = { times: Timestamp[] };
 
 export type ChannelScheduleTarget = { project_id: string; content: string } & (
   | { kind: "new_channel"; bot_id: string }
@@ -70,6 +76,7 @@ export type ScheduleRun = {
   inspection_id?: string;
 };
 
+export type ScheduleRunPage = Page<ScheduleRun> & { active_run?: ScheduleRun };
 export type ScheduleFailure = { run: ScheduleRun; schedule: Schedule; archived_at?: string };
 export const scheduleActions = {
   get pause() { return t("暂停"); },

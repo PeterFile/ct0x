@@ -249,7 +249,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
           <Textarea label={<LabelTip label={t("私聊消息")} tip={directMessageTip} />} aria-description={directMessageTip}
             value={content} onValueChange={text => setMessages({ ...messages, [kind]: text })} minRows={2} />}
       </>}
-      <RuleFields draft={draft} change={setDraft} rule={rule} minimum={minimum} editing={!!plan} />
+      <RuleFields draft={draft} change={setDraft} rule={rule} minimum={minimum} plan={plan} />
       {minimum === 5 && <p className="schedule-hint">{t("每个 Bot 最多设置 50 个计划，含暂停的计划。固定间隔至少 5 分钟。")}</p>}
       {plan?.rule.kind === "interval" && plan.rule.interval_minutes < minimum &&
         <p className="schedule-hint">{t("原计划每 {0} 分钟执行一次，保存后将改用上方的新规则。", plan.rule.interval_minutes)}</p>}

@@ -2,7 +2,7 @@ import { t } from "../../i18n/schedules";
 import { byLocale, getLocale } from "../../i18n";
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { errorText, request } from "../../api/client";
-import { schedulesPath, type Schedule, type ScheduleRule } from "../../api/schedules";
+import { schedulesPath, type Schedule, type SchedulePreview, type SchedulePreviewInput, type ScheduleRule } from "../../api/schedules";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Input } from "../../ui/Input";
@@ -91,8 +91,8 @@ export function buildRule(draft: RuleDraft, minimum: number, plan?: Schedule): S
     if (kind === "once") return date ? { kind, at: date.toISOString() } : t("请选择执行时间。");
     const minutes = draft.interval;
     if (!Number.isInteger(minutes) || minutes < minimum || minutes > 525600) return t("间隔请输入 {0} 到 525600 之间的整数。", minimum);
-    const next = plan?.rule.kind === "interval" && minutes === plan.rule.interval_minutes ? plan.next_at ?? plan.rule.at : undefined;
-    return { kind, interval_minutes: minutes, at: date?.toISOString() ?? (next && Date.parse(next) > Date.now() ? next : undefined) };
+    const anchor = plan?.rule.kind === "interval" && minutes === plan.rule.interval_minutes ? plan.rule.at : undefined;
+    return { kind, interval_minutes: minutes, at: date?.toISOString() ?? anchor };
   }
   const timezone = draft.timezone.trim();
   if (!time || !timezone) return t("请填写执行时间和时区。");
@@ -103,7 +103,7 @@ export function buildRule(draft: RuleDraft, minimum: number, plan?: Schedule): S
   return { kind, time, timezone, day };
 }
 
-function Preview({ rule }: { rule: ScheduleRule }) {
+function Preview({ rule, plan }: { rule: ScheduleRule; plan?: Schedule }) {
   const preview = useRef<HTMLDivElement>(null);
   const issue = useId();
   const [refresh, retry] = useReducer(n => n + 1, 0);
@@ -116,8 +116,9 @@ function Preview({ rule }: { rule: ScheduleRule }) {
     setError("");
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request<{ times: string[] }>(schedulesPath + "/preview", {
-          method: "POST", body: rule, signal: controller.signal,
+        const body: SchedulePreviewInput = plan ? { ...rule, schedule_id: plan.id, version: plan.version } : rule;
+        const result = await request<SchedulePreview>(schedulesPath + "/preview", {
+          method: "POST", body, signal: controller.signal,
         });
         if (!controller.signal.aborted) {
           if (result?.times?.length) {
@@ -134,7 +135,7 @@ function Preview({ rule }: { rule: ScheduleRule }) {
       }
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [rule, refresh]);
+  }, [rule, plan, refresh]);
   return <div ref={preview} tabIndex={-1} role="group" aria-label={t("执行时间预览")} className="schedule-preview-box">
     {error ? <AlertBanner size="sm" variant="danger" title={<span id={issue}>{t("无法预览，{0}", error)}</span>}
       action={{ label: t("重新预览"), describedBy: issue, onClick: () => {
@@ -153,16 +154,16 @@ function Preview({ rule }: { rule: ScheduleRule }) {
   </div>;
 }
 
-export function RuleFields({ draft, change, rule, minimum, editing }: {
+export function RuleFields({ draft, change, rule, minimum, plan }: {
   draft: RuleDraft; change: (next: RuleDraft) => void; rule: ScheduleRule | string;
-  minimum: number; editing: boolean;
+  minimum: number; plan?: Schedule;
 }) {
   const { kind } = draft;
   const zones = useMemo(() => ["UTC", ...Intl.supportedValuesOf?.("timeZone") ?? []].map(zone =>
     <option key={zone} value={zone} />), []);
   const update = (fields: Partial<RuleDraft>) => change({ ...draft, ...fields });
   const dstTip = (kind === "monthly" ? t("当月没有该日期时跳过。") : "") + t("夏令时跳过不存在的时间，重复时间只执行较早的一次。");
-  const localTip = t("本地时区 {0}", localZone) + (kind !== "interval" ? "" : editing
+  const localTip = t("本地时区 {0}", localZone) + (kind !== "interval" ? "" : plan
     ? t("，留空时沿用原执行节奏，修改间隔后重新计时。") : t("，留空则从创建起等待一个间隔。"));
   return <>
     <div className="schedule-fields">
@@ -174,7 +175,7 @@ export function RuleFields({ draft, change, rule, minimum, editing }: {
         value={draft.interval} onValueChange={interval => update({ interval })} />}
       {kind === "interval" || kind === "once" ?
         <Input size="sm" type="datetime-local" className={kind === "interval" ? "schedule-full" : ""}
-          label={<LabelTip label={kind === "once" ? t("执行时间") : editing ? t("下次执行时间") : t("首次执行时间")} tip={localTip} />}
+          label={<LabelTip label={kind === "once" ? t("执行时间") : plan ? t("下次执行时间") : t("首次执行时间")} tip={localTip} />}
           aria-description={localTip} value={draft.at}
           onValueChange={at => update({ at })} /> : <>
         <Input size="sm" label={t("执行时间")} type="time" value={draft.time} onValueChange={time => update({ time })} />
@@ -196,6 +197,6 @@ export function RuleFields({ draft, change, rule, minimum, editing }: {
       </label>)}
     </fieldset>}
     {typeof rule === "string" ? <div className="schedule-preview-box"><p className="schedule-preview-message" role="status">{rule}</p></div> :
-      <Preview rule={rule} />}
+      <Preview rule={rule} plan={plan} />}
   </>;
 }

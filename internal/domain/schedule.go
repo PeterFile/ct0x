@@ -67,6 +67,12 @@ type Schedule struct {
 	ActiveRunID         ID            `json:"active_run_id,omitempty"`
 }
 
+type SchedulePreviewInput struct {
+	ScheduleRule
+	ScheduleID ID    `json:"schedule_id,omitempty"`
+	Version    int64 `json:"version,omitempty"`
+}
+
 type SchedulePreview struct {
 	Times []time.Time `json:"times"`
 }
@@ -107,6 +113,11 @@ type ScheduleRun struct {
 	ArchivedAt    *time.Time             `json:"-"`
 }
 
+type ScheduleRunPage struct {
+	Page[ScheduleRun]
+	ActiveRun *ScheduleRun `json:"active_run,omitempty"`
+}
+
 type ScheduleChannelResult struct {
 	Scope
 	MemberID       ID `json:"member_id"`
@@ -135,7 +146,7 @@ type ScheduleFailure struct {
 }
 
 type ScheduleService interface {
-	PreviewSchedule(context.Context, ScheduleRule) (SchedulePreview, error)
+	PreviewSchedule(context.Context, SchedulePreviewInput) (SchedulePreview, error)
 	CreateSchedule(context.Context, ScheduleInput, Mutation) (Schedule, error)
 	EditSchedule(context.Context, ID, ScheduleEdit, Mutation) (Schedule, error)
 	BotSchedules(context.Context, ID, PageQuery) (Page[Schedule], error)
@@ -143,7 +154,7 @@ type ScheduleService interface {
 	Schedule(context.Context, ID) (Schedule, error)
 	ChangeSchedule(context.Context, ID, ScheduleAction, Mutation) (Schedule, error)
 	RunSchedule(context.Context, ID, int64, Mutation) (ScheduleRun, error)
-	ScheduleRuns(context.Context, ID, PageQuery) (Page[ScheduleRun], error)
+	ScheduleRuns(context.Context, ID, PageQuery) (ScheduleRunPage, error)
 	ScheduleFailures(context.Context, string, PageQuery) (Page[ScheduleFailure], error)
 	ArchiveScheduleFailure(context.Context, ID, Mutation) (ScheduleFailure, error)
 }

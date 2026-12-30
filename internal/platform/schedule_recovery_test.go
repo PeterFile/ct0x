@@ -65,7 +65,7 @@ func TestScheduleOneShotOverlapAndRevokedBudget(t *testing.T) {
 			t.Fatal("重启重新投递已消费单次计划")
 		}
 		end := time.Date(9998, 12, 31, 9, 0, 0, 0, time.UTC)
-		preview, err := f.s.PreviewSchedule(f.ctx, domain.ScheduleRule{Kind: "interval", At: &end, IntervalMinutes: 525600})
+		preview, err := f.s.PreviewSchedule(f.ctx, domain.SchedulePreviewInput{ScheduleRule: domain.ScheduleRule{Kind: "interval", At: &end, IntervalMinutes: 525600}})
 		if err != nil || len(preview.Times) != 2 || preview.Times[1].Year() != 9999 {
 			t.Fatal(preview, err)
 		}

@@ -110,6 +110,7 @@ export const t = translator({
   "正在保存…": "Saving…",
   "保存修改": "Save changes",
   "最近 20 条": "Last 20 runs",
+  "未结束的运行": "Unfinished run",
   "每个 Bot 最多设置 50 个计划，含暂停的计划。固定间隔至少 5 分钟。": "Each Bot can have up to 50 schedules, including paused schedules. The minimum interval is 5 minutes.",
   "仍使用原只读巡检授权，执行时会重新检查权限和预算。": "This schedule keeps its original read-only inspection grant. Each run checks permissions and budget again.",
   "原计划每 {0} 分钟执行一次，保存后将改用上方的新规则。": "The old schedule runs every {0} minutes. Saving applies the new rule above.",

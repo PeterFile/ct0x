@@ -9,10 +9,27 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (s *Service) PreviewSchedule(_ context.Context, rule domain.ScheduleRule) (domain.SchedulePreview, error) {
+func (s *Service) PreviewSchedule(ctx context.Context, in domain.SchedulePreviewInput) (domain.SchedulePreview, error) {
 	var result domain.SchedulePreview
+	var c scheduleClock
+	var err error
 	at := now()
-	c, err := newScheduleClock(rule, at)
+	if in.ScheduleID == "" {
+		if in.Version != 0 {
+			return result, domain.Invalid
+		}
+		c, err = newScheduleClock(in.ScheduleRule, at)
+	} else {
+		p, readErr := s.Schedule(ctx, in.ScheduleID)
+		if readErr != nil {
+			return result, readErr
+		}
+		if p.Version != in.Version {
+			return result, scheduleChanged
+		}
+		c, err = prepareScheduleEdit(&p, in.ScheduleRule, at)
+		at = scheduleBoundary(p, at)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -184,6 +201,22 @@ func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m
 
 var scheduleChanged = domain.Problem{Code: domain.PreconditionFailed, Message: "计划已变化，请刷新后重试"}
 
+func scheduleBoundary(p domain.Schedule, at time.Time) time.Time {
+	if p.LastSlot != nil && p.LastSlot.After(at) {
+		return *p.LastSlot
+	}
+	return at
+}
+
+func prepareScheduleEdit(p *domain.Schedule, rule domain.ScheduleRule, at time.Time) (scheduleClock, error) {
+	if p.Rule.Kind == "interval" && p.Rule.At != nil && rule.Kind == "interval" && p.Rule.IntervalMinutes == rule.IntervalMinutes &&
+		(rule.At == nil || rule.At.Equal(*p.Rule.At)) {
+		rule.At, at = p.Rule.At, time.Time{}
+	}
+	p.Rule = rule
+	return prepareScheduleClock(&p.ScheduleInput, p.ExecutorBotID, at)
+}
+
 func (s *Service) EditSchedule(ctx context.Context, id domain.ID, in domain.ScheduleEdit, m domain.Mutation) (domain.Schedule, error) {
 	var p domain.Schedule
 	_, err := commitWith(ctx, s.updateRecords, localMutation("edit_schedule", id, m), func(tx domain.Transaction) error {
@@ -207,13 +240,8 @@ func (s *Service) EditSchedule(ctx context.Context, id domain.ID, in domain.Sche
 			return "", domain.Problem{Code: domain.Conflict, Message: "请先核对上一轮的运行结果"}
 		}
 		at := now()
-		after := at
-		if p.Rule.Kind == "interval" && p.Rule.At != nil && in.Rule.Kind == "interval" && p.Rule.IntervalMinutes == in.Rule.IntervalMinutes &&
-			(in.Rule.At == nil || in.Rule.At.Equal(*p.Rule.At)) {
-			in.Rule.At, after = p.Rule.At, time.Time{}
-		}
-		p.Title, p.Rule, p.Target.Content = in.Title, in.Rule, in.Content
-		clock, err := prepareScheduleClock(&p.ScheduleInput, p.ExecutorBotID, after)
+		p.Title, p.Target.Content = in.Title, in.Content
+		clock, err := prepareScheduleEdit(&p, in.Rule, at)
 		if err != nil {
 			return "", err
 		}
@@ -225,11 +253,7 @@ func (s *Service) EditSchedule(ctx context.Context, id domain.ID, in domain.Sche
 			return "", err
 		}
 		if p.State == domain.ScheduleActive {
-			boundary := at
-			if p.LastSlot != nil && p.LastSlot.After(boundary) {
-				boundary = *p.LastSlot
-			}
-			next := clock.next(boundary)
+			next := clock.next(scheduleBoundary(p, at))
 			if next.IsZero() || next.Year() > 9999 {
 				return "", domain.Problem{Code: domain.Invalid, Message: "请设置将来的首次运行时间"}
 			}
@@ -291,11 +315,7 @@ func (s *Service) ChangeSchedule(ctx context.Context, id domain.ID, in domain.Sc
 			if err != nil {
 				return "", err
 			}
-			boundary := at
-			if p.LastSlot != nil && p.LastSlot.After(boundary) {
-				boundary = *p.LastSlot
-			}
-			next := clock.next(boundary)
+			next := clock.next(scheduleBoundary(p, at))
 			if next.IsZero() {
 				return "", domain.Problem{Code: domain.Conflict, Message: "单次计划的时间已过，可手动运行一次"}
 			}
@@ -364,23 +384,42 @@ func (s *Service) visibleScheduleRun(r domain.Reader, run domain.ScheduleRun) (d
 	return run, nil
 }
 
-func (s *Service) ScheduleRuns(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ScheduleRun], error) {
+func (s *Service) ScheduleRuns(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.ScheduleRunPage, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.ScheduleRunPage, error) {
 		plan, err := r.Schedule(id)
 		if err != nil {
-			return domain.Page[domain.ScheduleRun]{}, err
+			return domain.ScheduleRunPage{}, err
 		}
 		page, err := r.ScheduleRuns(plan, q)
 		if err != nil {
-			return page, err
+			return domain.ScheduleRunPage{}, err
 		}
+		active := plan.ActiveRunID
 		for i, run := range page.Items {
 			page.Items[i], err = s.visibleScheduleRun(r, run)
 			if err != nil {
-				return domain.Page[domain.ScheduleRun]{}, err
+				return domain.ScheduleRunPage{}, err
+			}
+			if run.ID == active {
+				active = ""
 			}
 		}
-		return page, nil
+		result := domain.ScheduleRunPage{Page: page}
+		if active != "" && plan.ExecutorBotID != "" {
+			run, err := r.ScheduleRun(active)
+			if err != nil {
+				return domain.ScheduleRunPage{}, err
+			}
+			if run.ScheduleID != id {
+				return domain.ScheduleRunPage{}, domain.NotFound
+			}
+			run, err = s.visibleScheduleRun(r, run)
+			if err != nil {
+				return domain.ScheduleRunPage{}, err
+			}
+			result.ActiveRun = &run
+		}
+		return result, nil
 	})
 }
 

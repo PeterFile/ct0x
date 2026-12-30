@@ -36,7 +36,7 @@ func (f fixture) runSchedule(t *testing.T, p domain.Schedule, k string) domain.S
 
 func (f fixture) waitSchedule(t *testing.T, id domain.ID, n int, state domain.ScheduleRunState) domain.ScheduleRun {
 	t.Helper()
-	var page domain.Page[domain.ScheduleRun]
+	var page domain.ScheduleRunPage
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var err error
 		page, err = f.s.ScheduleRuns(f.ctx, id, domain.PageQuery{})

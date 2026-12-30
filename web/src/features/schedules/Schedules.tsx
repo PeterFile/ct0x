@@ -5,7 +5,7 @@ import { validId } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import {
   confirmedSchedule, failuresPath, matchesInspectionRun, scheduleActions, schedulePath, scheduleResults, scheduleSource, schedulesPath,
-  type ChannelScheduleTarget, type Schedule, type ScheduleFailure, type ScheduleRun,
+  type ChannelScheduleTarget, type Schedule, type ScheduleFailure, type ScheduleRun, type ScheduleRunPage,
 } from "../../api/schedules";
 import type { InspectionGrant, InspectionReference } from "../../api/suggestions";
 import type { Bot, BranchSource, Channel, Member, Page, Task } from "../../api/types";
@@ -416,10 +416,13 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   const cancel = useRef<HTMLButtonElement>(null);
   const write = useWrite(request, refresh);
   const routine = !!(plan.executor_bot_id || plan.target.bot_id);
-  const page = useQuery<Page<ScheduleRun>>(query(path + "/runs", { limit: routine ? 20 : 15, before: cursors.at(-1) }), revision);
+  const page = useQuery<ScheduleRunPage>(query(path + "/runs", { limit: routine ? 20 : 15, before: cursors.at(-1) }), revision);
   const loading = !("revision" in page) || page.revision !== revision;
   const items = page.data?.items ?? [];
-  const wrong = items.some(item => item.schedule_id !== plan.id || !matchesInspectionRun(plan.target, item));
+  const extra = page.data?.active_run;
+  const mismatched = (item: ScheduleRun) => item.schedule_id !== plan.id || !matchesInspectionRun(plan.target, item);
+  const wrong = items.some(mismatched) || !!extra && (mismatched(extra) || !validId(extra.id) || extra.id !== plan.active_run_id ||
+    extra.state !== "unknown" && extra.state !== "running" || items.some(item => item.id === extra.id));
   const error = wrong ? t("记录与当前计划不符。") : page.error;
   const next = page.data?.next_cursor;
   const once = plan.rule.kind === "once";
@@ -464,6 +467,42 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
     requestAnimationFrame(() => stop.current?.focus());
   }
 
+  function renderRun(run: ScheduleRun) {
+    const report: InspectionReference | undefined = plan.target.kind === "inspection" && run.inspection_id ?
+      { id: run.inspection_id, project_id: plan.target.project_id, bot_id: plan.target.bot_id, grant_id: plan.target.grant_id } : undefined;
+    const source = scheduleSource(plan.target, run);
+    const channel = !!run.channel_result;
+    const mismatch = !source && (channel || !!run.direct_chat_id && !!run.message_id);
+    const statusText = plan.target.kind === "inspection" && !run.inspection_id && run.state === "running"
+      ? t("等待巡检") : scheduleResults[run.state];
+    return <div key={run.id} className="schedule-result">
+      <div>
+        <div className="schedule-run-head">
+          <time dateTime={run.started_at} title={t("{0}（{1}）", formatDateTime(run.started_at), localZone)}>{formatPlanTime(run.started_at)}</time>
+          <span>{run.trigger === "manual" ? t("手动") : t("定时")}</span>
+          {run.state === "failed" ? <Badge tone="danger" size="sm">{statusText}</Badge> :
+            run.state === "unknown" ? <Badge tone="warning" size="sm">{statusText}</Badge> :
+            <span>{statusText}</span>}
+        </div>
+        {plan.target.kind === "inspection" && Date.parse(run.scheduled_at) > Date.parse(run.started_at) &&
+          <p>{t("排队期间合并至")} <time dateTime={run.scheduled_at} title={t("{0}（{1}）", formatDateTime(run.scheduled_at), localZone)}>{formatPlanTime(run.scheduled_at)}</time></p>}
+        {run.missed > 0 && <p>{t("错过 {0} 次", run.missed)}</p>}
+        {run.reason && <p>{run.reason}</p>}
+        {run.state === "unknown" && !run.reason && <p>{t("请核对原运行，避免重复执行。")}</p>}
+        {mismatch ? <p role="alert">{t("消息位置与计划不符，请稍后重试。")}</p> :
+          !source && "content" in plan.target && run.state === "succeeded" &&
+          <p>{plan.target.kind === "direct_chat" || plan.target.kind === "new_direct_chat" ? t("原私聊暂不可用。") : t("原消息暂不可用。")}</p>}
+        {plan.target.kind === "memory" && run.state === "succeeded" && <p>{t("移出 {0} 条完全重复的记忆", run.removed_count)}</p>}
+      </div>
+      {source && <Button variant="link" onClick={() => openSource(source)}>
+        {channel ? run.channel_result?.reply_message_id ? t("查看回复") : t("查看原消息") :
+          run.state === "succeeded" ? t("查看回复") : t("查看私聊")}
+      </Button>}
+      {report && <Button variant="link" onClick={event => onOpenReport(report, event.currentTarget)}>{t("查看巡检结果")}</Button>}
+      {plan.target.kind === "memory" && bot && <Button variant="link" onClick={() => openMemory(bot)}>{t("管理记忆")}</Button>}
+    </div>;
+  }
+
   return <section className="schedule-detail ws-stack" aria-label={t("计划详情")} onKeyDown={event => {
     if (confirming && event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -501,44 +540,14 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
     </div>)}
     {unconfirmed && !write.busy && <AlertBanner size="sm" variant="warning" title={t("操作尚未确认，请先到「写入待确认」核对原请求。")} />}
     {write.feedback}
+    {!wrong && extra && <section className="ws-stack" aria-label={t("未结束的运行")}>
+      <h3>{t("未结束的运行")}</h3>
+      {renderRun(extra)}
+    </section>}
     <h3>{t("执行历史")}{routine && <span className="schedule-history-limit">{t("最近 20 条")}</span>}</h3>
     <Data label={t("执行历史")} skeleton="rows" data={page.data && items} error={error} loading={loading} retry={refresh}
       empty={<EmptyState compact variant="no-results" announce={false} title={t("暂无执行记录")} />}>
-      {!wrong && visibleRuns.map(run => {
-        const report: InspectionReference | undefined = plan.target.kind === "inspection" && run.inspection_id ?
-          { id: run.inspection_id, project_id: plan.target.project_id, bot_id: plan.target.bot_id, grant_id: plan.target.grant_id } : undefined;
-        const source = scheduleSource(plan.target, run);
-        const channel = !!run.channel_result;
-        const mismatch = !source && (channel || !!run.direct_chat_id && !!run.message_id);
-        const statusText = plan.target.kind === "inspection" && !run.inspection_id && run.state === "running"
-          ? t("等待巡检") : scheduleResults[run.state];
-        return <div key={run.id} className="schedule-result">
-          <div>
-            <div className="schedule-run-head">
-              <time dateTime={run.started_at} title={t("{0}（{1}）", formatDateTime(run.started_at), localZone)}>{formatPlanTime(run.started_at)}</time>
-              <span>{run.trigger === "manual" ? t("手动") : t("定时")}</span>
-              {run.state === "failed" ? <Badge tone="danger" size="sm">{statusText}</Badge> :
-                run.state === "unknown" ? <Badge tone="warning" size="sm">{statusText}</Badge> :
-                <span>{statusText}</span>}
-            </div>
-            {plan.target.kind === "inspection" && Date.parse(run.scheduled_at) > Date.parse(run.started_at) &&
-              <p>{t("排队期间合并至")} <time dateTime={run.scheduled_at} title={t("{0}（{1}）", formatDateTime(run.scheduled_at), localZone)}>{formatPlanTime(run.scheduled_at)}</time></p>}
-            {run.missed > 0 && <p>{t("错过 {0} 次", run.missed)}</p>}
-            {run.reason && <p>{run.reason}</p>}
-            {run.state === "unknown" && !run.reason && <p>{t("请核对原运行，避免重复执行。")}</p>}
-            {mismatch ? <p role="alert">{t("消息位置与计划不符，请稍后重试。")}</p> :
-              !source && "content" in plan.target && run.state === "succeeded" &&
-              <p>{plan.target.kind === "direct_chat" || plan.target.kind === "new_direct_chat" ? t("原私聊暂不可用。") : t("原消息暂不可用。")}</p>}
-            {plan.target.kind === "memory" && run.state === "succeeded" && <p>{t("移出 {0} 条完全重复的记忆", run.removed_count)}</p>}
-          </div>
-          {source && <Button variant="link" onClick={() => openSource(source)}>
-            {channel ? run.channel_result?.reply_message_id ? t("查看回复") : t("查看原消息") :
-              run.state === "succeeded" ? t("查看回复") : t("查看私聊")}
-          </Button>}
-          {report && <Button variant="link" onClick={event => onOpenReport(report, event.currentTarget)}>{t("查看巡检结果")}</Button>}
-          {plan.target.kind === "memory" && bot && <Button variant="link" onClick={() => openMemory(bot)}>{t("管理记忆")}</Button>}
-        </div>;
-      })}
+      {!wrong && visibleRuns.map(renderRun)}
       {!wrong && !showAllRuns && items.length > collapsedRuns && <Button type="button" variant="ghost" size="sm"
         className="schedule-more" onClick={() => setShowAllRuns(true)}>{t("显示更多")}</Button>}
     </Data>

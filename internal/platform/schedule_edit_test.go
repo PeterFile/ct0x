@@ -110,3 +110,125 @@ func TestBotRoutineEditChecksBudget(t *testing.T) {
 		t.Fatal("拒绝修改后原计划发生变化", got, err)
 	}
 }
+
+func TestBotRoutinePausedIntervalPreview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		time.Sleep(time.Until(first.Add(-time.Minute)))
+		f := newDirectFixture(t, false, nil)
+		bot := f.documentBot(t, "整点提醒")
+		target := domain.ScheduleTarget{Kind: "new_direct_chat", BotID: bot, Content: "汇总进度"}
+		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", At: &first, IntervalMinutes: 60})
+		paused, err := f.s.ChangeSchedule(f.ctx, p.ID, domain.ScheduleAction{Action: "pause", Version: p.Version}, key("pause"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Until(first.Add(80 * time.Minute)))
+		f = restartDirectFixture(t, f)
+		api := libraryAPI(t, f)
+		url := schedulesPath + "/preview"
+		input := map[string]any{"kind": "interval", "interval_minutes": 60}
+		preview := func() time.Time {
+			reply := libraryResponse[domain.SchedulePreview](t, libraryRequest(t, api, "POST", url, "preview", "", input), 200)
+			if len(reply.Times) != 3 {
+				t.Fatal(reply)
+			}
+			return reply.Times[0]
+		}
+		if got := preview(); !got.Equal(time.Now().Add(time.Hour)) {
+			t.Fatal("新建计划没有从当前时间计时", got)
+		}
+		input["schedule_id"], input["version"] = p.ID, paused.Version
+		want := preview()
+		if !want.Equal(first.Add(2 * time.Hour)) {
+			t.Fatal("暂停时预览丢失原执行节奏", want)
+		}
+		input["interval_minutes"] = 90
+		if got := preview(); !got.Equal(time.Now().Add(90 * time.Minute)) {
+			t.Fatal("改变间隔后没有重新计时", got)
+		}
+		override := first.Add(170 * time.Minute)
+		input["interval_minutes"], input["at"] = 60, override
+		if got := preview(); !got.Equal(override) {
+			t.Fatal("没有采用指定的下次执行时间", got)
+		}
+		input["at"] = first.Add(time.Minute)
+		if code := libraryRequest(t, api, "POST", url, "past", "", input).Code; code != 400 {
+			t.Fatal("接受了另一个过期起点", code)
+		}
+		edit := domain.ScheduleEdit{Version: paused.Version, Title: "整点汇总", Content: target.Content,
+			Rule: domain.ScheduleRule{Kind: "interval", IntervalMinutes: 60}}
+		saved, err := f.s.EditSchedule(f.ctx, p.ID, edit, key("retitle"))
+		if err != nil || saved.NextAt != nil || saved.Rule.At == nil || !saved.Rule.At.Equal(first) {
+			t.Fatal(saved, err)
+		}
+		if code := libraryRequest(t, api, "POST", url, "stale", "", input).Code; code != 412 {
+			t.Fatal("接受了过期的预览版本", code)
+		}
+		resumed, err := f.s.ChangeSchedule(f.ctx, p.ID, domain.ScheduleAction{Action: "resume", Version: saved.Version}, key("resume"))
+		if err != nil || resumed.NextAt == nil || !resumed.NextAt.Equal(want) || len(f.p.runs) != 0 {
+			t.Fatal("恢复后与预览不一致", resumed, err)
+		}
+	})
+}
+
+func TestBotRoutineUnknownBeyondHistoryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newDirectFixture(t, true, nil)
+		f.executor.(*directTestDriver).finish = func(_ domain.RunRequest, r *domain.ExecutionReceipt) error {
+			r.State, r.Reason = domain.RunUnknown, "private-receipt"
+			return nil
+		}
+		bot := f.documentBot(t, "原回执")
+		target := domain.ScheduleTarget{Kind: "new_direct_chat", BotID: bot, Content: "核对未完成的任务"}
+		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5})
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		first := f.waitSchedule(t, p.ID, 1, domain.ScheduleUnknown)
+		nextRun(t, f.p)
+		if first.TurnID == "" || first.DirectChatID == "" || first.MessageID == "" {
+			t.Fatal("首轮没有原始凭据", first)
+		}
+		for range 20 {
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+		}
+		api := libraryAPI(t, f)
+		url := schedulesPath + "/" + string(p.ID) + "/runs?limit=20"
+		if code := libraryRequest(t, api, "GET", url, "", "member", nil).Code; code != 403 {
+			t.Fatal("成员读取了未结回执", code)
+		}
+		history := libraryResponse[domain.ScheduleRunPage](t, libraryRequest(t, api, "GET", url, "", "", nil), 200)
+		if len(history.Items) != 20 || history.NextCursor != "" {
+			t.Fatal("历史窗口不符", len(history.Items), history.NextCursor)
+		}
+		for _, item := range history.Items {
+			if item.State != domain.ScheduleSkipped {
+				t.Fatal("首轮未核对时未跳过", item)
+			}
+		}
+		active := history.ActiveRun
+		if active == nil || active.ID != first.ID || active.State != domain.ScheduleUnknown || active.TurnID != first.TurnID ||
+			active.DirectChatID != first.DirectChatID || active.MessageID != first.MessageID {
+			t.Fatal("历史窗口外的原始回执丢失", active)
+		}
+		edit := domain.ScheduleEdit{Version: p.Version, Title: "新标题", Content: target.Content, Rule: p.Rule}
+		if _, err := f.s.EditSchedule(f.ctx, p.ID, edit, key("edit")); !errors.Is(err, domain.Conflict) {
+			t.Fatal("原执行待核对时仍可编辑", err)
+		}
+		if again := f.runSchedule(t, p, "manual"); again.ID != first.ID || again.TurnID != first.TurnID {
+			t.Fatal("没有返回原始执行", again)
+		}
+		if _, err := f.s.ReconcileDirectChat(f.ctx, active.DirectChatID, domain.DirectReconcileInput{TurnID: active.TurnID}, key("reconcile")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		after, err := f.s.ScheduleRuns(f.ctx, p.ID, domain.PageQuery{Limit: 20})
+		if err != nil || after.ActiveRun != nil || len(after.Items) != 20 || len(f.p.runs) != 0 {
+			t.Fatal("核对后残留未结回执或重发了请求", after.ActiveRun, err)
+		}
+	})
+}

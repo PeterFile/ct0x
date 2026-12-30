@@ -306,6 +306,36 @@ it("事件触发器只展示接入计划，保留时间规则和待创建的消�
   expect(attempts.filter(item => !item.path.endsWith("/preview"))).toEqual([]);
 });
 
+it("编辑已暂停的整点计划时，预览和保存沿用原始起点，允许明确改期", async () => {
+  const anchor = "2026-12-01T09:00:00.000Z";
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:20:00.000Z"));
+  try {
+    const rule = { kind: "interval" as const, interval_minutes: 60, at: anchor };
+    const paused: Schedule = { ...plan, state: "paused", next_at: undefined, rule };
+    const { attempts } = mount((path, init) => {
+      if (path.endsWith("/preview")) return Response.json({ times: ["2026-12-01T11:00:00.000Z"] });
+      if (init.method === "GET") return page(path === base ? [paused] : []);
+      return Response.json({ ...paused, title: "整点核对", version: paused.version + 1 });
+    });
+    fireEvent.click(await findButton(plan.title));
+    await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+    click("编辑计划");
+    field("计划名称", "整点核对");
+    await screen.findByText("预计执行时间");
+    expect(attempts.at(-1)?.body).toEqual({ ...rule, schedule_id: plan.id, version: plan.version });
+    field("下次执行时间", "2026-12-02T11:50");
+    await waitFor(() => expect(attempts.at(-1)?.body).toMatchObject({ at: new Date("2026-12-02T11:50").toISOString() }));
+    field("下次执行时间", "");
+    await waitFor(() => expect(attempts.at(-1)?.body).toMatchObject({ at: anchor }));
+    click("保存修改");
+    await waitFor(() => expect(attempts.at(-1)?.path).toBe(base + "/" + plan.id));
+    expect(attempts.at(-1)?.body).toMatchObject({ version: plan.version, rule });
+    expect(pendingWrites()).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("编辑暂停中的计划锁定目标，回执不符时只重试原始版本和幂等键，不在本地写入正文", async () => {
   const originalPlan: Schedule = { ...plan, state: "paused", next_at: undefined };
   let saved = originalPlan;
@@ -406,6 +436,34 @@ it("计划刷新失败保留选择和历史，分页校验所属计划及回复�
   expect(screen.queryByRole("button", { name: "查看回复" })).toBeNull();
   click("上一页");
   await findButton("查看回复");
+});
+
+it("最近 20 次都被跳过时仍能核对原始未结回执，不能编辑或重发", async () => {
+  const active = { ...run, state: "unknown", turn_id: "original" };
+  const skipped = Array.from({ length: 20 }, (_, i) => ({
+    ...run, id: "skip-" + i, state: "skipped", direct_chat_id: undefined, message_id: undefined,
+  }));
+  let receipt = active;
+  const { openSource, attempts } = mount(path => {
+    if (path === base) return page([{ ...plan, active_run_id: active.id }]);
+    if (path === failures) return page([]);
+    return Response.json({ items: skipped, active_run: receipt });
+  });
+  fireEvent.click(await findButton(plan.title));
+  const pending = within(await screen.findByRole("region", { name: "未结束的运行" }));
+  fireEvent.click(pending.getByRole("button", { name: "查看私聊" }));
+  expect(openSource).toHaveBeenCalledWith({ direct_chat_id: "weekly", message_id: "reply" });
+  expect(button("立即执行")).toBeDisabled();
+  expect(button("编辑计划")).toBeDisabled();
+  click("立即执行");
+  click("显示更多");
+  expect(screen.getAllByText("已跳过")).toHaveLength(20);
+  expect(screen.getAllByRole("button", { name: "查看私聊" })).toHaveLength(1);
+  expect(attempts).toHaveLength(0);
+  receipt = { ...active, id: "unrelated" };
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("记录与当前计划不符。");
+  expect(screen.queryByRole("button", { name: "查看私聊" })).toBeNull();
 });
 
 it("未确认运行只允许定位原私聊，切换状态后才能再次执行", async () => {
