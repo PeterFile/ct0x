@@ -51,6 +51,11 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
   message: Message; online: boolean; close: () => void; open: (path: string) => void;
 }) {
   const dialog = useDialogExit(close);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [bot, setBot] = useState(row.chat?.bot_id || bots[0]?.id || "");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,6 +64,7 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
 
   async function create() {
     if (disabled) return;
+    const team_host_id = bots.find(candidate => candidate.id === bot)?.team_host_id;
     const source: BranchSource = row.scope ? { ...row.scope, message_id: message.id } : { direct_chat_id: row.chat.id, message_id: message.id };
     if (pendingBranch(pendingWrites(), row, message.id)) {
       setFailure(t("已有分支写入待确认，请先核对结果。"));
@@ -67,9 +73,10 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
     setBusy(true);
     try {
       const chat = await request<DirectChat>(branchesPath, {
-        method: "POST", body: { source, bot_id: bot, title: title.trim() || undefined },
+        method: "POST", body: { source, bot_id: bot, team_host_id, title: title.trim() || undefined },
         branchProject: row.chat ? row.chat.project_id ?? "" : undefined,
       });
+      if (!active.current) return;
       dialog.onDismiss();
       open(directPath(chat.id));
     } catch (error) {
@@ -139,6 +146,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
   const [revision, reload] = useReducer(n => n + 1, 0);
   const members = useCatalog<Member>(scope && online ? path + "/members" : "", eventRevision(changes, "member", scope));
   const names = useMemo(() => recipientNames(members.data ?? []), [members.data]);
+  const botNames = useMemo(() => new Map(bots.map(bot => [bot.id, bot.name])), [bots]);
   const version = chat ? eventRevision(changes, "direct_chat", { entity_id: chat.id })
     : Math.max(eventRevision(changes, "message", scope), eventRevision(changes, "delivery", scope), eventRevision(changes, "turn", scope));
   const feed = useFeed(path, version + revision, online, undefined, scope?.project_id ?? chat?.project_id ?? "", changes.reset);
@@ -196,7 +204,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
             prev.source_kind === message.source_kind && prev.created_at?.slice(0, 10) === message.created_at?.slice(0, 10);
           const kind = message.sender_id === "user" ? "user" : message.source_kind === "platform" ? "system" : "member";
           const author = message.inherited_author || (kind === "user" ? t("我") : kind === "system" ? t("系统") :
-            chat?.bot_name || names.get(message.sender_id)?.recipient || message.sender_id);
+            chat ? chat.bot_id === message.sender_id ? chat.bot_name : botNames.get(message.sender_id) || message.sender_id :
+              names.get(message.sender_id)?.recipient || message.sender_id);
           const route = message.route;
           const outcomes = route && routeDelivery(route).outcomes;
           return <Fragment key={message.id}>
@@ -228,7 +237,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
       {members.error && <p role="alert">{t("无法读取频道成员，{0}", members.error)}</p>}
       {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
       {!timeline.following && <Button variant="link" onClick={timeline.latest}>{t("返回最新消息")}</Button>}
-      {readOnly ? <p className="channel-read-only" role="status">{chat ? t("关联项目已永久删除。此私聊仅保留只读历史。") : t("项目或频道当前只读，仅可查看历史。")}</p> : <>
+      {readOnly ? <p className="channel-read-only" role="status">{chat?.handoff ? t("此交接会话仅供核对，请在原私聊继续。") :
+        chat ? t("关联项目已永久删除。此私聊仅保留只读历史。") : t("项目或频道当前只读，仅可查看历史。")}</p> : <>
         <Activity row={row} events={events} names={names} revision={version} settled={reload} />
         <RemoteComposer path={path} online={online} writes={writes} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
           sent={message => {

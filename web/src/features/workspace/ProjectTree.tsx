@@ -148,6 +148,7 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
     {menu && onBotTarget && <ContextMenu {...menu} label={t("管理 {0}", bot.name)} groups={[[
       { id: "edit", icon: "edit", label: t("编辑 Bot"), onSelect: () => onBotTarget({ kind: "edit", id: bot.id }) },
       { id: "documents", icon: "file", label: t("Bot 文档"), onSelect: () => onBotTarget({ kind: "documents", id: bot.id }) },
+      { id: "log", icon: "journal", label: t("工作日志"), onSelect: () => onBotTarget({ kind: "log", id: bot.id }) },
     ]]} onClose={reason => {
       setMenu(undefined);
       if (reason !== "dismiss") menu.anchor.focus({ preventScroll: true });

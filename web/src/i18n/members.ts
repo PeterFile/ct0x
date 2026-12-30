@@ -1,6 +1,13 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "在私聊里说“记住并保密，周报周五归档”，或问“这次用了哪些记忆？”": "In a private chat, say “Remember that I file reports on Fridays, keep it private” or ask “What memories did you use?”",
+  "保密，仅供此 Bot 私聊参考": "Private, only for this Bot’s private chats",
+  "仅在此项目关联的私聊中参考。": "Used only in private chats linked to this project.",
+  "只在此 Bot 的私聊中参考。": "Used only in this Bot’s private chats.",
+  "保密记忆不会在频道中使用。": "Private memories are excluded from channels.",
+  "解除保密后，此 Bot 在所选范围内的频道中也能参考。": "After you turn off privacy, this Bot can also use it in channels within the selected scope.",
+  "仅限私聊": "Private chats only",
   "正在读取账号…": "Loading accounts…",
   "查看或切换账号": "View or switch accounts",
   "选择账号": "Choose account",
@@ -63,6 +70,13 @@ export const t = translator({
   "将放弃 {0} 的草稿，保留磁盘内容。": "The draft of {0} will be discarded. The disk version will be kept.",
   "将用编辑框中的内容替换磁盘上的 {0}。请确认已合并所需修改。": "The editor content will replace {0} on disk. Make sure you merged all the changes you need.",
   "Bot 文档": "Bot documents",
+  "工作日志": "Work log",
+  "{0}的工作日志": "{0}’s work log",
+  "按日期筛选工作日志": "Filter work log by date",
+  "全部日期": "All dates",
+  "当天没有工作记录": "No work on this date",
+  "私聊": "Direct chat",
+  "已排队": "Queued",
   "返回 Bot 列表": "Back to Bots",
   "返回": "Back",
   "{0}的文档": "Documents for {0}",

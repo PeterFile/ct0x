@@ -24,6 +24,7 @@ export type RunState =
   | "failed_reconciled" | "aborted_after_crash";
 
 export interface Workspace {
+  team_host_id?: ID;
   id: ID;
   name: string;
 }
@@ -167,6 +168,7 @@ export type ConversationItem = {
 );
 
 export interface BotConversation {
+  team_host_id?: ID;
   id: ID;
   name: string;
   avatar: BotAvatar;
@@ -176,6 +178,7 @@ export interface BotConversation {
 }
 
 export interface ConversationIndex {
+  team_host_id?: ID;
   items: ConversationItem[];
   bots: BotConversation[];
 }
@@ -191,6 +194,16 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BotWorkEntry {
+  id: ID;
+  created_at: Timestamp;
+  state: RunState | "queued";
+  title: string;
+  project_name?: string;
+  task_title?: string;
+  source: BranchSource;
+}
+
 export interface BranchWorktreeInput {
   repository_id: ID;
   base_commit: string;
@@ -202,6 +215,7 @@ export interface BranchWorktree extends BranchWorktreeInput {
 }
 
 export interface BranchInput {
+  team_host_id?: ID;
   source: BranchSource;
   bot_id: ID;
   title?: string;
@@ -220,6 +234,7 @@ export interface ChatBranch {
 
 export interface DirectChat extends DirectChatInput {
   handoff?: boolean;
+  team_host_id?: ID;
   id: ID;
   branch?: ChatBranch;
   bot_name: string;
@@ -244,6 +259,7 @@ export interface HandoffPreview {
   recipient_id: ID;
   recipient_name: string;
   content: string;
+  blocked?: boolean;
 }
 
 export interface HandoffReceipt {
@@ -256,6 +272,8 @@ export interface DirectActivity {
   turn_id?: ID;
   message_id?: ID;
   state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
+  phase?: import("./liveActivity").LiveRunActivity["phase"];
+  tool?: import("./liveActivity").LiveTool;
   text?: string;
   reason?: string;
 }

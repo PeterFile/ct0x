@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -11,21 +10,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const historyCredentialValue = `(?:"[^"\n]*"|'[^'\n]*'|[^\s,，。;；]+)`
-const historyCookiePair = `[^"'\s=,，。;；]+[ \t]*=[ \t]*` + historyCredentialValue + `?`
-
-var sensitiveHistory = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)` +
-	`|(?:bearer|basic)\s+[a-z0-9._~+/=-]+` +
-	`|[a-z_]*cookie["']?\s*[:=：]\s*` + historyCookiePair + `(?:[ \t]*[;；][ \t]*` + historyCookiePair + `)*` +
-	`|(?:[a-z_]*(?:token|password|api[_-]?key|secret|authorization|cookie)|密钥|口令|密码|访问令牌)["']?\s*[:=：]\s*(?:(?:bearer|basic|token)\s+)?` + historyCredentialValue +
-	`|(?:https?|ssh)://[^\s/]+@[^\s]+|https?://[^\s?#]+[?#][^\s]+` +
-	`|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+`)
-
 func publicHistory(text string) string {
-	if !sensitiveHistory.MatchString(text) {
-		return text
-	}
-	return sensitiveHistory.ReplaceAllString(text, "[已隐藏凭据]")
+	return domain.RedactHistorySecrets(text)
 }
 
 const historyMessages = `SELECT 'message' AS kind,m.id,m.created_at,m.sender_id AS author,COALESCE(m.task_id,'') AS task,

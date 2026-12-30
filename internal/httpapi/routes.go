@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/agentdiscovery"
 	"agentworkspace/internal/coordination/publication"
@@ -190,6 +191,17 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
 			return s.Bot(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(read("/api/v1/bots/{bot}/work-log", pageFields+" day", func(q request) (domain.Page[domain.BotWorkEntry], error) {
+			filter := domain.BotWorkQuery{PageQuery: q.page}
+			if q.query.Has("day") {
+				day, err := time.ParseInLocation(time.DateOnly, q.query.Get("day"), time.Local)
+				if err != nil || day.Year() < 1 || day.IsZero() {
+					return domain.Page[domain.BotWorkEntry]{}, domain.Invalid
+				}
+				filter.Day = day
+			}
+			return s.BotWorkLog(q.ctx, q.id("bot"), filter)
 		})),
 		localAccountRoute(read(botMemoryPath, "", func(q request) (domain.BotMemory, error) {
 			return s.BotMemory(q.ctx, q.id("bot"))
@@ -687,6 +699,18 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read(directChatPath+"/decisions", pageFields, func(q request) (domain.Page[domain.Decision], error) {
 			return s.DirectDecisions(q.ctx, q.id("chat"), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/memory/preview", "", http.StatusOK, func(q request, in domain.DirectMemoryInput, _ domain.Mutation) (domain.DirectMemoryPreview, error) {
+			if !localPromptRequest(q.r) {
+				return domain.DirectMemoryPreview{}, domain.Forbidden
+			}
+			return s.PreviewDirectMemory(q.ctx, q.id("chat"), in)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/memory/actions", "", http.StatusOK, func(q request, in domain.DirectMemoryConfirmation, m domain.Mutation) (domain.DirectMemoryReceipt, error) {
+			if !localPromptRequest(q.r) {
+				return domain.DirectMemoryReceipt{}, domain.Forbidden
+			}
+			return s.ApplyDirectMemory(q.ctx, q.id("chat"), in, m)
 		})),
 		localAccountRoute(read(directChatPath+"/messages", pageFields+" after_sequence message_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.DirectHistory(q.ctx, q.id("chat"), q.history)

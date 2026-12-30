@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -48,9 +49,26 @@ type pairedHandler struct {
 	remote.TerminalControl
 }
 
+type remoteTeamKey struct{}
+
+func remoteTeamHost(ctx context.Context) domain.ExecutionNodeID {
+	id, _ := ctx.Value(remoteTeamKey{}).(domain.ExecutionNodeID)
+	return id
+}
+
+type remoteAccess struct {
+	Workspace     bool                   `json:"workspace"`
+	TeamWorkspace bool                   `json:"team_workspace,omitempty"`
+	TeamHostID    domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+}
+
 func NewRemoteHandler(service domain.Service) (http.Handler, error) {
-	access := read("/api/v1/remote-access", "", func(q request) (map[string]bool, error) {
-		return map[string]bool{"workspace": remote.WorkspaceAccess(q.ctx)}, nil
+	workspace, err := service.Workspace(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	access := read("/api/v1/remote-access", "", func(q request) (remoteAccess, error) {
+		return remoteAccess{Workspace: remote.WorkspaceAccess(q.ctx), TeamWorkspace: workspace.TeamHostID != "", TeamHostID: remoteTeamHost(q.ctx)}, nil
 	})
 	reader, err := routeHandler(append(remoteReadRoutes(service), access))
 	if err != nil {
@@ -75,6 +93,9 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 		if !remote.WorkspaceAccess(r.Context()) {
 			reader.ServeHTTP(w, r)
 			return
+		}
+		if workspace.TeamHostID != "" {
+			r = r.WithContext(context.WithValue(r.Context(), remoteTeamKey{}, workspace.TeamHostID))
 		}
 		dispatch.ServeHTTP(w, r)
 	})
@@ -105,15 +126,18 @@ type remoteConversation struct {
 }
 
 type remotePrimaryBot struct {
-	ID                 domain.ID `json:"id"`
-	Name               string    `json:"name"`
-	PrimaryChatID      domain.ID `json:"primary_chat_id,omitempty"`
-	PrimaryUnavailable bool      `json:"primary_unavailable,omitempty"`
+	Avatar             *domain.BotAvatar      `json:"avatar,omitempty"`
+	TeamHostID         domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	ID                 domain.ID              `json:"id"`
+	Name               string                 `json:"name"`
+	PrimaryChatID      domain.ID              `json:"primary_chat_id,omitempty"`
+	PrimaryUnavailable bool                   `json:"primary_unavailable,omitempty"`
 }
 
 type remoteConversations struct {
-	Bots  []remotePrimaryBot   `json:"bots,omitempty"`
-	Items []remoteConversation `json:"items"`
+	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	Bots       []remotePrimaryBot     `json:"bots,omitempty"`
+	Items      []remoteConversation   `json:"items"`
 }
 
 type remoteBranch struct {
@@ -124,18 +148,20 @@ type remoteBranch struct {
 }
 
 type remoteChat struct {
-	Unread               *int          `json:"unread,omitempty"`
-	ThroughMessageID     domain.ID     `json:"through_message_id,omitempty"`
-	LastMessageID        domain.ID     `json:"last_message_id,omitempty"`
-	FirstUnreadMessageID domain.ID     `json:"first_unread_message_id,omitempty"`
-	ID                   domain.ID     `json:"id"`
-	Title                string        `json:"title"`
-	BotID                domain.ID     `json:"bot_id"`
-	BotName              string        `json:"bot_name"`
-	ProjectID            domain.ID     `json:"project_id,omitempty"`
-	ProjectName          string        `json:"project_name,omitempty"`
-	ReadOnly             bool          `json:"read_only,omitempty"`
-	Branch               *remoteBranch `json:"branch,omitempty"`
+	TeamHostID           domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	Unread               *int                   `json:"unread,omitempty"`
+	ThroughMessageID     domain.ID              `json:"through_message_id,omitempty"`
+	LastMessageID        domain.ID              `json:"last_message_id,omitempty"`
+	FirstUnreadMessageID domain.ID              `json:"first_unread_message_id,omitempty"`
+	ID                   domain.ID              `json:"id"`
+	Title                string                 `json:"title"`
+	BotID                domain.ID              `json:"bot_id"`
+	BotName              string                 `json:"bot_name"`
+	ProjectID            domain.ID              `json:"project_id,omitempty"`
+	ProjectName          string                 `json:"project_name,omitempty"`
+	ReadOnly             bool                   `json:"read_only,omitempty"`
+	Handoff              bool                   `json:"handoff,omitempty"`
+	Branch               *remoteBranch          `json:"branch,omitempty"`
 }
 
 type remoteMessage struct {
@@ -179,7 +205,7 @@ func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V]
 
 func chatSummary(c domain.DirectChat) remoteChat {
 	chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
-		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly || c.Handoff}
+		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly || c.Handoff, Handoff: c.Handoff && !c.ReadOnly}
 	if b := c.Branch; b != nil {
 		chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
 	}
@@ -193,6 +219,12 @@ func visibleChat(c domain.DirectChat) remoteChat {
 	if c.Branch != nil {
 		chat.Branch.Source, chat.Branch.MessageCount = c.Branch.Source, c.Branch.MessageCount
 	}
+	return chat
+}
+
+func visibleBotChat(q request, c domain.DirectChat) remoteChat {
+	chat := visibleChat(c)
+	chat.TeamHostID = remoteTeamHost(q.ctx)
 	return chat
 }
 
@@ -286,11 +318,15 @@ func remoteChatRoutes(s domain.Service, workspace bool) []Route {
 			if !workspace {
 				return remoteConversations{Items: items}, err
 			}
+			host := remoteTeamHost(q.ctx)
 			bots := make([]remotePrimaryBot, len(index.Bots))
 			for i, b := range index.Bots {
-				bots[i] = remotePrimaryBot{ID: b.ID, Name: b.Name, PrimaryChatID: b.PrimaryChatID, PrimaryUnavailable: b.PrimaryUnavailable}
+				bots[i] = remotePrimaryBot{TeamHostID: host, ID: b.ID, Name: b.Name, PrimaryChatID: b.PrimaryChatID, PrimaryUnavailable: b.PrimaryUnavailable}
+				if host != "" {
+					bots[i].Avatar = &b.Avatar
+				}
 			}
-			return remoteConversations{Items: items, Bots: bots}, err
+			return remoteConversations{TeamHostID: host, Items: items, Bots: bots}, err
 		}),
 		remoteRead(directChatsPath, pageFields, func(q request) (domain.Page[remoteChat], error) {
 			page, err := s.DirectChats(q.ctx, q.page)

@@ -107,12 +107,14 @@ type DirectReconcileResult struct {
 }
 
 type DirectActivity struct {
-	Handoffs  []HandoffPreview `json:"handoffs,omitempty"`
-	MessageID ID               `json:"message_id,omitempty"`
-	TurnID    ID               `json:"turn_id,omitempty"`
-	State     RunState         `json:"state,omitempty"`
-	Text      string           `json:"text,omitempty"`
-	Reason    string           `json:"reason,omitempty"`
+	Handoffs  []HandoffPreview  `json:"handoffs,omitempty"`
+	MessageID ID                `json:"message_id,omitempty"`
+	TurnID    ID                `json:"turn_id,omitempty"`
+	State     RunState          `json:"state,omitempty"`
+	Phase     LivePhase         `json:"phase,omitempty"`
+	Tool      *LiveToolActivity `json:"tool,omitempty"`
+	Text      string            `json:"text,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
 }
 
 const DirectQueued RunState = "queued"
@@ -127,6 +129,8 @@ type DirectTurn struct {
 
 type DirectChatService interface {
 	BotHandoffService
+	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
+	ApplyDirectMemory(context.Context, ID, DirectMemoryConfirmation, Mutation) (DirectMemoryReceipt, error)
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
@@ -143,6 +147,7 @@ type DirectChatService interface {
 
 type DirectChatReader interface {
 	BotHandoffReader
+	DirectMemoryRecord(chat, reply ID) (DirectMemoryRecord, error)
 	DirectDecision(ID) (Decision, error)
 	DirectDecisions(ID, PageQuery) (Page[Decision], error)
 	DirectProtectedPaths(ExecutionNodeID) ([]string, error)
@@ -163,6 +168,7 @@ type DirectChatReader interface {
 
 type DirectChatTransaction interface {
 	BotHandoffTransaction
+	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error
 	RecordDirectReply(Decision, NativeReplyState) error

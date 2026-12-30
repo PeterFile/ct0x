@@ -4,12 +4,13 @@ import { checkRemoteWrite, subscribeJournal, unconfirmedWrites } from "../../api
 import { Button } from "../../ui/Button";
 import { clearSentDraft } from "../chat/draft";
 
-export function RemoteWrites({ online }: { online: boolean }) {
+export function RemoteWrites({ online, teamHostID }: { online: boolean; teamHostID?: string }) {
   const count = useSyncExternalStore(subscribeJournal, () => unconfirmedWrites().length);
   const [retry, setRetry] = useState(0);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
+    setChecking(false);
     if (!online) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -21,7 +22,7 @@ export function RemoteWrites({ online }: { online: boolean }) {
         checked.add(write.key);
         running++;
         setChecking(true);
-        checkRemoteWrite(write, signal).then(result => {
+        checkRemoteWrite(write, signal, teamHostID).then(result => {
           if (signal.aborted || result === undefined) return;
           if (write.path.endsWith("/messages")) clearSentDraft(write.path, write.body);
           window.dispatchEvent(new CustomEvent("aw:remote-confirmed", { detail: { write, result } }));
@@ -33,7 +34,7 @@ export function RemoteWrites({ online }: { online: boolean }) {
     const unsubscribe = subscribeJournal(check);
     check();
     return () => { unsubscribe(); controller.abort(); };
-  }, [online, retry]);
+  }, [online, retry, teamHostID]);
 
   if (!count) return null;
   return <div className="client-writes">

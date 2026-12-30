@@ -320,12 +320,19 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 		a, err := r.DirectActivity(id)
 		if err == nil && !c.Handoff {
 			a.Handoffs, err = r.PendingHandoffs(id)
+			for i, item := range a.Handoffs {
+				if privateHandoff(item) {
+					a.Handoffs[i].Blocked = true
+					a.Handoffs[i].Content = ""
+					a.Handoffs[i].RecipientName = publicHandoffText(item.RecipientName)
+				}
+			}
 		}
 		return a, err
 	})
 	if err == nil && (a.State == domain.RunStarting || a.State == domain.RunRunning) {
 		if stream, ok := s.directStreams.Load(a.TurnID); ok {
-			a.Text = stream.(*directStream).snapshot()
+			a = stream.(*directStream).snapshot(a)
 		}
 	}
 	return a, err

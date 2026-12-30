@@ -37,6 +37,21 @@ it("取消时不采信其他交接的成功回执", async () => {
   expect(await screen.findByText("交接回执不符，请核对原消息。")).toBeVisible();
 });
 
+it("敏感的旧交接只允许取消，不展示原文或提交确认", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_: string, init: RequestInit) => {
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ id: item.id, state: "dismissed" });
+  }));
+  render(<HandoffApproval chat="source" item={{ ...item, blocked: true }} fresh refresh={vi.fn()} />);
+  expect(screen.getByText("交接含有敏感内容，已隐藏。请取消后重新填写。")).toBeVisible();
+  expect(screen.queryByText(item.content)).toBeNull();
+  expect(screen.queryByRole("button", { name: "仅这一次" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "取消交接" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "确认交接" })).toBeNull());
+  expect(writes).toEqual([{ action: "dismiss" }]);
+});
+
 it("工作区互发开关以服务端版本提交，写后重新读取", async () => {
   let settings = { enabled: true, version: 4 };
   let reads = 0;

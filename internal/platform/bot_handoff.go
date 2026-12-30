@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -27,6 +28,33 @@ var withheldHandoff = regexp.MustCompile(`(?i)` +
 	`|^(?:示例|例句|举例|转述|引用)[：:]|(?:只是?|仅是?|是|作为|属于|纯属|仅供|用来)(?:我|一?[句条个段]|做|作|在|用于)*(?:示例|样例|例子|举例|演示|转述|引用|模拟|草稿)` +
 	`|\b(?:(?:do not|don['’]t|never|stop|cancel) (?:actually )?(?:send|forward|execute|dispatch|deliver)|hold off|wait (?:for|until)|only if|just (?:an? )?(?:example|quote))\b`)
 
+var handoffEscapes = regexp.MustCompile(`(?:%[0-9a-fA-F]{2})+`)
+
+func publicHandoffText(text string) string {
+	if branchInternalLink.MatchString(text) {
+		return ""
+	}
+	decoded := text
+	for depth := 0; handoffEscapes.MatchString(decoded); depth++ {
+		if depth == 2 {
+			return ""
+		}
+		decoded = handoffEscapes.ReplaceAllStringFunc(decoded, func(part string) string {
+			raw, _ := url.PathUnescape(part)
+			return raw
+		})
+		if branchInternalLink.MatchString(decoded) || publicBotText(decoded) != decoded {
+			return ""
+		}
+	}
+	return publicBotText(text)
+}
+
+func privateHandoff(p domain.HandoffPreview) bool {
+	return p.Content == "" || publicHandoffText(p.Content) != p.Content || publicHandoffText(p.RecipientName) != p.RecipientName
+}
+
+var sensitiveHandoff = domain.Problem{Code: domain.Invalid, Message: "请填写交接内容，不要包含凭据、带参数的链接或私有文件链接"}
 var staleHandoff = domain.Problem{Code: domain.PreconditionFailed, Message: "交接对象、权限或执行配置已变化，请重新发起交接"}
 
 func directContactRule(text string) domain.BotContactMode {
@@ -141,8 +169,8 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 		return false, nil
 	}
 	name, content := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
-	if content == "" || domain.RedactInlineSecrets(content) != content || chatFileLink.MatchString(content) {
-		return true, domain.Problem{Code: domain.Invalid, Message: "请填写交接内容，不要包含密钥或附件链接"}
+	if content == "" || publicHandoffText(content) != content {
+		return true, sensitiveHandoff
 	}
 	if discussedHandoff.MatchString(content) {
 		return false, nil
@@ -213,7 +241,7 @@ func (s *Service) DecideHandoff(ctx context.Context, chat, id domain.ID, input d
 			if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
 				return result, err
 			}
-			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, "已取消发给 "+h.RecipientName+" 的消息")
+			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, "已取消发给 "+publicHandoffText(h.RecipientName)+" 的消息")
 		}
 		delivery, mode, grant, err := s.handoffTarget(ctx, tx, source, h)
 		if err != nil {
@@ -264,6 +292,9 @@ func (p contactRules) mode() domain.BotContactMode {
 }
 
 func handoffGrant(r domain.Reader, source domain.DirectChat, h domain.BotHandoff, a directAdmission) (domain.BotContactMode, string, error) {
+	if privateHandoff(h.HandoffPreview) || publicHandoffText(source.BotName) != source.BotName {
+		return "", "", sensitiveHandoff
+	}
 	if source.ID != h.SourceChatID || source.BotID != h.SenderID || source.BotID == h.RecipientID || source.WorkspaceID != a.bot.WorkspaceID ||
 		source.ProjectID != a.project.ID || source.NodeID != a.node.ID || h.RecipientID != a.bot.ID || h.RecipientName != a.bot.Name ||
 		source.Branch != nil || source.ReadOnly || source.Handoff {

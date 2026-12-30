@@ -54,7 +54,7 @@ export function HandoffApproval({ chat, item, fresh, refresh }: {
   const [resolved, setResolved] = useState(false);
 
   async function decide(action: "confirm" | "dismiss") {
-    if (busy || !fresh || !validId(item.id) || !validId(chat)) return;
+    if (busy || !fresh || !validId(item.id) || !validId(chat) || action === "confirm" && item.blocked) return;
     setBusy(true);
     setFailure("");
     try {
@@ -75,12 +75,14 @@ export function HandoffApproval({ chat, item, fresh, refresh }: {
 
   if (resolved) return null;
   return <div className="handoff-approval" role="group" aria-label={t("确认交接")}>
-    <strong>{t("发送给 {0}？", item.recipient_name)}</strong>
-    <p>{item.content}</p>
+    {item.blocked ? <AlertBanner size="sm" variant="danger" title={t("交接含有敏感内容，已隐藏。请取消后重新填写。")} /> : <>
+      <strong>{t("发送给 {0}？", item.recipient_name)}</strong>
+      <p>{item.content}</p>
+    </>}
     {failure && <AlertBanner size="sm" variant="danger" title={failure} />}
     <div>
       <Button size="sm" variant="secondary" disabled={busy || !fresh} onClick={() => void decide("dismiss")}>{t("取消交接")}</Button>
-      <Button size="sm" disabled={busy || !fresh} onClick={() => void decide("confirm")}>{t("仅这一次")}</Button>
+      {!item.blocked && <Button size="sm" disabled={busy || !fresh} onClick={() => void decide("confirm")}>{t("仅这一次")}</Button>}
     </div>
   </div>;
 }

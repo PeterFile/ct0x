@@ -9,6 +9,10 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func publicBotText(text string) string {
+	return domain.RedactInlineSecrets(domain.RedactHistorySecrets(text))
+}
+
 func (s *Service) Bots(ctx context.Context, q domain.PageQuery) (domain.Page[domain.Bot], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Bot], error) { return r.Bots(q) })
 }

@@ -18,7 +18,8 @@ func (s *Service) ApplyMemoryAction(ctx context.Context, id domain.ID, in domain
 	if in.BaseRevision == "" {
 		return domain.BotMemory{}, domain.Problem{Code: domain.PreconditionRequired, Message: "请先读取当前记忆版本"}
 	}
-	if (in.Action == "organize") != (in.Selections != nil) ||
+	if in.Private != nil && (in.Action != "save" && in.Action != "resolve" || *in.Private && in.ChannelID != "") ||
+		(in.Action == "organize") != (in.Selections != nil) ||
 		(in.Action == "approve" || in.Action == "reject") != (in.CandidateID != "") ||
 		in.ConfirmGlobal && (in.Action != "approve" || in.ProjectID != "") {
 		return domain.BotMemory{}, domain.Invalid
@@ -158,7 +159,24 @@ func planMemoryWrite(r domain.Reader, current domain.BotDocument, in domain.Memo
 			in.ProjectID, in.ChannelID = c.ProjectID, c.ChannelID
 		}
 	}
+	if old.Private && in.Private == nil && in.ChannelID != "" {
+		return domain.Problem{Code: domain.Invalid, Message: "保密记忆只能用于私聊"}
+	}
 	renderMemoryWrite(current, old, in, write)
+	if !write.Memory.Entry.Private {
+		var content string
+		for _, entry := range index.Entries {
+			if !entry.Private || entry.ID == old.ID {
+				continue
+			}
+			if content == "" {
+				content = memoryComparable(in.Content)
+			}
+			if memoryComparable(memoryText(current, entry)) == content {
+				return domain.Problem{Code: domain.Conflict, Message: "这条记忆已设为保密，请在 Bot 文档中核对范围"}
+			}
+		}
+	}
 	if err := domain.ValidateBotDocument(write.Content); err != nil {
 		return err
 	}
@@ -185,14 +203,17 @@ func renderMemoryWrite(doc domain.BotDocument, old domain.MemoryEntry, in domain
 		content = previous
 	}
 	entry := &domain.MemoryEntry{Start: len(before)}
-	entry.Source = old.Source
+	entry.Source, entry.Private = old.Source, old.Private
+	if in.Private != nil {
+		entry.Private = *in.Private
+	}
 	entry.ID, entry.ProjectID, entry.ChannelID, entry.ExpiresAt = old.ID, in.ProjectID, in.ChannelID, in.ExpiresAt
 	pieces, _ := parseMemory(content)
 	switch {
 	case old.Marker != "" && old.Marker == old.ID:
 		entry.Marker = old.Marker
 		before, after = doc.Content[:old.BodyStart], doc.Content[old.BodyEnd:]
-	case old.Marker != "" || in.Action == "resolve" || in.Action == "approve" || in.ProjectID != "" || in.ExpiresAt != nil ||
+	case entry.Private || old.Marker != "" || in.Action == "resolve" || in.Action == "approve" || in.ProjectID != "" || in.ExpiresAt != nil ||
 		len(pieces) != 1 || pieces[0].Start != 0 || pieces[0].End != len(content):
 		entry.ID = newID()
 		entry.Marker = entry.ID

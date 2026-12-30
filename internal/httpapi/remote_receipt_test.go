@@ -86,3 +86,17 @@ func TestRemoteReceiptDeviceAndMethod(t *testing.T) {
 		t.Fatal("摘要未按原方法和受信设备隔离")
 	}
 }
+
+func TestPersonalBotReceiptIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		path          string
+		before, after any
+	}{
+		{"/api/v1/bots/example/primary-chat", struct{}{}, remotePrimaryInput{}},
+		{directChatsPath + "/branches", domain.BranchInput{BotID: "example", Source: domain.BranchSource{DirectChatID: "c", MessageID: "m"}}, remoteBranchInput{BranchInput: domain.BranchInput{BotID: "example", Source: domain.BranchSource{DirectChatID: "c", MessageID: "m"}}}},
+	} {
+		if mutationSHA("POST", tc.path, "", "phone", tc.before) != mutationSHA("POST", tc.path, "", "phone", tc.after) {
+			t.Fatal("个人主机升级后无法核对旧的 Bot 写入回执")
+		}
+	}
+}

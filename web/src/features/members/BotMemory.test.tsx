@@ -683,3 +683,24 @@ it("跨页搜索只匹配记忆正文，保留原编号、适用范围、编辑�
   expect(writes).toEqual([]);
   expect(JSON.stringify(storage.mock.calls)).not.toContain("weekly");
 });
+
+it("保密条目只能用于私聊，解除保密时须明确确认范围", async () => {
+  const writes: MemoryAction[] = [];
+  const privateMemory = { ...memory, items: [{ ...item, private: true }] };
+  await open(init => {
+    if (init.method !== "POST") return Response.json(privateMemory);
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ ...memory, revision: "v2", items: [{ ...item, origin: "editor", source_revision: "v2" }] });
+  }, () => privateMemory);
+  const row = await screen.findByRole("article", { name: "记忆 1" });
+  expect(row).toHaveTextContent("仅限私聊");
+  expect(within(row).queryByRole("button", { name: "提升为项目经验" })).not.toBeInTheDocument();
+  click("编辑记忆");
+  const toggle = screen.getByRole("switch", { name: "保密，仅供此 Bot 私聊参考" });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  click("保存记忆");
+  expect(screen.getByRole("alert")).toHaveTextContent("解除保密后");
+  click("确认保存");
+  await waitFor(() => expect(writes).toEqual([{ action: "save", id: "m", private: false, base_revision: "v1", content: item.content }]));
+});

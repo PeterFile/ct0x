@@ -5,13 +5,16 @@ import { errorText, pendingWrites, request } from "../../api/client";
 import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
-import { Avatar, MemberName } from "../../Avatar";
+import { publicTool } from "../../api/liveActivity";
+import { Avatar } from "../../Avatar";
 import { Toast } from "../../ui/Toast";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { directReconcileWarning } from "../workspace/writeDetails";
+import { toolAction } from "../toolAction";
 import type { useTimeline } from "./history";
+import { phases } from "./liveStatus";
 import type { PreviewReference } from "./MessageContent";
 import { StreamingMessage } from "./StreamingMessage";
 import { HandoffApproval } from "./BotHandoffs";
@@ -114,6 +117,10 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
     messages.some(message => message.id === publishedId && message.source_kind === "platform");
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
   if (!visible || !error && !confirmed && !showRun && !data?.handoffs?.length) return null;
+  const phase = active && !error ? data?.phase : undefined;
+  const step = phase === "working" && data?.tool ? toolAction(publicTool(data.tool)).name : undefined;
+  const mood = error || !active ? undefined : waiting ? "question" :
+    phase === "working" || phase === "responding" || phase === "thinking" ? phase : "waiting";
   return <section className="live-activity" aria-label={t("当前运行")}>
     {data?.handoffs?.map(item => <HandoffApproval key={item.id} chat={chat.id} item={item}
       fresh={fresh && !error} refresh={() => { poll(); refresh(); }} />)}
@@ -121,19 +128,14 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
       id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
     }]} onDismiss={() => setConfirmed("")} />}
     {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>{t("私聊活动读取失败，")}{error}</>} action={{ label: t("重新读取"), onClick: poll }} />}
-    {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
+    {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text} aria-label={chat.bot_name}>
       <div>
-        <header>
-          <span className="message-heading">
-            {data.text && <Avatar id={chat.bot_id} size={32} />}
-            <span className="message-author">
-              <MemberName id={chat.bot_id} tinted>{chat.bot_name}</MemberName>
-              <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : t(statuses[state])}</small>
-            </span>
-          </span>
-        </header>
         {data.text && <StreamingMessage key={`${path}:${data.turn_id}`} active={state === "running" && !!data.turn_id && !waiting && !error}
           content={data.text} path={path} onPreview={onPreview} />}
+        <div className="direct-step">
+          <Avatar id={chat.bot_id} size={40} mood={mood} />
+          <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : step || (phase && phases[phase]) || t(statuses[state])}</small>
+        </div>
         {data.reason && <p role="alert" className="live-reason">{data.reason}</p>}
         {!error && state === "unknown" && validId(data.turn_id) &&
           <ReconcileDirect key={data.turn_id} chat={chat} turn={data.turn_id} fresh={fresh}
@@ -182,7 +184,7 @@ export function DirectRead({ chat, timeline, messages, refresh }: {
         if (message && (!last || message.sequence > last.sequence)) last = message;
       }
       if (last && node?.isConnected && !document.hidden && document.hasFocus() && !document.querySelector("dialog[open]")) mark(last);
-    }, { root: node });
+    }, { root: node, rootMargin: `-${Number.parseFloat(getComputedStyle(node).paddingTop) || 0}px 0px 0px` });
     for (const row of node.querySelectorAll<HTMLElement>("[data-message]")) {
       if (candidates.has(row.dataset.message!)) observer.observe(row);
     }

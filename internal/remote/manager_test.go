@@ -36,6 +36,7 @@ func (d discovery) Close() error {
 
 type fixture struct {
 	*Manager
+	teamHostID            string
 	t                     *testing.T
 	dir                   string
 	network               network
@@ -45,9 +46,14 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupHost(t, "")
+}
+
+func setupHost(t *testing.T, teamHostID string) *fixture {
+	t.Helper()
 	keyring.MockInit()
 	t.Cleanup(keyring.MockRestore)
-	f := &fixture{t: t, dir: t.TempDir(), canceled: make(chan string, 4)}
+	f := &fixture{t: t, dir: t.TempDir(), teamHostID: teamHostID, canceled: make(chan string, 4)}
 	f.network = network{
 		interfaces: func() ([]lan.Interface, error) { return []lan.Interface{{Name: "test", Address: "127.0.0.1"}}, nil },
 		listen: func(link lan.Interface, port uint16) (net.Listener, error) {
@@ -82,7 +88,7 @@ func (f *fixture) restart() {
 			<-r.Context().Done()
 			f.canceled <- id
 		}
-	}), f.network)
+	}), f.network, f.teamHostID)
 	f.Manager = m
 	f.snapshot()
 	f.t.Cleanup(func() { m.Close() })

@@ -20,7 +20,7 @@ export type CandidatePage = { items: MemoryCandidate[]; next_cursor?: string; pe
 export type CandidateQuery = { status: MemoryCandidate["status"]; before?: string };
 export type PendingCandidate = Extract<MemoryCandidate, { status: "pending" }>;
 
-export type MemoryFields = { content: string; project_id?: string; channel_id?: string; expires_at?: string };
+export type MemoryFields = { content: string; private?: boolean; project_id?: string; channel_id?: string; expires_at?: string };
 export type MemoryItem = MemoryFields & Pick<BotDocument, "origin" | "updated_at"> & {
   id: string;
   source_revision: string;
@@ -79,7 +79,7 @@ function sameExpiry(a?: string, b?: string) {
 }
 
 export function sameMemoryItem(a: MemoryItem, b: MemoryItem) {
-  return a.id === b.id && a.content === b.content && a.project_id === b.project_id && a.channel_id === b.channel_id &&
+  return a.id === b.id && a.private === b.private && a.content === b.content && a.project_id === b.project_id && a.channel_id === b.channel_id &&
     sameExpiry(a.expires_at, b.expires_at) && a.revoked === b.revoked && a.origin === b.origin &&
     a.source_revision === b.source_revision && a.updated_at === b.updated_at && JSON.stringify(a.source) === JSON.stringify(b.source);
 }
@@ -105,7 +105,7 @@ function validOrganization({ items, organization, conflict }: BotMemory) {
     const earlier = positions.get(suggestion.keep_id);
     if (earlier === undefined || earlier >= index) return false;
     const keep = items[earlier];
-    if (keep.revoked || keep.issue || keep.content !== item.content || keep.project_id !== item.project_id ||
+    if (keep.revoked || keep.issue || keep.private !== item.private || keep.content !== item.content || keep.project_id !== item.project_id ||
         keep.channel_id !== item.channel_id || !sameExpiry(keep.expires_at, item.expires_at)) return false;
   }
   return true;
@@ -130,6 +130,7 @@ export function validMemory(value: BotMemory, bot: string) {
       typeof item?.id === "string" && !!item.id && typeof item.content === "string" &&
       typeof item.source_revision === "string" && !!item.source_revision &&
       (item.source === undefined || validSource(item.source)) &&
+      (item.private === undefined || typeof item.private === "boolean" && (!item.private || !item.channel_id)) &&
       (item.revoked === undefined || typeof item.revoked === "boolean") &&
       typeof item.updated_at === "string" && Number.isFinite(Date.parse(item.updated_at)) &&
       ["initial", "disk", "editor", "restore", "conflict"].includes(item.origin) &&
@@ -174,6 +175,7 @@ function matches({ items, revision, conflict, can_undo }: BotMemory, body: Memor
   }
   const expected = memoryContent(body.content);
   return items.some(item => item.origin === "editor" && !item.revoked && item.source_revision === revision &&
+    !!item.private === !!body.private &&
     (body.action !== "approve" || item.source?.candidate_id === body.candidate_id) && memoryContent(item.content) === expected &&
     (item.project_id || "") === (body.project_id || "") && (item.channel_id || "") === (body.channel_id || "") &&
     (item.expires_at ? Date.parse(item.expires_at) : null) === (body.expires_at ? Date.parse(body.expires_at) : null));

@@ -30,6 +30,7 @@ type HandoffPreview struct {
 	RecipientID   ID     `json:"recipient_id"`
 	RecipientName string `json:"recipient_name"`
 	Content       string `json:"content"`
+	Blocked       bool   `json:"blocked,omitempty"`
 }
 
 type HandoffState string

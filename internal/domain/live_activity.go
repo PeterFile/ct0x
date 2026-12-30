@@ -118,6 +118,27 @@ type LiveActivityBus interface {
 	LiveActivityFrames(Scope, map[ID]uint64) []LiveActivityFrame
 }
 
+const historyCredentialValue = `(?:"[^"\n]*"|'[^'\n]*'|[^\s,，。;；]+)`
+const historyCookiePair = `[^"'\s\p{Zs}=＝,，。;；]+[ \t\p{Zs}]*[=＝][ \t\p{Zs}]*` + historyCredentialValue + `?`
+
+var sensitiveHistory = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)` +
+	`|(?:bearer|basic)\s+[a-z0-9._~+/=-]+` +
+	`|[a-z_]*cookie["']?[\s\p{Zs}]*[:=：＝][\s\p{Zs}]*` + historyCookiePair + `(?:[ \t\p{Zs}]*[;；][ \t\p{Zs}]*` + historyCookiePair + `)*` +
+	`|(?:[a-z_]*(?:token|password|api[_-]?key|secret|authorization|cookie)|密钥|口令|密码|访问令牌)["']?[\s\p{Zs}]*[:=：＝][\s\p{Zs}]*(?:(?:bearer|basic|token)\s+)?` + historyCredentialValue +
+	`|(?:(?:https?|ssh):)?//[^\s/]+@[^\s]+|(?:https?:)?//[^\s?#]+[?#][^\s]+` +
+	`|(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9_-]{12,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+`)
+
+func ContainsHistorySecret(text string) bool {
+	return sensitiveHistory.MatchString(text)
+}
+
+func RedactHistorySecrets(text string) string {
+	if !ContainsHistorySecret(text) {
+		return text
+	}
+	return sensitiveHistory.ReplaceAllString(text, "[已隐藏凭据]")
+}
+
 var (
 	secretBearerPattern   = regexp.MustCompile(`(?i)\bBearer\s+(?:'[^']*'|"[^"]*"|[^\s'",;]+)`)
 	secretOpenAIPattern   = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{12,}`)

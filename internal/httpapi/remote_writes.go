@@ -52,17 +52,28 @@ func remoteMessageAllowed(content string, ids []domain.ID) bool {
 	return !requestsPublication(content)
 }
 
-func remoteInputAllowed(scope domain.Scope, body any) bool {
+type remotePrimaryInput struct {
+	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+}
+
+type remoteBranchInput struct {
+	domain.BranchInput
+	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+}
+
+func remoteInputAllowed(q request, body any) bool {
 	switch in := body.(type) {
+	case remotePrimaryInput:
+		return in.TeamHostID == remoteTeamHost(q.ctx)
 	case domain.ConversationPin, domain.TerminalStart, struct{}, domain.DirectReadInput, domain.InboxReadInput, cancelTaskInput:
 		return true
-	case domain.BranchInput:
-		return in.Model == nil && in.Worktree == nil
+	case remoteBranchInput:
+		return in.TeamHostID == remoteTeamHost(q.ctx) && in.Model == nil && in.Worktree == nil
 	case domain.DirectMessageInput:
 		return remoteMessageAllowed(in.Content, in.AttachmentIDs)
 	case domain.MessageInput:
 		return len(in.References) == 0 && in.SteerTurnID == "" && in.QueueTurnID == "" &&
-			!publication.Message(scope, in).Requested() && remoteMessageAllowed(in.Content, in.AttachmentIDs)
+			!publication.Message(q.scope, in).Requested() && remoteMessageAllowed(in.Content, in.AttachmentIDs)
 	case domain.TaskInput:
 		return in.RepositoryIDs == nil && (in.Kind == "" || in.Kind == domain.GeneralTask) &&
 			!publication.Task(in).Requested() && !requestsPublication(in.Title) && !requestsPublication(in.Description) && !requestsPublication(in.Requirement)
@@ -88,7 +99,7 @@ func remoteChange[B, R any](method, pattern string, status int, call func(reques
 			var zero R
 			return zero, domain.Invalid
 		}
-		if !remoteInputAllowed(q.scope, body) {
+		if !remoteInputAllowed(q, body) {
 			var zero R
 			return zero, domain.Forbidden
 		}
@@ -107,13 +118,13 @@ func remoteWrites(s domain.Service) []Route {
 		remoteChange(http.MethodPut, "/api/v1/conversations/pin", http.StatusOK, func(q request, in domain.ConversationPin, m domain.Mutation) (domain.ConversationPin, error) {
 			return s.SetConversationPin(q.ctx, in, m)
 		}),
-		remoteChange(http.MethodPost, "/api/v1/bots/{bot}/primary-chat", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (remoteChat, error) {
+		remoteChange(http.MethodPost, "/api/v1/bots/{bot}/primary-chat", http.StatusOK, func(q request, _ remotePrimaryInput, m domain.Mutation) (remoteChat, error) {
 			chat, err := s.OpenPrimaryChat(q.ctx, q.id("bot"), m)
-			return visibleChat(chat), err
+			return visibleBotChat(q, chat), err
 		}),
-		remoteChange(http.MethodPost, directChatsPath+"/branches", http.StatusCreated, func(q request, in domain.BranchInput, m domain.Mutation) (remoteChat, error) {
-			chat, err := s.CreateBranch(q.ctx, in, m)
-			return visibleChat(chat), err
+		remoteChange(http.MethodPost, directChatsPath+"/branches", http.StatusCreated, func(q request, in remoteBranchInput, m domain.Mutation) (remoteChat, error) {
+			chat, err := s.CreateBranch(q.ctx, in.BranchInput, m)
+			return visibleBotChat(q, chat), err
 		}),
 		remoteChange(http.MethodPost, directChatPath+"/read", http.StatusOK, func(q request, in domain.DirectReadInput, m domain.Mutation) (remoteChat, error) {
 			chat, err := s.ReadDirectChat(q.ctx, q.id("chat"), in, m)
