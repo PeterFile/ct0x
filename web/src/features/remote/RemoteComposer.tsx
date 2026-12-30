@@ -4,6 +4,7 @@ import { errorText, pendingWrites, readLocal, request, writeLocal, type Write } 
 import type { Message, MessageInput, MessageResult } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { ComposerFileTray } from "../chat/ComposerFileTray";
 import { ComposerPopover } from "../chat/ComposerPopover";
 import { ComposerRichInput } from "../chat/ComposerRichInput";
@@ -13,12 +14,53 @@ import type { RecipientNames } from "../chat/mentions";
 import type { PreviewReference } from "../chat/MessageContent";
 import type { useChatUploads } from "../chat/uploads";
 
-export function RemoteComposer({ path, online, writes, names, uploads, sent, preview }: {
+function currentDraft(key: string, host?: string) {
+  const draft = readLocal(key, emptyDraft);
+  return draft.team_host_id && draft.team_host_id !== host ? emptyDraft : draft;
+}
+
+export function quoteTeamMessage(path: string, host: string, message: Message) {
+  const key = draftStorageKey(path, host);
+  const { id, content, sender_id, source_kind } = message;
+  writeLocal(key, { ...currentDraft(key, host), team_host_id: host, quote: { id, content, sender_id, source_kind } });
+  window.dispatchEvent(new Event(draftChanged));
+}
+
+function TeamRecipients({ names, recipients, save, close }: {
+  names: RecipientNames; recipients: string[]; save: (ids: string[]) => void; close: () => void;
+}) {
+  const dialog = useDialogExit(close);
+  const [selected, select] = useState(recipients);
+  const members = [...names].filter(([, entry]) => entry.active);
+  const ids = members.map(([id]) => id);
+  const stale = selected.some(id => !ids.includes(id));
+  const all = ids.length > 0 && !stale && ids.every(id => selected.includes(id));
+  return <Dialog {...dialog} title={t("选择收件人")} bodyClassName="ws-stack"
+    footer={<Button disabled={stale} onClick={() => { save(selected); dialog.onDismiss(); }}>{t("完成选择")}</Button>}>
+    {stale && <p role="alert">{t("收件人已离开群聊，请重新选择。")}
+      <Button variant="link" onClick={() => select([])}>{t("重新选择")}</Button>
+    </p>}
+    <Button variant="link" aria-pressed={all} onClick={() => select(all ? [] : ids)}>{all ? t("取消全选") : t("选择全员")}</Button>
+    <div className="client-group-choices">
+      {members.map(([id, entry]) => {
+        const chosen = selected.includes(id);
+        return <Button variant="link" className="client-row" key={id} aria-pressed={chosen}
+          onClick={() => select(chosen ? selected.filter(member => member !== id) : [...selected, id])}>
+          <Icon name="at" size={16} /><span>{entry.recipient}</span>{chosen && <Icon name="check" size={16} />}
+        </Button>;
+      })}
+    </div>
+  </Dialog>;
+}
+
+export function RemoteComposer({ path, online, writes, names, uploads, sent, preview, teamHostID }: {
+  teamHostID?: string;
   path: string; online: boolean; writes: Write[]; names?: RecipientNames; uploads: ReturnType<typeof useChatUploads>;
   sent: (message: Message) => void; preview: (item: PreviewReference) => void;
 }) {
-  const key = draftStorageKey(path);
-  const [draft, setDraft] = useState(() => readLocal(key, emptyDraft));
+  const key = draftStorageKey(path, teamHostID);
+  const [draft, setDraft] = useState(() => currentDraft(key, teamHostID));
+  const [choosing, choose] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -27,32 +69,39 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
   const [trigger, setTrigger] = useState<ComposerTrigger>();
   const [selected, setSelected] = useState("");
   const popupId = useId();
-  const files = uploads.uploads.filter(upload => upload.path === path);
+  const files = uploads.uploads.filter(upload => upload.path === path && upload.teamHostID === teamHostID);
   const content = draftContent(draft);
   const target = path + "/messages";
   const body: MessageInput = { content, attachment_ids: draftAttachmentIDs(draft) };
+  if (teamHostID) {
+    body.team_host_id = teamHostID;
+    body.reply_to_message_id = draft.quote?.id;
+  }
   if (names && draft.recipients.length) body.recipient_member_ids = draft.recipients;
   function matches(write: Write) {
     if (write.path !== target || write.method !== "POST") return false;
+    if (teamHostID) return true;
     const input = write.body as MessageInput | undefined;
     return input?.content === content && !input.reply_to_message_id && !input.subarea_id && !input.task_id &&
       JSON.stringify(input.attachment_ids ?? []) === JSON.stringify(body.attachment_ids ?? []) &&
       JSON.stringify(input.recipient_member_ids ?? []) === JSON.stringify(body.recipient_member_ids ?? []);
   }
-  const disabled = !online || busy || !!files.length || !content || writes.some(matches);
+  const stale = teamHostID && draft.recipients.some(id => !names?.get(id)?.active);
+  const disabled = !online || !!stale || busy || !!files.length || !content || writes.some(matches);
   const choices = trigger && names ? [...names].filter(([id, member]) => member.active &&
     !draft.recipients.includes(id) && member.recipient.toLocaleLowerCase().includes(trigger.query.toLocaleLowerCase())) : [];
   const current = Math.max(0, choices.findIndex(([id]) => id === selected));
 
   useEffect(() => {
-    const sync = () => setDraft(readLocal(key, emptyDraft));
+    const sync = () => setDraft(currentDraft(key, teamHostID));
     window.addEventListener(draftChanged, sync);
     return () => window.removeEventListener(draftChanged, sync);
-  }, [key]);
+  }, [key, teamHostID]);
 
   function save(next: Draft) {
-    setDraft(next);
-    writeLocal(key, next);
+    const saved = teamHostID ? { ...next, team_host_id: teamHostID } : next;
+    setDraft(saved);
+    writeLocal(key, saved);
     setFailure("");
   }
 
@@ -94,7 +143,16 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
     <ComposerFileTray draft={draft} fileReferences={[]} uploads={files} retryAnswer={false} onPreview={preview}
       onRemoveAttachment={index => save({ ...draft, attachments: draft.attachments?.filter((_, i) => i !== index) })}
       onRetryUpload={upload => { if (online) void uploads.retry(upload); }} onRemoveUpload={uploads.remove} onRemoveReference={() => {}} />
+    {stale && <p role="alert">{t("收件人已离开群聊，请重新选择。")}</p>}
+    {teamHostID && choosing && names && <TeamRecipients names={names} recipients={draft.recipients} close={() => choose(false)}
+      save={recipients => save({ ...draft, recipients })} />}
     <div className="composer-shell">
+      {teamHostID && draft.quote && <div className="client-group-quote">
+        <span>{t("回复 {0}", draft.quote.sender_id === "user" ? t("我") : names?.get(draft.quote.sender_id)?.recipient ?? draft.quote.sender_id)} · {draft.quote.content}</span>
+        <Button variant="icon" aria-label={t("取消回复")} data-tip={t("取消")} onClick={() => save({ ...draft, quote: undefined })}>
+          <Icon name="close" size={14} />
+        </Button>
+      </div>}
       {!!draft.recipients.length && <div className="composer-recipients">{draft.recipients.map(id =>
         <Button variant="link" key={id} aria-label={t("移除收件人 {0}", names?.get(id)?.recipient ?? id)}
           onClick={() => save({ ...draft, recipients: draft.recipients.filter(item => item !== id) })}>
@@ -127,9 +185,11 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
         <div className="composer-toolbar">
           <Button variant="icon" className="composer-add-button" aria-label={t("添加附件")} data-tip={t("附件")}
             disabled={!online || busy} onClick={() => picker.current?.click()}><Icon name="plus" size={18} /></Button>
+          {teamHostID && <Button variant="icon" aria-label={t("选择收件人")} data-tip={t("点名")}
+            disabled={!online || busy} onClick={() => choose(true)}><Icon name="at" size={18} /></Button>}
           <input ref={picker} hidden multiple type="file" aria-label={t("选择附件")} onChange={event => {
             const files = event.currentTarget.files;
-            if (files && online) uploads.add(path, files);
+            if (files && online) uploads.add(path, files, undefined, teamHostID);
             event.currentTarget.value = "";
           }} />
           <Button type="submit" variant="icon" className="composer-send" aria-label={t("发送")} data-tip={t("发送")} disabled={disabled}>
