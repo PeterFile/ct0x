@@ -57,11 +57,15 @@ it("操作响应丢失后读取服务端最终状态，不能自动重发", asyn
     }
     return Response.json({ ...proposal, state: writes.mock.calls.length ? "created" : "pending" });
   }));
-  render(card());
+  const view = render(card());
   fireEvent.click(await screen.findByRole("button", { name: "创建 1 个 Bot" }));
   await waitFor(() => expect(screen.getByText("已创建")).toBeVisible());
   expect(writes).toHaveBeenCalledOnce();
+  expect(screen.queryByText(/写入结果未知|正在核对组队结果/)).toBeNull();
   expect(screen.queryByRole("button", { name: "创建 1 个 Bot" })).toBeNull();
+  view.rerender(<DirectTeamCard chat="chat-a" message="reply" revision={1} fresh={false} readOnly={false} />);
+  expect(screen.getByText("已创建")).toBeVisible();
+  expect(screen.queryByText(/写入结果未知|正在核对组队结果/)).toBeNull();
 });
 
 const team = {
@@ -155,4 +159,65 @@ it("未满足人数、已移除群聊和只读历史无建群入口", async () =
     expect(screen.queryByRole("button", { name: /建群|打开群聊/ })).toBeNull();
     view.unmount();
   }
+});
+
+it("一人撤回公开职责时，回查期间立即移除公开声明并保留原分工", async () => {
+  const before = { ...grouped, roles_published: true };
+  let resolve!: (value: Response) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  const reads = vi.fn().mockResolvedValueOnce(Response.json(before)).mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", reads);
+  const renderCard = (botRevision: number) =>
+    <DirectTeamCard chat="chat-a" message="reply" revision={1} fresh readOnly={false} list={{ ...list(), botRevision }} />;
+  const view = render(renderCard(1));
+  expect(await screen.findByText("以上职责已向工作区公开。")).toBeVisible();
+  view.rerender(renderCard(2));
+  expect(screen.queryByText("以上职责已向工作区公开。")).toBeNull();
+  expect(screen.getByText("调研顾客需求")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "打开群聊" })).toBeNull();
+  resolve(Response.json(grouped));
+  expect(await screen.findByRole("button", { name: "打开群聊" })).toBeEnabled();
+  expect(screen.queryByText("以上职责已向工作区公开。")).toBeNull();
+  expect(reads).toHaveBeenCalledTimes(2);
+});
+
+it("失去连接时停止显示旧公开声明，重连须等同一方案的新回执", async () => {
+  const before = { ...grouped, roles_published: true };
+  let resolve!: (value: Response) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  const reads = vi.fn().mockResolvedValueOnce(Response.json(before)).mockReturnValueOnce(pending);
+  vi.stubGlobal("fetch", reads);
+  const renderCard = (fresh: boolean) =>
+    <DirectTeamCard chat="chat-a" message="reply" revision={1} fresh={fresh} readOnly={false} list={list()} />;
+  const view = render(renderCard(true));
+  expect(await screen.findByText("以上职责已向工作区公开。")).toBeVisible();
+  view.rerender(renderCard(false));
+  expect(screen.queryByText("以上职责已向工作区公开。")).toBeNull();
+  expect(screen.getByText("撰写产品文案")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(reads).toHaveBeenCalledOnce();
+  view.rerender(renderCard(true));
+  expect(screen.queryByText("以上职责已向工作区公开。")).toBeNull();
+  resolve(Response.json(before));
+  expect(await screen.findByText("以上职责已向工作区公开。")).toBeVisible();
+  expect(reads).toHaveBeenCalledTimes(2);
+});
+
+it.each(["拒绝", "断线"])("其他窗口先建群不能替代本次公开授权，保留%s提示", async reason => {
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      writes(JSON.parse(String(init.body)));
+      if (reason === "断线") throw new Error("响应丢失");
+      return Response.json({ error: { code: "conflict", message: "组队方案已处理，请查看最新结果" } }, { status: 409 });
+    }
+    return Response.json(writes.mock.calls.length ? grouped : team);
+  }));
+  render(<DirectTeamCard chat="chat-a" message="reply" revision={1} readOnly={false} list={list()} />);
+  fireEvent.click(await screen.findByRole("switch"));
+  fireEvent.click(screen.getByRole("button", { name: "创建并建群" }));
+  expect(await screen.findByRole("button", { name: "打开群聊" })).toBeVisible();
+  expect(writes).toHaveBeenCalledExactlyOnceWith({ action: "create_group", review: "review-one", publish_roles: true });
+  expect(screen.queryByText("以上职责已向工作区公开。")).toBeNull();
+  expect(screen.getByText(reason === "断线" ? /写入结果未知/ : "组队方案已处理，请查看最新结果")).toBeVisible();
 });

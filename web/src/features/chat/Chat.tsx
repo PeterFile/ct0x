@@ -1506,7 +1506,7 @@ export function Chat({
                     <p>{notice.counts}</p>
                   </Disclosure>}
                   {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}
-                    chat={direct.id} message={message.id} revision={messageRevision} readOnly={readOnly} list={branchList} />}
+                    chat={direct.id} message={message.id} revision={messageRevision} fresh={activityFresh} readOnly={readOnly} list={branchList} />}
                   {!combined && references}
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}

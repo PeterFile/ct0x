@@ -2,6 +2,7 @@ import { translator } from "./index";
 
 export const t = translator({
   "组队": "Plan team",
+  "恢复连接后可核对团队和群聊的最新状态。": "Reconnect to check the latest team and group chat status.",
   "创建并建群": "Create Bots and group",
   "为 {0} 个 Bot 建群": "Group {0} Bots",
   "打开群聊": "Open group chat",
