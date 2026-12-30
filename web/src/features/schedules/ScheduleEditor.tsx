@@ -67,7 +67,7 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
     channel.dirty || inspection.dirty || draft !== initialRule || authorized || pending);
   const { bots, chats, projects } = choices;
   const bot = bots?.find(item => item.id === botId);
-  const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only);
+  const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only && !item.handoff);
   const chat = chatChoices?.find(item => item.id === chatId);
   const projectChoices = projects?.filter(item => !item.archived_at && !item.unassigned);
   const unavailable = choices.botError || (kind === "direct_chat" ? choices.chatError : kind === "new_direct_chat" && choices.projectError);

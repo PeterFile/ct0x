@@ -301,7 +301,7 @@ export function Chat({
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
-  const readOnly = Boolean(archived || direct?.read_only || directCheck);
+  const readOnly = Boolean(archived || direct?.read_only || direct?.handoff || directCheck);
   const filesUnavailable = Boolean(direct && readOnly);
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
@@ -650,7 +650,11 @@ export function Chat({
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || pickerBlocked;
   const label = (message: Quote) => {
     if (message.inherited_author) return message.inherited_author;
-    if (direct && message.source_kind === "member" && message.sender_id === direct.bot_id) return direct.bot_name;
+    if (direct && message.source_kind === "member") {
+      if (message.sender_id === direct.bot_id) return direct.bot_name;
+      const peer = branchList?.chats?.find(chat => chat.bot_id === message.sender_id);
+      if (peer) return peer.bot_name;
+    }
     if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
     if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return t("你");
     return t(sourceLabels[message.source_kind]);
@@ -1465,7 +1469,7 @@ export function Chat({
         </LiveActivity>
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
-          {!readOnly && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
+          {!direct.read_only && !directCheck && !archived && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
             revision={messageRevision + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
@@ -1509,6 +1513,7 @@ export function Chat({
       </div>}
       {readOnly && direct ? <div className="composer-notice">
         {direct.read_only ? <p role="status">{t("关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。")}</p> :
+          direct.handoff ? <p role="status">{t("此交接会话仅供核对，请在原私聊继续。")}</p> :
           directCheck === "unavailable" ? <AlertBanner size="sm" variant="danger" title={t("暂时无法核对关联项目，不能发送消息或打开附件。")} action={{ label: t("重新核对关联项目"), onClick: onDirectChange }} /> : <p role="status">{t("正在核对关联项目，暂时不能发送消息或打开附件。")}</p>}
         {drafted && <Disclosure variant="plain" label={t("查看未发送的草稿")}>
           {draft.quote && <p>{t("回复")} {plainMessageExcerpt(draft.quote.content)}</p>}

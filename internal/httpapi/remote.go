@@ -179,7 +179,7 @@ func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V]
 
 func chatSummary(c domain.DirectChat) remoteChat {
 	chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
-		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly}
+		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly || c.Handoff}
 	if b := c.Branch; b != nil {
 		chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
 	}

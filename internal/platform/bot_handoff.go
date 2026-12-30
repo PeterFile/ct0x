@@ -1,0 +1,290 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
+)
+
+var handoffAddress = regexp.MustCompile(`^(?:请)?(?:发给|发消息给|交给|转交给|委托)\s*@?([^：:\r\n]{1,120})[：:]\s*(.+)$`)
+var handoffMessage = regexp.MustCompile(`^(?:请)?给\s*@?([^：:\r\n]{1,120})(?:发送消息|发消息|发条消息)\s*[：:]\s*(.+)$`)
+var handoffMention = regexp.MustCompile(`^@([^\s：:]+)(?:[：:]|\s+)\s*(.+)$`)
+var staleHandoff = domain.Problem{Code: domain.PreconditionFailed, Message: "交接对象、权限或执行配置已变化，请重新发起交接"}
+
+func directContactRule(text string) domain.BotContactMode {
+	if strings.ContainsAny(text, "\n\r") {
+		return ""
+	}
+	text = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(text), " ", ""))
+	text = strings.TrimRight(text, "。！!.")
+	text = strings.TrimPrefix(text, "请")
+	if rest, ok := strings.CutPrefix(text, "记住"); ok {
+		text = strings.TrimLeft(rest, "，,：:")
+	}
+	text = strings.ReplaceAll(text, "其它", "其他")
+	text = strings.ReplaceAll(text, ",", "，")
+	switch text {
+	case "askmebeforecontactingotherbots", "不要私下联系其他bot，先问我", "联系其他bot前先问我", "私下联系其他bot前先问我", "联系其他bot前先征得我的同意":
+		return domain.ContactAsk
+	case "donotcontactotherbots", "不要私下联系其他bot", "不要联系其他bot", "禁止联系其他bot", "禁止私下联系其他bot":
+		return domain.ContactDeny
+	case "allowcontactingotherbots", "允许联系其他bot", "允许私下联系其他bot", "可以私下联系其他bot":
+		return domain.ContactAllow
+	}
+	return ""
+}
+
+func (s *Service) BotMessaging(ctx context.Context) (domain.BotMessaging, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.BotMessaging, error) {
+		rule, err := r.BotContactRule("")
+		return domain.BotMessaging{Enabled: rule.Mode == domain.ContactAllow, Version: rule.Version}, err
+	})
+}
+
+func (s *Service) SetBotMessaging(ctx context.Context, in domain.BotMessagingInput, m domain.Mutation) (domain.BotMessaging, error) {
+	if remote.DeviceID(ctx) != "" {
+		return domain.BotMessaging{}, domain.Forbidden
+	}
+	if in.Enabled == nil || in.Version < 0 {
+		return domain.BotMessaging{}, domain.Invalid
+	}
+	return mutate(ctx, s, "set_bot_messaging", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.BotMessaging, error) {
+		current, err := tx.BotContactRule("")
+		if err != nil {
+			return domain.BotMessaging{}, err
+		}
+		if current.Version != in.Version {
+			return domain.BotMessaging{}, domain.Problem{Code: domain.Conflict, Message: "Bot 互发消息设置已变化，请刷新后重试"}
+		}
+		next := domain.BotContactRule{Mode: domain.ContactDeny, Version: current.Version + 1}
+		if *in.Enabled {
+			next.Mode = domain.ContactAllow
+		}
+		if err := tx.SetBotContactRule("", next); err != nil {
+			return domain.BotMessaging{}, err
+		}
+		emit(events, domain.EventBot, domain.Scope{}, "workspace")
+		return domain.BotMessaging{Enabled: *in.Enabled, Version: next.Version}, nil
+	})
+}
+
+func handoffNotice(tx domain.Transaction, events *[]domain.Event, chat domain.DirectChat, text string) error {
+	msg := quotedMessage(domain.Scope{ProjectID: chat.ProjectID}, domain.Platform, domain.SourcePlatform, text, domain.Message{})
+	msg.DirectChatID = chat.ID
+	if _, err := tx.InsertDirectMessage(msg); err != nil {
+		return err
+	}
+	emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
+	return nil
+}
+
+func setContactRule(tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, mode domain.BotContactMode) error {
+	current, err := tx.BotContactRule(c.BotID)
+	if err != nil {
+		return err
+	}
+	if mode != current.Mode {
+		if err := tx.SetBotContactRule(c.BotID, domain.BotContactRule{Mode: mode, Version: current.Version + 1}); err != nil {
+			return err
+		}
+	}
+	var text string
+	switch mode {
+	case domain.ContactAsk:
+		text = "已记住，" + c.BotName + " 联系其他 Bot 前会先问你"
+	case domain.ContactDeny:
+		text = "已记住，" + c.BotName + " 不会再私下联系其他 Bot"
+	case domain.ContactAllow:
+		text = "已允许 " + c.BotName + " 按你的指令联系其他 Bot"
+	}
+	return handoffNotice(tx, events, c, text)
+}
+
+func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat,
+	in domain.DirectMessageInput, source domain.Message) (bool, error) {
+	if !in.LocalInput || remote.DeviceID(ctx) != "" || c.Branch != nil || c.Handoff || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 {
+		return false, nil
+	}
+	text := strings.TrimSpace(source.Content)
+	if mode := directContactRule(text); mode != "" {
+		return true, setContactRule(tx, events, c, mode)
+	}
+	parts := handoffAddress.FindStringSubmatch(text)
+	if parts == nil {
+		parts = handoffMessage.FindStringSubmatch(text)
+	}
+	if parts == nil {
+		parts = handoffMention.FindStringSubmatch(text)
+	}
+	if parts == nil {
+		return false, nil
+	}
+	name, content := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
+	if content == "" || domain.RedactInlineSecrets(content) != content || chatFileLink.MatchString(content) {
+		return true, domain.Problem{Code: domain.Invalid, Message: "请填写交接内容，不要包含密钥或附件链接"}
+	}
+	recipient, err := tx.HandoffRecipient(name)
+	if errors.Is(err, domain.NotFound) {
+		return true, domain.Problem{Code: domain.NotFound, Message: "没有找到这个 Bot，请核对名称"}
+	}
+	if err != nil {
+		return true, err
+	}
+	if c.BotID == recipient.ID || recipient.WorkspaceID != c.WorkspaceID {
+		return true, domain.Problem{Code: domain.Invalid, Message: "请选择工作区内的另一个 Bot"}
+	}
+	h := domain.BotHandoff{SourceChatID: c.ID, SenderID: c.BotID, State: domain.HandoffPending,
+		HandoffPreview: domain.HandoffPreview{ID: source.ID, RecipientID: recipient.ID, RecipientName: recipient.Name, Content: content}}
+	return true, s.proposeHandoff(ctx, tx, events, c, h)
+}
+
+func (s *Service) proposeHandoff(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, h domain.BotHandoff) error {
+	delivery, rule, grant, err := s.handoffTarget(ctx, tx, c, h)
+	if err != nil {
+		return err
+	}
+	h.Grant = grant
+	if err := tx.InsertBotHandoff(h); err != nil {
+		return err
+	}
+	if rule == domain.ContactAsk {
+		return handoffNotice(tx, events, c, "等待你确认是否发给 "+h.RecipientName)
+	}
+	return enqueueHandoff(tx, events, c, delivery, h)
+}
+
+func (s *Service) DecideHandoff(ctx context.Context, chat, id domain.ID, input domain.HandoffDecision, m domain.Mutation) (domain.HandoffReceipt, error) {
+	if remote.DeviceID(ctx) != "" {
+		return domain.HandoffReceipt{}, domain.Forbidden
+	}
+	if id == "" || (input.Action != "confirm" && input.Action != "dismiss") {
+		return domain.HandoffReceipt{}, domain.Invalid
+	}
+	var source domain.DirectChat
+	return guardedMutation(ctx, s, "decide_bot_handoff", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		source, err = s.directChat(tx, chat)
+		if err != nil {
+			return err
+		}
+		_, err = tx.BotHandoff(chat, id)
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.HandoffReceipt, error) {
+		var result domain.HandoffReceipt
+		h, err := tx.BotHandoff(chat, id)
+		if err != nil {
+			return result, err
+		}
+		if h.State != domain.HandoffPending {
+			return result, domain.Problem{Code: domain.Conflict, Message: "这次交接已经处理"}
+		}
+		if input.Action == "dismiss" {
+			h.State = domain.HandoffDismissed
+			if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
+				return result, err
+			}
+			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, "已取消发给 "+h.RecipientName+" 的消息")
+		}
+		delivery, mode, grant, err := s.handoffTarget(ctx, tx, source, h)
+		if err != nil {
+			return result, err
+		}
+		if grant != h.Grant || mode != domain.ContactAsk {
+			return result, staleHandoff
+		}
+		return domain.HandoffReceipt{ID: id, State: domain.HandoffSent}, enqueueHandoff(tx, events, source, delivery, h)
+	})
+}
+
+func (s *Service) handoffTarget(ctx context.Context, tx domain.Transaction, source domain.DirectChat, h domain.BotHandoff) (domain.DirectChat, domain.BotContactMode, string, error) {
+	in := domain.DirectChatInput{BotID: h.RecipientID, ProjectID: source.ProjectID, Title: "交接 · " + source.BotName + " → " + h.RecipientName}
+	target, err := s.newDirectTarget(tx, in)
+	if err != nil {
+		return domain.DirectChat{}, "", "", err
+	}
+	delivery := newDirectChat(in, target)
+	a, err := s.admitDirectMessage(ctx, tx, delivery, newID(), false)
+	if err != nil {
+		return domain.DirectChat{}, "", "", err
+	}
+	delivery.Handoff = true
+	mode, grant, err := handoffGrant(tx, source, h, *a)
+	return delivery, mode, grant, err
+}
+
+type contactRules struct {
+	Workspace domain.BotContactRule
+	Sender    domain.BotContactRule
+}
+
+func readContactRules(r domain.Reader, bot domain.ID) (contactRules, error) {
+	workspace, err := r.BotContactRule("")
+	if err != nil {
+		return contactRules{}, err
+	}
+	sender, err := r.BotContactRule(bot)
+	return contactRules{Workspace: workspace, Sender: sender}, err
+}
+
+func (p contactRules) mode() domain.BotContactMode {
+	if p.Workspace.Mode != domain.ContactAllow {
+		return domain.ContactDeny
+	}
+	return p.Sender.Mode
+}
+
+func handoffGrant(r domain.Reader, source domain.DirectChat, h domain.BotHandoff, a directAdmission) (domain.BotContactMode, string, error) {
+	if source.ID != h.SourceChatID || source.BotID != h.SenderID || source.BotID == h.RecipientID || source.WorkspaceID != a.bot.WorkspaceID ||
+		source.ProjectID != a.project.ID || source.NodeID != a.node.ID || h.RecipientID != a.bot.ID || h.RecipientName != a.bot.Name ||
+		source.Branch != nil || source.ReadOnly || source.Handoff {
+		return "", "", staleHandoff
+	}
+	rules, err := readContactRules(r, h.SenderID)
+	if err != nil {
+		return "", "", err
+	}
+	if rules.Workspace.Mode != domain.ContactAllow {
+		return "", "", domain.Problem{Code: domain.Forbidden, Message: "工作区已关闭 Bot 间互发消息"}
+	}
+	if rules.mode() != domain.ContactAllow && rules.mode() != domain.ContactAsk {
+		return "", "", domain.Problem{Code: domain.Forbidden, Message: "你已禁止这个 Bot 私下联系其他 Bot"}
+	}
+	sender, err := r.Bot(h.SenderID)
+	if err != nil {
+		return "", "", err
+	}
+	budget, err := r.BudgetConfig()
+	if err != nil {
+		return "", "", err
+	}
+	return rules.mode(), routeIdentity([]any{h.SourceChatID, h.ID, h.SenderID, h.RecipientID, h.Content, source.NodeID,
+		source.ProjectID, a.project.RootResourceKey, sender.UpdatedAt, a.bot.UpdatedAt, a.route, a.status.Selection(),
+		a.status.Capabilities, a.status.Connection.ConnectionEvidence, rules, budget.Revision}), nil
+}
+
+func enqueueHandoff(tx domain.Transaction, events *[]domain.Event, source, delivery domain.DirectChat, h domain.BotHandoff) error {
+	if err := tx.InsertDirectChat(delivery); err != nil {
+		return err
+	}
+	if err := handoffNotice(tx, events, delivery, "来自 "+source.BotName+" 私聊的交接"); err != nil {
+		return err
+	}
+	input := quotedMessage(domain.Scope{ProjectID: source.ProjectID}, domain.Platform, domain.SourcePlatform, h.Content, domain.Message{})
+	input.DirectChatID = delivery.ID
+	input, err := tx.InsertDirectMessage(input)
+	if err != nil {
+		return err
+	}
+	h.State, h.DeliveryChatID, h.TurnID = domain.HandoffSent, delivery.ID, newID()
+	if err := tx.EnqueueDirectTurn(h.TurnID, input); err != nil {
+		return err
+	}
+	if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
+		return err
+	}
+	return handoffNotice(tx, events, source, "已发消息给 "+h.RecipientName)
+}

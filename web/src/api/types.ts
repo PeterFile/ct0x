@@ -219,6 +219,7 @@ export interface ChatBranch {
 }
 
 export interface DirectChat extends DirectChatInput {
+  handoff?: boolean;
   id: ID;
   branch?: ChatBranch;
   bot_name: string;
@@ -233,7 +234,25 @@ export interface DirectChat extends DirectChatInput {
   last_message_id?: ID;
 }
 
+export interface BotMessagingSettings {
+  enabled: boolean;
+  version: number;
+}
+
+export interface HandoffPreview {
+  id: ID;
+  recipient_id: ID;
+  recipient_name: string;
+  content: string;
+}
+
+export interface HandoffReceipt {
+  id: ID;
+  state: "sent" | "dismissed";
+}
+
 export interface DirectActivity {
+  handoffs?: HandoffPreview[];
   turn_id?: ID;
   message_id?: ID;
   state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
@@ -1498,6 +1517,9 @@ export type REST = {
   "POST /api/v1/schedules/{schedule}/runs": Command<{ version: number }, import("./schedules").ScheduleRun>;
   "GET /api/v1/schedule-failures": Query<PageQuery & { state?: "open" | "archived" }, Page<import("./schedules").ScheduleFailure>>;
   "POST /api/v1/schedule-failures/{run}/archive": Command<Record<string, never>, import("./schedules").ScheduleFailure>;
+  "GET /api/v1/me/bot-messaging": Response<BotMessagingSettings>;
+  "PUT /api/v1/me/bot-messaging": Command<BotMessagingSettings, BotMessagingSettings>;
+  "POST /api/v1/direct-chats/{chat}/handoffs/{handoff}": Command<{ action: "confirm" | "dismiss" }, HandoffReceipt>;
   "GET /api/v1/direct-chats": Paged<DirectChat>;
   "POST /api/v1/direct-chats": Command<DirectChatInput, DirectChat>;
   "POST /api/v1/direct-chats/branches": Command<BranchInput, DirectChat>;

@@ -14,6 +14,7 @@ import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
 import type { PreviewReference } from "./MessageContent";
 import { StreamingMessage } from "./StreamingMessage";
+import { HandoffApproval } from "./BotHandoffs";
 
 const statuses = {
   queued: "排队中", starting: "正在启动", running: "生成中", succeeded: "已结束",
@@ -112,8 +113,10 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   const published = (state === "failed" || state === "aborted") && publishedId &&
     messages.some(message => message.id === publishedId && message.source_kind === "platform");
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
-  if (!visible || !error && !confirmed && !showRun) return null;
+  if (!visible || !error && !confirmed && !showRun && !data?.handoffs?.length) return null;
   return <section className="live-activity" aria-label={t("当前运行")}>
+    {data?.handoffs?.map(item => <HandoffApproval key={item.id} chat={chat.id} item={item}
+      fresh={fresh && !error} refresh={() => { poll(); refresh(); }} />)}
     {confirmed && <Toast compact className="history-state" items={[{
       id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
     }]} onDismiss={() => setConfirmed("")} />}

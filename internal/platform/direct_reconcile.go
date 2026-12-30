@@ -11,7 +11,11 @@ func recordDirectFailure(tx domain.Transaction, t *domain.DirectTurn) error {
 	if err != nil {
 		return err
 	}
-	if source.SenderID != domain.LocalUser || source.SourceKind != domain.SourceUser || source.Sequence != t.ContextThrough || source.Scope != t.Scope {
+	if source.SourceKind == domain.SourcePlatform {
+		if err := handoffTask(tx, *t, source); err != nil {
+			return err
+		}
+	} else if source.SenderID != domain.LocalUser || source.SourceKind != domain.SourceUser || source.Sequence != t.ContextThrough || source.Scope != t.Scope {
 		return domain.PreconditionFailed
 	}
 	message := quotedMessage(t.Scope, domain.Platform, domain.SourcePlatform, t.Reason, source)
@@ -38,7 +42,10 @@ func saveDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.D
 		}
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-	return updateDirectOutcome(tx, t)
+	if err := updateDirectOutcome(tx, t); err != nil {
+		return err
+	}
+	return returnHandoff(tx, events, t)
 }
 
 func updateDirectOutcome(tx domain.Transaction, t domain.DirectTurn) error {
@@ -89,7 +96,7 @@ func (s *Service) ReconcileDirectChat(ctx context.Context, id domain.ID, in doma
 	var chat domain.DirectChat
 	prior, err := view(ctx, s, func(r domain.Reader) (domain.DirectTurn, error) {
 		var err error
-		chat, err = s.directChat(r, id)
+		chat, err = s.activeDirectChat(r, id)
 		if err != nil {
 			return domain.DirectTurn{}, err
 		}
@@ -129,6 +136,9 @@ func (s *Service) ReconcileDirectChat(ctx context.Context, id domain.ID, in doma
 			return result, err
 		}
 		if err := finishScheduledDirect(tx, t); err != nil {
+			return result, err
+		}
+		if err := returnHandoff(tx, events, t); err != nil {
 			return result, err
 		}
 		next := domain.DirectSession{ID: newID(), Generation: max(t.Generation, c.Session.Generation) + 1, Sandboxed: c.Session.Sandboxed}

@@ -43,8 +43,9 @@ export function AppShell({
   const searchComposing = useRef(false);
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) ||
+    item.id === "messaging" && "Bot 间互发消息".toLowerCase().includes(term) ||
     item.id === "remote" && "局域网配对设备扫码".includes(term) || item.id === "reconcile" && "执行对账".includes(term) || item.id === "skills" && "全局技能库".includes(term));
-  const workspace = entries.filter(item => ["schedules", "profiles", "usage", "skills", "providers", "accounts", "remote"].includes(item.id));
+  const workspace = entries.filter(item => ["schedules", "profiles", "usage", "skills", "providers", "accounts", "remote", "messaging"].includes(item.id));
   const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? "工作区";
 

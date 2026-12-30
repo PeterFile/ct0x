@@ -84,6 +84,10 @@ func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain
 		return a, domain.Problem{Code: domain.Conflict, Message: "当前账号不可用或额度不足，请核对账号状态或等待额度重置"}
 	}
 	a.status, a.route, a.boot = status, route, gatedLaunchBootPrefix+s.nodeLaunchBootID(a.node)
+	if c.Handoff {
+		err = authorizeDelivery(r, c, turn, a)
+		return a, err
+	}
 	if c.Branch != nil && c.Branch.Worktree != nil {
 		err = s.admitBranchWorktree(ctx, r, c, &a)
 	}
@@ -156,7 +160,7 @@ func (s *Service) claimDirect(ctx context.Context, id domain.ID) (job directJob,
 		if t.State != domain.DirectQueued {
 			return domain.Conflict
 		}
-		c, err := s.directChat(tx, t.ChatID)
+		c, err := s.activeDirectChat(tx, t.ChatID)
 		if err != nil {
 			if !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Forbidden) {
 				return err
@@ -223,7 +227,7 @@ func (j directJob) current(r domain.Reader) (domain.DirectTurn, error) {
 }
 
 func (s *Service) currentDirectAdmission(ctx context.Context, r domain.Reader, j directJob) (directAdmission, error) {
-	c, err := s.directChat(r, j.chat.ID)
+	c, err := s.activeDirectChat(r, j.chat.ID)
 	if err != nil {
 		return directAdmission{}, err
 	}

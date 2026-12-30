@@ -400,7 +400,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     const chatDraft = chatDrafts.has(path);
     const taskDraft = !!channel && hasTaskDraft?.(path);
     const archived = !!(project?.archived_at || channel?.archived_at);
-    const description = [chat?.bot_name, chat?.project_name || (view !== "projects" && project?.name), chat?.read_only && t("只读"),
+    const description = [chat?.bot_name, chat?.project_name || (view !== "projects" && project?.name), (chat?.read_only || chat?.handoff) && t("只读"),
       archived && t("已归档"), unread && t("{0} 条未读", unread), count && t("{0} 项待决", count), chatDraft && t("聊天草稿"), taskDraft && t("任务草稿")].filter(Boolean).join(t("，"));
     const selected = channel ? projectId === channel.project_id && channelId === channel.id : direct?.current === chat.id;
     const child = channel && selected ? currentSubarea : undefined;
@@ -429,7 +429,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
           <span className="tree-title">{name}</span>
           {archived && <Icon name="archive" size={13} />}
           {chat?.branch && <small>{t("分支")}</small>}
-          {chat?.read_only && <small>{t("只读")}</small>}
+          {(chat?.read_only || chat?.handoff) && <small>{t("只读")}</small>}
           {(chatDraft || taskDraft) && <small className="channel-draft">{t("草稿")}</small>}
           {unread > 0 && <small className="inbox-unread">{t("未读 {0}", unread)}</small>}
           {count > 0 && <small className="notification-count">{t("待答 {0}", count)}</small>}

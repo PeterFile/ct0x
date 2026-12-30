@@ -25,6 +25,7 @@ INSERT INTO bot_primary_chats(bot_id,owner_id,chat_id)
 		SELECT c.id FROM direct_chats c
 		WHERE c.workspace_id=b.workspace_id AND c.owner_id='user' AND c.bot_id=b.id
 			AND NOT EXISTS(SELECT 1 FROM direct_branches br WHERE br.chat_id=c.id)
+			AND NOT EXISTS(SELECT 1 FROM bot_handoffs h WHERE h.delivery_chat_id=c.id)
 		ORDER BY c.created_at,c.id LIMIT 1)
 	WHERE NOT EXISTS(SELECT 1 FROM bot_primary_chats a WHERE a.bot_id=b.id AND a.owner_id='user')
 	ON CONFLICT(bot_id,owner_id) DO NOTHING;

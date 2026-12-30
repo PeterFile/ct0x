@@ -54,6 +54,7 @@ type BranchMessage struct {
 }
 
 type DirectChat struct {
+	Handoff bool `json:"handoff,omitempty"`
 	DirectChatInput
 	Branch               *ChatBranch     `json:"branch,omitempty"`
 	ParentGeneration     int64           `json:"-"`
@@ -85,6 +86,7 @@ type DirectSession struct {
 }
 
 type DirectMessageInput struct {
+	LocalInput       bool   `json:"-"`
 	Content          string `json:"content"`
 	ReplyToMessageID ID     `json:"reply_to_message_id,omitempty"`
 	AttachmentIDs    []ID   `json:"attachment_ids,omitempty"`
@@ -105,11 +107,12 @@ type DirectReconcileResult struct {
 }
 
 type DirectActivity struct {
-	MessageID ID       `json:"message_id,omitempty"`
-	TurnID    ID       `json:"turn_id,omitempty"`
-	State     RunState `json:"state,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	Handoffs  []HandoffPreview `json:"handoffs,omitempty"`
+	MessageID ID               `json:"message_id,omitempty"`
+	TurnID    ID               `json:"turn_id,omitempty"`
+	State     RunState         `json:"state,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
 }
 
 const DirectQueued RunState = "queued"
@@ -123,6 +126,7 @@ type DirectTurn struct {
 }
 
 type DirectChatService interface {
+	BotHandoffService
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
@@ -138,6 +142,7 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	BotHandoffReader
 	DirectDecision(ID) (Decision, error)
 	DirectDecisions(ID, PageQuery) (Page[Decision], error)
 	DirectProtectedPaths(ExecutionNodeID) ([]string, error)
@@ -157,6 +162,7 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	BotHandoffTransaction
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error
 	RecordDirectReply(Decision, NativeReplyState) error

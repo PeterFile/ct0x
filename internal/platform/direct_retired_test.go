@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -133,7 +134,7 @@ func TestDirectChatRetainsReadOnlyProjectHistory(t *testing.T) {
 	if !read.ReadOnly || read.Unread != 0 || read.ThroughMessageID != done.MessageID {
 		t.Fatal("只读历史不能更新阅读位置")
 	}
-	if activity, err := f.s.DirectActivity(f.ctx, bound.ID); err != nil || activity != (domain.DirectActivity{}) {
+	if activity, err := f.s.DirectActivity(f.ctx, bound.ID); err != nil || !reflect.DeepEqual(activity, domain.DirectActivity{}) {
 		t.Fatal("只读历史仍显示运行", err)
 	}
 	if code := libraryRequest(t, api, "GET", url, "", "", nil).Code; code != 403 {

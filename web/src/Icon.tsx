@@ -115,6 +115,7 @@ const icons = {
   schedules: Clock,
   bots: Brain,
   profiles: Contact,
+  messaging: MessagesSquare,
   copy: Copy,
   cpu: Cpu,
   crown: Crown,

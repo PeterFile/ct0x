@@ -115,6 +115,14 @@ func (s *Service) readableDirectChat(r domain.Reader, id domain.ID) (domain.Dire
 }
 
 func (s *Service) directChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
+	c, err := s.activeDirectChat(r, id)
+	if err == nil && c.Handoff {
+		return domain.DirectChat{}, domain.Problem{Code: domain.Forbidden, Message: "交接会话仅供核对，请在原私聊继续"}
+	}
+	return c, err
+}
+
+func (s *Service) activeDirectChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
 	c, err := s.readableDirectChat(r, id)
 	if err == nil && c.ReadOnly {
 		return domain.DirectChat{}, domain.Problem{Code: domain.Forbidden, Message: "关联项目已永久删除，此私聊仅能查看历史消息，不能发送或访问附件"}
@@ -126,7 +134,7 @@ func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op strin
 	var c domain.DirectChat
 	return guardedMutation(ctx, s, op, domain.LocalUser, id, m, func(tx domain.Transaction) error {
 		var err error
-		c, err = s.directChat(tx, id)
+		c, err = s.activeDirectChat(tx, id)
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
 		return change(tx, events, c)
@@ -277,6 +285,10 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 	if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
 		return out, err
 	}
+	if handled, err := s.directHandoffCommand(ctx, tx, events, c, in, msg); handled {
+		out.Message = msg
+		return out, err
+	}
 	if admission == nil {
 		admission, err = s.admitDirectMessage(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
 		if err != nil {
@@ -305,7 +317,11 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 		if err != nil || c.ReadOnly {
 			return domain.DirectActivity{}, err
 		}
-		return r.DirectActivity(id)
+		a, err := r.DirectActivity(id)
+		if err == nil && !c.Handoff {
+			a.Handoffs, err = r.PendingHandoffs(id)
+		}
+		return a, err
 	})
 	if err == nil && (a.State == domain.RunStarting || a.State == domain.RunRunning) {
 		if stream, ok := s.directStreams.Load(a.TurnID); ok {
