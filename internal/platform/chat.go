@@ -19,7 +19,12 @@ func validMessageInput(in domain.MessageInput) bool {
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
 	prompt := s.messagePublicationPrompt(ctx, scope, in)
-	sent, err := mutateScope(ctx, s, messageRouteOperation, domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+	sent, err := s.mutateMessage(ctx, scope, in.TeamHostID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+		if in.TeamHostID != "" {
+			if err := checkTeamRecipients(tx, scope, in.RecipientMemberIDs); err != nil {
+				return domain.MessageResult{}, err
+			}
+		}
 		if err := bindGroupAddresses(tx, scope, &in); err != nil {
 			return domain.MessageResult{}, err
 		}

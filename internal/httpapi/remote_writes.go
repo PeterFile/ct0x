@@ -10,6 +10,7 @@ import (
 )
 
 type remoteMessageResult struct {
+	TeamHostID       domain.ExecutionNodeID            `json:"team_host_id,omitempty"`
 	Message          remoteMessage                     `json:"message"`
 	Deliveries       []domain.Delivery                 `json:"deliveries"`
 	DeliveryOutcomes []domain.RecipientDeliveryOutcome `json:"delivery_outcomes,omitempty"`
@@ -71,6 +72,21 @@ func remoteInputAllowed(q request, body any) bool {
 		return in.TeamHostID == remoteTeamHost(q.ctx) && in.Model == nil && in.Worktree == nil
 	case domain.DirectMessageInput:
 		return remoteMessageAllowed(in.Content, in.AttachmentIDs)
+	case domain.TeamGroupInput:
+		host := remoteTeamHost(q.ctx)
+		if host == "" || len(in.Bots) < domain.MinBotGroupMembers || len(in.Bots) > domain.MaxBotGroupMembers {
+			return false
+		}
+		for _, ref := range in.Bots {
+			if ref.TeamHostID != host {
+				return false
+			}
+		}
+		return true
+	case domain.TeamBotRef:
+		return in.TeamHostID != "" && in.TeamHostID == remoteTeamHost(q.ctx)
+	case remoteChannelMessage:
+		return (in.TeamHostID == "" || in.TeamHostID == remoteTeamHost(q.ctx)) && remoteInputAllowed(q, in.MessageInput)
 	case domain.MessageInput:
 		return len(in.References) == 0 && in.SteerTurnID == "" && in.QueueTurnID == "" &&
 			!publication.Message(q.scope, in).Requested() && remoteMessageAllowed(in.Content, in.AttachmentIDs)
@@ -134,9 +150,10 @@ func remoteWrites(s domain.Service) []Route {
 			result, err := s.SendDirectMessage(q.ctx, q.id("chat"), in, m)
 			return visibleResult(result), err
 		}),
-		remoteChange(http.MethodPost, messagesPath, http.StatusCreated, func(q request, in domain.MessageInput, m domain.Mutation) (remoteMessageResult, error) {
-			result, err := s.SendMessage(q.ctx, q.scope, in, m)
-			return visibleResult(result), err
+		remoteChange(http.MethodPost, messagesPath, http.StatusCreated, func(q request, in remoteChannelMessage, m domain.Mutation) (remoteMessageResult, error) {
+			in.MessageInput.TeamHostID = in.TeamHostID
+			result, err := s.SendMessage(q.ctx, q.scope, in.MessageInput, m)
+			return visibleChannelResult(q, result), err
 		}),
 		remoteChange(http.MethodPost, channelPath+"/tasks", http.StatusCreated, func(q request, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
 			task, err := s.CreateTask(q.ctx, q.scope, in, m)

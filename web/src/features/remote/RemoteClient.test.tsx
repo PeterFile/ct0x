@@ -2,6 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "../../i18n";
 import { stubDialogMethods } from "../../test/dialog";
+import { readLocal, writeLocal } from "../../api/client";
+import { draftStorageKey } from "../chat/draft";
+import { useChatUploads } from "../chat/uploads";
+import { RemoteComposer } from "./RemoteComposer";
 import { RemoteClient } from "./RemoteClient";
 
 stubDialogMethods();
@@ -14,7 +18,7 @@ const path = "/api/v1/direct-chats/b";
 const original = { project_id: "", sender_id: "bot", source_kind: "agent_chat", created_at: "2026-12-25T15:25:00Z", id: "m", direct_chat_id: "b", sequence: 1, content: "原会话消息", inherited_author: "小林" };
 const page = (items: unknown[]) => ({ items, next_cursor: "" });
 
-type Team = { id?: string; directory?: string; reference?: string; primary?: string };
+type Team = { groups?: boolean; id?: string; directory?: string; reference?: string; primary?: string };
 
 function fixture(initial: object = selected, workspace = false, legacy = false, team?: Team) {
   const state = { status: initial, deny: false, archived: false, readOnly: false, pinned: true, lost: false, final: false };
@@ -70,12 +74,15 @@ function fixture(initial: object = selected, workspace = false, legacy = false, 
     switch (url) {
       case "/api/v1/remote-access": return legacy ? new Response(null, { status: 404 }) : Response.json({
         workspace, team_workspace: team ? true : undefined, team_host_id: workspace ? team?.id : undefined,
+        team_groups: team?.groups, team_name: team?.groups ? "协作组" : undefined,
       });
       case "/api/v1/me/inbox": return Response.json([]);
       case "/api/v1/projects/p/channels/c/members?limit=100": return Response.json(page([{ id: "a", name: "小林", status: "active" }]));
       case "/api/v1/conversations": return Response.json({
         team_host_id: team?.directory ?? team?.id,
-        bots: [{ id: "bot", name: "小林", team_host_id: team?.reference ?? team?.id, primary_chat_id: team?.primary }],
+        bots: team?.groups ? Array.from({ length: 7 }, (_, i) => ({
+          id: "bot-" + i, name: "成员" + i, team_host_id: team.id, public_role: "核对资料",
+        })) : [{ id: "bot", name: "小林", team_host_id: team?.reference ?? team?.id, primary_chat_id: team?.primary }],
         items: [...chats.map(chat => ({ direct_chat_id: chat.id })), { channel }, { direct_chat_id: "b", pinned: state.pinned }] });
       case "/api/v1/projects?limit=100": return Response.json(page([{ id: "p", name: "项目甲", archived_at: state.archived ? original.created_at : undefined }]));
       case "/api/v1/direct-chats?limit=100": return Response.json(page([...chats, {
@@ -361,6 +368,7 @@ async function connected(team?: Team) {
 it("团队目录按主机绑定旧主会话与分支，断线清空选择并保留写入来源", async () => {
   const { fetch, streams } = await connected({ id: "team-a", primary: "main" });
   expect(screen.getByText("团队专用主机")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "新建团队群聊" })).toBeNull();
   expect(screen.getByText(/获准设备共享整个工作区/)).toHaveTextContent("私聊记录");
   fireEvent.click(screen.getByText("校对"));
   fireEvent.click(await screen.findByLabelText("从此消息创建分支"));
@@ -681,4 +689,59 @@ it("频道发送回执迟到时不会覆盖事件已同步的处理结果，其�
   } finally {
     focused.mockRestore();
   }
+});
+
+it("团队主机按 2 至 6 位选择建群，失联后清空群名和 Bot 选择", async () => {
+  const { streams, calls } = await connected({ id: "team-a", groups: true });
+  const create = screen.getByRole("button", { name: "新建团队群聊" });
+  fireEvent.click(create);
+  const picker = within(await screen.findByRole("dialog", { name: "新建团队群聊" }));
+  expect(picker.getByText("协作组 · 家里的主机")).toBeVisible();
+  fireEvent.change(picker.getByLabelText("群聊名称"), { target: { value: "选题会" } });
+  const submit = picker.getByRole("button", { name: "创建群聊" });
+  const choices = picker.getAllByRole("button", { name: /核对资料/ });
+  fireEvent.click(choices[0]);
+  expect(submit).toBeDisabled();
+  for (const next of choices.slice(1, 6)) {
+    fireEvent.click(next);
+    expect(submit).toBeEnabled();
+  }
+  expect(choices[6]).toBeDisabled();
+  act(() => streams[0].onerror?.());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(create).toBeDisabled();
+  fireEvent(window, new Event("online"));
+  expect(streams.at(-1)).not.toBe(streams[0]);
+  act(() => streams.at(-1)?.onopen?.());
+  await waitFor(() => expect(create).toBeEnabled());
+  fireEvent.click(create);
+  const reset = within(await screen.findByRole("dialog", { name: "新建团队群聊" }));
+  expect(reset.getByLabelText("群聊名称")).toHaveValue("");
+  expect(reset.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+  expect(calls).not.toContain("/api/v1/bot-groups");
+});
+
+it("回复时点名的收件人离开群聊，必须重新选择才能完成，不能静默改投引用人", async () => {
+  const path = "/api/v1/projects/p/channels/c";
+  const key = draftStorageKey(path, "team");
+  const original = { team_host_id: "team", content: "核对", recipients: [], quote: { id: "m", sender_id: "B", content: "选题" } };
+  writeLocal(key, original);
+  function Chat({ ids }: { ids: string[] }) {
+    const names = new Map(ids.map(id => [id, { shared: false, name: id, label: id, recipient: id, active: true }]));
+    return <RemoteComposer path={path} teamHostID="team" online writes={[]} names={names} uploads={useChatUploads()} sent={vi.fn()} preview={vi.fn()} />;
+  }
+  const view = render(<Chat ids={["A", "B", "C"]} />);
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
+  const picker = within(await screen.findByRole("dialog", { name: "选择收件人" }));
+  fireEvent.click(picker.getByRole("button", { name: "A" }));
+  view.rerender(<Chat ids={["B", "C"]} />);
+  expect(picker.getByRole("alert")).toHaveTextContent("收件人已离开群聊");
+  const done = picker.getByRole("button", { name: "完成选择" });
+  expect(done).toBeDisabled();
+  fireEvent.click(done);
+  expect(readLocal(key, null)).toEqual(original);
+  fireEvent.click(picker.getByRole("button", { name: "重新选择" }));
+  fireEvent.click(picker.getByRole("button", { name: "C" }));
+  fireEvent.click(done);
+  expect(readLocal(key, null)).toEqual({ ...original, recipients: ["C"] });
 });

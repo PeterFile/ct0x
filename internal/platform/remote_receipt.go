@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 func (s *Service) ReadReceipt(ctx context.Context, q domain.ReceiptQuery, m domain.Mutation) (json.RawMessage, error) {
+	if (q.Operation == "create_team_group" || q.Operation == "add_team_member" || q.TeamHostID != "") && (remote.DeviceID(ctx) == "" || !remote.WorkspaceAccess(ctx)) {
+		return nil, domain.Forbidden
+	}
 	op, id := q.Operation, q.TargetID
 	switch q.Operation {
-	case messageRouteOperation, "create_task", "start_terminal":
+	case messageRouteOperation, "create_task", "start_terminal", "add_team_member":
 		id = q.ChannelID
 	case "start_attempt", "pause_task", "resume_task", "cancel_task", "cancel_terminal", "reconcile_terminal":
 		if q.TargetID == "" {
@@ -22,7 +26,7 @@ func (s *Service) ReadReceipt(ctx context.Context, q domain.ReceiptQuery, m doma
 		if id == "" {
 			id = q.ChannelID
 		}
-	case "create_chat_branch":
+	case "create_chat_branch", "create_team_group":
 		id = "workspace"
 	case "mark_inbox_read":
 		id = domain.LocalUser
@@ -51,6 +55,10 @@ func (s *Service) ReadReceipt(ctx context.Context, q domain.ReceiptQuery, m doma
 
 func (s *Service) checkReceipt(r domain.Reader, q domain.ReceiptQuery, result json.RawMessage) error {
 	switch q.Operation {
+	case "create_team_group", "add_team_member":
+		return s.checkTeamGroupReceipt(r, q.TeamHostID, q.Scope, result)
+	case messageRouteOperation:
+		return s.remoteMessageScope(r, q.Scope, q.TeamHostID)
 	case "set_conversation_pin", "read_direct_chat":
 		if q.TargetID == "" {
 			return requireActiveScope(r, q.Scope)

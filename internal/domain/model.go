@@ -69,6 +69,24 @@ const (
 	MaxBotGroupMembers = 6
 )
 
+type TeamBotRef struct {
+	TeamHostID ExecutionNodeID `json:"team_host_id"`
+	BotID      ID              `json:"bot_id"`
+	Name       string          `json:"name"`
+	PublicRole string          `json:"public_role,omitempty"`
+}
+
+type TeamGroupInput struct {
+	GroupName string       `json:"group_name"`
+	Bots      []TeamBotRef `json:"bots"`
+}
+
+type TeamGroupReceipt struct {
+	Scope
+	TeamGroupInput
+	MemberID ID `json:"member_id,omitempty"`
+}
+
 type QuickChannelInput struct {
 	BotGroup  bool   `json:"bot_group,omitempty"`
 	GroupName string `json:"group_name,omitempty"`
@@ -279,6 +297,7 @@ type MessageReference struct {
 }
 
 type MessageInput struct {
+	TeamHostID    ExecutionNodeID    `json:"-"`
 	References    []MessageReference `json:"references,omitempty"`
 	SubareaID     ID                 `json:"subarea_id,omitempty"`
 	AttachmentIDs []ID               `json:"attachment_ids,omitempty"`
