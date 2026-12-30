@@ -26,9 +26,12 @@ trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 browser resize 1440 900
 browser run-code "async page => { const [project, channel, task, evidence, state, conflictPath, conflictText] = $args;"'
-  for (const label of [project, channel]) {
-    await page.getByRole("button", { name: label, exact: true }).click();
-  }
+  const tree = page.getByRole("navigation", { name: "项目与频道", exact: true });
+  await tree.getByRole("button", { name: "项目", exact: true }).click();
+  const group = tree.getByRole("region", { name: project, exact: true });
+  const toggle = group.getByRole("button", { name: project, exact: true });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await group.getByRole("button", { name: channel, exact: true }).click();
   const tools = page.getByRole("navigation", { name: "频道工具" });
   await tools.waitFor();
   await tools.getByRole("button", { name: "频道侧栏", exact: true }).click();

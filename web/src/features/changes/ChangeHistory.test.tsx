@@ -141,6 +141,37 @@ describe("extractDiffPreview", () => {
   });
 });
 
+it("主动查看项目历史后按来源跳转，权限变化清除已打开的差异，聊天定位仍能返回文件", async () => {
+  vi.stubGlobal("EventSource", MockEventSource);
+  const record = { ...sharedRun, channel_id: "docs", channel_name: "文档", task_title: "核对账单",
+    files: [{ ...sharedRun.files[0], binary: true }] };
+  const history = vi.fn().mockResolvedValueOnce({ items: [record, { ...record, project_id: "other", member_name: "越界" }] })
+    .mockResolvedValue({ items: [] });
+  const request = vi.fn(async (path: string) => path.includes("/workspace-changes") ? settledWorkspace : history(path));
+  const context = panel(request as ApiRequest);
+  const { rerender } = render(<ProjectChanges context={context} />);
+  await screen.findByText("feat/checkout");
+  expect(history).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "历史记录" }));
+  const list = within(screen.getByRole("region", { name: "项目变更记录" }));
+  expect(await list.findByText("#文档 核对账单")).toBeVisible();
+  expect(history).toHaveBeenCalledExactlyOnceWith("/api/v1/projects/p/changes?limit=10");
+  expect(list.getAllByRole("article")).toHaveLength(1);
+  fireEvent.click(list.getByRole("button", { name: "定位成员消息" }));
+  expect(context.onMessageJump).toHaveBeenLastCalledWith({ project_id: "p", channel_id: "docs", message_id: "r" });
+  fireEvent.click(list.getByRole("button", { name: "定位触发消息" }));
+  expect(context.onMessageJump).toHaveBeenLastCalledWith({ project_id: "p", channel_id: "docs", message_id: "t" });
+  fireEvent.click(list.getByRole("button", { name: /1 个文件有变更/ }));
+  await screen.findByRole("dialog", { name: "本次变更" });
+  rerender(<ProjectChanges context={{ ...context, changesAccessRevision: 2 }} />);
+  expect(await screen.findByText("本页暂无可见的文件变更")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("#文档 核对账单")).toBeNull();
+  rerender(<ProjectChanges context={{ ...context, changesAccessRevision: 2,
+    focusedChange: { run: sharedRun, file: sharedRun.files[0], ticket: 1 } }} />);
+  expect(await screen.findByText("正在查看聊天历史轮次的变更")).toBeVisible();
+});
+
 describe("ProjectChanges (LiveChangesPanel)", () => {
   it("renders already-completed git branch changes immediately without entrance animations, excluding reverted files from totals", async () => {
     vi.stubGlobal("EventSource", MockEventSource);

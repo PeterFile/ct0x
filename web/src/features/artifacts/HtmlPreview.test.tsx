@@ -78,7 +78,7 @@ it("大页面不会预取依赖或启动脚本，正文大小有误时拒绝运�
   const source = fixture("unknown", 3);
   source.version.size = 5 << 20;
   render(<HtmlPreview {...source} onAnnotate={vi.fn()} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("超过 4 MiB");
+  expect(await screen.findByRole("alert")).toHaveTextContent("超过 4 MiB，请下载原文件查看");
   expect(get).not.toHaveBeenCalled();
   const damaged = fixture("broken", 4);
   damaged.version.size++;

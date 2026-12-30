@@ -12,6 +12,11 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByRole("button", { name: /请修改文件并发布结果/ }).click();
+  const changed = timeline.getByRole("region", { name: "变更文件，共 5 个", exact: true });
+  const toggle = changed.getByRole("button", { name: "变更文件 5 +3 −2", exact: true });
+  await toggle.click();
+  await changed.getByRole("button", { name: /note\.txt.*\+2.*−1/ }).waitFor();
+  await changed.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
   const summary = timeline.getByRole("button", { name: /5 个文件有变更/ });
   await summary.waitFor();
   const overview = await summary.innerText();
@@ -56,7 +61,7 @@ async page => {
   await page.locator('input[type="file"]').setInputFiles(names.map(name => ({
     name, mimeType: "text/plain", buffer: Buffer.from("待核对"),
   })));
-  const attachments = page.getByRole("list", { name: "随消息发送的附件" });
+  const attachments = page.getByRole("list", { name: "聊天框文件与附件", exact: true });
   const checkDraft = async () => {
     for (const name of names) await attachments.getByRole("button", { name, exact: true }).waitFor();
     if (await input.inputValue() !== draft || await attachments.getByRole("button", { name: /^移除附件 .+/ }).count() !== 2) {
@@ -126,6 +131,7 @@ async page => {
   }
   await checkDraft();
   await page.reload();
+  await toggle.press("Enter");
   await traceButton.waitFor();
   if (await answer.getByLabel("回复步骤").getByLabel(/工具操作/).count()) throw new Error("重载后成功步骤仍在消息中展开");
   await checkDraft();

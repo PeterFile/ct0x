@@ -1,0 +1,136 @@
+.discussion-feed[data-direct] {
+  --reading-width: 63.5rem;
+  --reading-edge: clamp(14px, 5.6cqi, 64px);
+  --action-space: 98px;
+  --bubble-width: min(37rem, 100% - var(--action-space));
+}
+
+.discussion-feed[data-direct] .message-stream {
+  --leading-chat: 1.5;
+  font-size: 1rem;
+}
+
+.discussion-feed[data-direct] .message-date:not(.unread) {
+  justify-content: center;
+  margin-top: 20px;
+  font-size: var(--text-compact);
+  line-height: 20px;
+  font-weight: var(--weight-normal);
+  letter-spacing: normal;
+}
+.discussion-feed[data-direct] .message-date:first-child { margin-top: 0; }
+.discussion-feed[data-direct] .message-date:not(.unread)::before,
+.discussion-feed[data-direct] .message-date:not(.unread)::after { content: none; }
+
+.discussion-feed[data-direct] .message[data-outgoing] {
+  grid-template-columns: fit-content(var(--bubble-width)) minmax(0, 1fr);
+  column-gap: var(--space-1);
+  margin: 17px 0 0;
+  padding: 0;
+}
+.discussion-feed[data-direct] .message[data-grouped="true"] { margin-top: 4px; }
+.discussion-feed[data-direct] :is(.message-date, .message[data-system]) + .message,
+.discussion-feed[data-direct] .message[data-system] { margin-top: 20px; }
+.discussion-feed[data-direct] .message:not([data-located="true"], [data-replying="true"]) {
+  background: transparent;
+}
+.discussion-feed[data-direct] .message[data-outgoing="true"] {
+  grid-template-columns: minmax(0, 1fr) fit-content(var(--bubble-width));
+}
+.discussion-feed[data-direct] .message[data-outgoing="true"] > .message-body {
+  grid-area: 2 / 2;
+}
+.discussion-feed[data-direct] .message:has(> .message-body > .decision-card) {
+  grid-template-columns: var(--bubble-width) minmax(0, 1fr);
+}
+.discussion-feed[data-direct] .question-card .question-form {
+  max-width: none;
+  padding: clamp(10px, 2.8cqi, var(--space-4));
+  border: var(--border-rule);
+  border-radius: var(--radius-modal);
+  font-size: var(--text-body);
+}
+.discussion-feed[data-direct] .message[data-grouped]:not([data-outgoing="true"]) > .message-body {
+  padding-inline-end: 0;
+}
+.discussion-feed[data-direct] .message > .message-quote { grid-column: 1 / -1; }
+
+.discussion-feed[data-direct] .message:not([data-system]) > .message-body > .chat-markdown,
+.discussion-feed[data-direct] .live-run > div > .chat-markdown {
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 13.5px;
+  border-radius: var(--radius-surface);
+  corner-shape: round;
+  background: var(--color-raised);
+  color: var(--color-heading);
+  font-size: 1rem;
+  letter-spacing: var(--tracking-meta);
+}
+.discussion-feed[data-direct] .message[data-outgoing="true"] > .message-body > .chat-markdown {
+  --color-heading: var(--color-direct-text);
+  padding-block: 8px;
+  background: var(--color-direct-outgoing);
+}
+.discussion-feed[data-direct] .message[data-outgoing="false"][data-grouped="true"] > .message-body > .chat-markdown {
+  border-start-start-radius: var(--radius-sm);
+}
+.discussion-feed[data-direct] .message[data-outgoing="false"]:has(+ .message[data-grouped="true"]) > .message-body > .chat-markdown {
+  border-end-start-radius: var(--radius-sm);
+}
+.discussion-feed[data-direct] .message[data-system] { grid-template-columns: minmax(0, 1fr); }
+.discussion-feed[data-direct] .message[data-system] > :is(.message-body, .message-quote) {
+  justify-self: center;
+  max-width: min(37rem, 100% - 2 * var(--action-space));
+  text-align: center;
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+}
+.discussion-feed[data-direct] .message[data-system] .chat-markdown { line-height: 20px; }
+
+.discussion-feed[data-direct] .message[data-outgoing] > .message-actions:not(:has([role=status], [role=alert], .reply-progress)) {
+  grid-area: 2 / 2;
+  justify-self: start;
+  position: static;
+  align-self: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.discussion-feed[data-direct] .message:is([data-outgoing="true"], [data-system]) > .message-actions:not(:has([role=status], [role=alert])) {
+  grid-area: 2 / 1;
+  justify-self: end;
+}
+.discussion-feed[data-direct] .message[data-system] > .message-actions:not(:has([role=status], [role=alert], .reply-progress)) {
+  position: absolute;
+  inset-inline-end: 0;
+}
+.discussion-feed[data-direct] .message > .message-actions:has([role=status], [role=alert], .reply-progress) { grid-column: 1 / -1; }
+
+.discussion-feed[data-direct] .live-run {
+  margin: 16px 0 0;
+  padding: 0;
+  max-width: var(--bubble-width);
+  background: transparent;
+}
+.direct-step {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: -4px;
+  color: var(--color-muted);
+}
+.direct-step small { font-size: var(--text-body); }
+.direct-step .avatar-art[data-shape] { transform: scale(1.25); }
+.chat-markdown + .direct-step { margin-top: 8px; }
+
+@container chat (width < 46rem) {
+  .discussion-feed[data-direct] { --action-space: 44px; }
+  .discussion-feed[data-direct] .message-actions > .icon-button:not(.message-menu-trigger) { display: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .discussion-feed[data-direct] { --action-space: 44px; }
+  .discussion-feed[data-direct] .message-actions > .icon-button:not(.message-menu-trigger) { display: none; }
+}

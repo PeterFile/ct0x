@@ -23,7 +23,7 @@ export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite> & { vie
 
 export function changedMemory(draft: MemoryDraft) {
   const original = draft.candidate ?? draft.original;
-  return !!draft.invalidDate || draft.content !== (original?.content ?? "") ||
+  return !!draft.invalidDate || !!draft.private !== !!draft.original?.private || draft.content !== (original?.content ?? "") ||
     draft.project_id !== original?.project_id || draft.channel_id !== original?.channel_id ||
     draft.expires_at !== draft.original?.expires_at;
 }
