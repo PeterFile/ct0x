@@ -437,6 +437,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		input.Responsibility, input.SkillIDs = prepared.role, prepared.skillIDs
+		if expected.BotID != "" {
+			input.WorkspaceBots, err = workspaceBots(tx, expected.BotID, input.Pending[0].Content)
+			if err != nil {
+				return err
+			}
+			req.SystemPrompt += botRosterPrompt
+		}
 		if len(prepared.references) > 0 {
 			input.BotReferences = prepared.references
 			req.SystemPrompt += botReferencePrompt

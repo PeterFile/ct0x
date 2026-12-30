@@ -152,6 +152,8 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   expect(screen.getByLabelText("名称")).toHaveFocus();
   expect(screen.getAllByRole("alert")).toHaveLength(3);
   type("名称", " 复核 ");
+  expect(screen.getByLabelText("公开职责")).toHaveAccessibleDescription(/其他 Bot 可按公开职责分工/);
+  type("公开职责", " 复核报告 ");
   type("角色", " 核对资料 ");
   type("技能", "sql， review");
   fireEvent.click(screen.getByRole("radio", { name: "星星" }));
@@ -172,7 +174,7 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   expect(keys[0]).toBeTruthy();
   expect(keys[0]).toEqual(keys[1]);
   expect(calls[0].body).toEqual(calls[1].body);
-  expect(JSON.parse(String(calls[0].body))).toEqual({ name: "复核", role: "核对资料", provider_id: "test",
+  expect(JSON.parse(String(calls[0].body))).toEqual({ name: "复核", role: "核对资料", public_role: "复核报告", provider_id: "test",
     avatar: bot.avatar, skills: ["sql", "review"], model: "", thinking_level: "" });
   expect(pendingWrites()).toHaveLength(0);
   expect(localStorage.getItem("aw:v1:avatar:reviewer")).toBeNull();
@@ -208,6 +210,18 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
   expect(writes).toEqual([{ name: "预设复核", role: bot.role, provider_id: "test", template_profile_id: "s1",
     avatar: expect.objectContaining({ shape: expect.any(String), tint: expect.any(String) }),
     model: "", thinking_level: "", skills: [] }]);
+});
+
+it("清空公开职责不会改动私有角色，旧职责的回执保留待确认", async () => {
+  const original = { ...bot, public_role: "整理月报" };
+  vi.stubGlobal("fetch", async (url: string) => url.startsWith(path + "?") ? page([original]) : Response.json(original));
+  const { save } = open({ kind: "edit", id: bot.id });
+  expect(await screen.findByLabelText("公开职责")).toHaveValue("整理月报");
+  type("公开职责", "");
+  click("保存更改");
+  expect(await screen.findByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(pendingWrites()[0].body).toMatchObject({ public_role: "", role: bot.role });
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("读取失败后可重试、翻页查找并编辑 Bot，拒绝错误回执，原请求保留到确认", async () => {

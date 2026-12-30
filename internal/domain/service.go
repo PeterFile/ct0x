@@ -172,6 +172,7 @@ type Service interface {
 	Bots(context.Context, PageQuery) (Page[Bot], error)
 	Bot(context.Context, ID) (Bot, error)
 	SaveBot(context.Context, ID, BotInput, Mutation) (Bot, error)
+	SetPrimaryBot(context.Context, ID, Mutation) (Bot, error)
 	BotDocument(context.Context, ID, BotDocumentKind) (BotDocument, error)
 	BotDocumentVersions(context.Context, ID, BotDocumentKind, PageQuery) (Page[BotDocument], error)
 	SaveBotDocument(context.Context, ID, BotDocumentKind, BotDocumentInput, Mutation) (BotDocument, error)

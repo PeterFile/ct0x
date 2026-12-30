@@ -388,3 +388,30 @@ func TestDeliveryOutcomesDoNotDisplaceUserInput(t *testing.T) {
 		t.Fatal("route outcomes must remain on the original receipt and outside the provider prompt")
 	}
 }
+
+func TestWorkspaceRosterUsesOnlySpareBudget(t *testing.T) {
+	in := Input{Scope: scope, Responsibility: "核对", MaxBytes: 64 << 10, Pending: []domain.Message{message(2, "谁负责建模")},
+		BotReferences: []BotReference{{Kind: domain.UserDocument, Content: "先说结论"}}}
+	for _, after := range []int64{0, 1} {
+		in.AfterSequence, in.MaxBytes, in.WorkspaceBots = after, 64<<10, nil
+		base, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 100 {
+			in.WorkspaceBots = append(in.WorkspaceBots, domain.BotRosterEntry{
+				ID: domain.ID(fmt.Sprintf("bot-%d", i)), Name: "绘图", Role: strings.Repeat("<日期>", 20), Self: i == 0, Primary: i == 1,
+			})
+		}
+		raw, err := Build(in)
+		var got packet
+		if err != nil || json.Unmarshal(raw, &got) != nil || len(raw) > len(base)+(8<<10) ||
+			len(got.WorkspaceBots) < 2 || !got.WorkspaceBots[0].Self || !got.WorkspaceBots[1].Primary {
+			t.Fatalf("花名册超过预算或丢失自己和主 Bot，after=%d err=%v", after, err)
+		}
+		in.MaxBytes = len(base)
+		if raw, err := Build(in); err != nil || !bytes.Equal(raw, base) {
+			t.Fatalf("花名册挤掉了消息或偏好，after=%d err=%v", after, err)
+		}
+	}
+}

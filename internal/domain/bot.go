@@ -23,6 +23,7 @@ type BotInput struct {
 	Name              string     `json:"name"`
 	Avatar            BotAvatar  `json:"avatar"`
 	Role              string     `json:"role"`
+	PublicRole        *string    `json:"public_role,omitempty"`
 	ProviderID        string     `json:"provider_id"`
 	Model             *string    `json:"model,omitempty"`
 	ThinkingLevel     *string    `json:"thinking_level,omitempty"`
@@ -32,13 +33,23 @@ type BotInput struct {
 
 type BotDefaults struct {
 	BotModel
-	Avatar BotAvatar  `json:"avatar"`
-	Role   string     `json:"role"`
-	Skills []string   `json:"skills,omitempty"`
-	Tools  []ToolName `json:"tools,omitempty"`
+	Avatar     BotAvatar  `json:"avatar"`
+	Role       string     `json:"role"`
+	PublicRole string     `json:"public_role,omitempty"`
+	Skills     []string   `json:"skills,omitempty"`
+	Tools      []ToolName `json:"tools,omitempty"`
+}
+
+type BotRosterEntry struct {
+	ID      ID     `json:"id"`
+	Name    string `json:"name"`
+	Role    string `json:"role,omitempty"`
+	Primary bool   `json:"primary"`
+	Self    bool   `json:"self,omitempty"`
 }
 
 type Bot struct {
+	Primary           bool   `json:"primary"`
 	ID                ID     `json:"id"`
 	WorkspaceID       ID     `json:"workspace_id"`
 	TemplateProfileID ID     `json:"template_profile_id,omitempty"`

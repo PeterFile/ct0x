@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Channel, Project } from "../../api/types";
+import { pendingWrites } from "../../api/client";
+import { writeDetails } from "./writeDetails";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { summarizeInbox } from "../inbox/inboxData";
 import type { ComponentProps, ReactElement } from "react";
@@ -34,15 +36,64 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function botTree() {
+function botTree(primary = false) {
   const direct = { chats: [], open: vi.fn(), refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(),
     botRevision: 0, projectRevision: 0, providerRevision: 0 };
   const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn(), onBotTarget: vi.fn() };
-  const conversations = { bots: [{ id: "round", name: "小圆", avatar: { shape: "cloud", tint: "blue" } }], items: [{ channel: channels[0], pinned: false }] };
+  const conversations = { bots: [{ id: "round", name: "小圆", primary, avatar: { shape: "cloud", tint: "blue" } }], items: [{ channel: channels[0], pinned: false }] };
   const tree = (botVisit = 0, leaveBot?: (action: () => void) => void) => <Tree {...actions} direct={direct}
     projects={projects} conversations={conversations} quickCreate={<button>新建</button>} botVisit={botVisit} leaveBot={leaveBot} />;
   return { tree, ...actions, direct };
 }
+
+it("只在确认工作区没有 Bot 后引导创建首个主 Bot", () => {
+  const { onChannel, onProject, onMutation, onDeleted, onBotTarget } = botTree();
+  const actions = { onChannel, onProject, onMutation, onDeleted, onBotTarget };
+  const start = () => screen.queryByRole("button", { name: "创建第一个 Bot" });
+  const { rerender } = render(<Tree {...actions} projects={projects} />);
+  expect(start()).toBeNull();
+  rerender(<ProjectTree {...actions} projects={projects} conversationError="网络中断" />);
+  expect(start()).toBeNull();
+  rerender(<ProjectTree {...actions} projects={projects} />);
+  expect(start()).toHaveAccessibleDescription("它会成为工作区的主 Bot");
+  fireEvent.click(start()!);
+  expect(onBotTarget).toHaveBeenCalledWith({ kind: "new" });
+  fireEvent.click(screen.getByRole("button", { name: "Bot" }));
+  expect(start()).toBeVisible();
+});
+
+it("更换主 Bot 等待目录刷新，不打开私聊或提前移动星标", async () => {
+  const { tree, onMutation, direct } = botTree();
+  const send = vi.fn(async () => Response.json({ workspace_id: "w1", id: "round", primary: true }));
+  vi.stubGlobal("fetch", send);
+  const { rerender } = render(tree(1));
+  const row = screen.getByRole("button", { name: "小圆" });
+  expect(screen.queryByRole("button", { name: "创建第一个 Bot" })).toBeNull();
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为主 Bot" }));
+  await waitFor(() => expect(onMutation).toHaveBeenCalledWith("bot"));
+  expect(send).toHaveBeenCalledWith("/api/v1/bots/round/primary", expect.objectContaining({ method: "PUT" }));
+  expect(row).not.toHaveAccessibleDescription("主 Bot");
+  rerender(botTree(true).tree(1));
+  expect(row).toHaveAccessibleDescription("主 Bot");
+  fireEvent.contextMenu(row);
+  expect(screen.getByRole("menuitem", { name: "主 Bot" })).toBeDisabled();
+  expect(direct.open).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("切换主 Bot 收到其他 Bot 的回执时保留待核对写入", async () => {
+  const { tree, onMutation } = botTree();
+  vi.stubGlobal("fetch", async () => Response.json({ workspace_id: "w1", id: "other", primary: true }));
+  render(tree(1));
+  fireEvent.click(screen.getByRole("button", { name: "管理 小圆" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为主 Bot" }));
+  await screen.findByText(/主 Bot 回执与原请求不符/);
+  expect(onMutation).not.toHaveBeenCalled();
+  const writes = pendingWrites();
+  expect(writes).toHaveLength(1);
+  expect(writeDetails(writes[0], {})).toMatchObject({ action: "设为主 Bot", summary: "Bot round" });
+});
 
 it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通刷新保持会话选择", () => {
   const { tree, onBotTarget } = botTree();

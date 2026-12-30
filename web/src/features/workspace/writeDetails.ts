@@ -163,6 +163,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
       blocked = t("关联项目已永久删除，此私聊已只读。");
       warning = "";
     } else if (segments[1] && !chat || projectId && (!project || project.archived_at)) unavailable = t("暂时无法核对原私聊或项目，请重新读取后重试。");
+  } else if (kind === "bots" && last === "primary") {
+    action = "设为主 Bot";
+    summary = "Bot " + decode(segments[1]);
   } else if (kind === "bots") {
     action = write.method === "POST" ? "新建 Bot" : "编辑 Bot";
     if (write.method === "PUT") warning = t("已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。");

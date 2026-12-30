@@ -152,7 +152,7 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(inspectionSchema); err != nil {
 		return nil, storeError("初始化主动建议失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
-	if _, err := writeDB.Exec(botSchema); err != nil {
+	if _, err := writeDB.Exec(botSchema + primaryBotSchema); err != nil {
 		return nil, storeError("初始化工作区 Bot 失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
 	if _, err := writeDB.Exec(directChatSchema + directQuestionSchema + chatBranchSchema); err != nil {

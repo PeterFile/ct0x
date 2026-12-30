@@ -363,3 +363,147 @@ func TestBotPreservesArchivedMembersUntilRestore(t *testing.T) {
 	archive(true, false, "restore-project-2")
 	check("最终名称")
 }
+
+func TestWorkspacePrimaryBot(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	create := func(name string) domain.Bot {
+		t.Helper()
+		input := domain.BotInput{Name: name, Role: "核对", ProviderID: "test"}
+		return libraryResponse[domain.Bot](t, libraryRequest(t, api, "POST", "/api/v1/bots", name, "", input), 201)
+	}
+	first, second := create("周报"), create("安全")
+	if !first.Primary || second.Primary {
+		t.Fatalf("应自动选定首个 Bot，收到 %+v 和 %+v", first, second)
+	}
+	chat := f.directChat(t, first.ID, "", "主会话")
+	path := func(id domain.ID) string { return "/api/v1/bots/" + string(id) + "/primary" }
+	for _, check := range []struct {
+		id     domain.ID
+		token  string
+		status int
+	}{{second.ID, "agent", 403}, {"missing", "", 404}} {
+		response := libraryRequest(t, api, "PUT", path(check.id), "denied", check.token, struct{}{})
+		if response.Code != check.status {
+			t.Fatalf("请求状态 %d，期望 %d", response.Code, check.status)
+		}
+	}
+	choose := func(id domain.ID, request string) {
+		t.Helper()
+		result := libraryResponse[domain.Bot](t, libraryRequest(t, api, "PUT", path(id), request, "", struct{}{}), 200)
+		if !result.Primary || result.ID != id {
+			t.Fatalf("设置主 Bot 的回执有误 %+v", result)
+		}
+	}
+	choose(second.ID, "switch")
+	choose(first.ID, "restore")
+	choose(second.ID, "switch")
+	current := libraryResponse[domain.Conversations](t, libraryRequest(t, api, "GET", "/api/v1/conversations", "", "", nil), 200)
+	if len(current.Bots) != 2 || current.Bots[0].ID != first.ID || !current.Bots[0].Primary ||
+		current.Bots[1].Primary || current.Bots[0].PrimaryChatID != chat.ID || current.Bots[1].PrimaryChatID != "" {
+		t.Fatalf("旧回执覆盖主 Bot 或改动了主会话 %+v", current.Bots)
+	}
+}
+
+func TestBotRosterAcrossConversations(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	leader := f.documentBot(t, "总管")
+	summary := "核对数字"
+	peer, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "数据同事", Role: "内部处理习惯 secret=not-for-the-team",
+		PublicRole: &summary, ProviderID: "test", Skills: []string{"hidden-skill"}}, key("peer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.saveDocument(t, peer.ID, f.readDocument(t, peer.ID, domain.SoulDocument), "保密偏好", "private")
+	f.directSend(t, f.directChat(t, peer.ID, "", "专属会话").ID, "未公开的对话")
+	if req := nextRun(t, f.p); !strings.Contains(req.Prompt, "内部处理习惯") {
+		t.Fatal("Bot 本人没有收到自己的角色配置")
+	}
+	chat := f.directChat(t, leader, "", "分工")
+	check := func(text string, primary domain.ID, name, role string) {
+		t.Helper()
+		f.directSend(t, chat.ID, text)
+		req := nextRun(t, f.p)
+		var prompt struct {
+			Roster []domain.BotRosterEntry `json:"workspace_bots"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil || len(prompt.Roster) != 2 {
+			t.Fatalf("私聊没有收到当前 Bot 名册 %v %d", err, len(prompt.Roster))
+		}
+		self, other := prompt.Roster[0], prompt.Roster[1]
+		if self.ID != leader || !self.Self || self.Primary != (primary == leader) || other.ID != peer.ID || other.Name != name ||
+			other.Self || other.Primary != (primary == peer.ID) || other.Role != role {
+			t.Fatal("私聊收到的 Bot 身份和职责不符")
+		}
+		for _, hidden := range []string{"内部处理习惯", "not-for-the-team", "未公开的对话", "保密偏好", "hidden-skill"} {
+			if strings.Contains(req.Prompt+req.SystemPrompt, hidden) {
+				t.Fatal("花名册泄露了其他 Bot 的私有内容")
+			}
+		}
+		if strings.Contains(req.SystemPrompt, name) || req.MCPToken != "" {
+			t.Fatal("将花名册当作指令或扩大了私聊权限")
+		}
+	}
+	check("谁可以核对数字", leader, peer.Name, summary)
+	if _, err := f.s.SetPrimaryBot(f.ctx, peer.ID, key("promote")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SaveBot(f.ctx, peer.ID, domain.BotInput{Name: "统计同事", Role: peer.Role, ProviderID: peer.ProviderID}, key("rename")); err != nil {
+		t.Fatal(err)
+	}
+	check("现在谁负责协调", peer.ID, "统计同事", summary)
+	empty := ""
+	if _, err := f.s.SaveBot(f.ctx, peer.ID, domain.BotInput{Name: "统计同事", Role: peer.Role, ProviderID: peer.ProviderID, PublicRole: &empty}, key("clear")); err != nil {
+		t.Fatal(err)
+	}
+	check("再看一下名册", peer.ID, "统计同事", "")
+}
+
+func TestPublicBotRoleValidation(t *testing.T) {
+	f := newFixture(t)
+	summary := strings.Repeat("审", 80)
+	input := domain.BotInput{Name: "复核", Role: "仅使用本月数据", PublicRole: &summary, ProviderID: "test"}
+	bot, err := f.s.SaveBot(f.ctx, "", input, key("create"))
+	if err != nil || bot.PublicRole != summary || !bot.Primary {
+		t.Fatalf("未保存首个 Bot 及其公开职责 %+v %v", bot, err)
+	}
+	for _, bad := range []string{summary + "阅", "校对\n私人笔记", "password=private-example"} {
+		input.PublicRole = &bad
+		if _, err := f.s.SaveBot(f.ctx, bot.ID, input, key("invalid")); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("未拒绝无效公开职责 %v", err)
+		}
+	}
+	stored, err := f.s.Bot(f.ctx, bot.ID)
+	if err != nil || stored.PublicRole != summary || stored.Role != input.Role || !stored.Primary {
+		t.Fatal("无效写入改变了原有配置")
+	}
+}
+
+func TestBotRosterOnlyForBotMembers(t *testing.T) {
+	f := newFixture(t)
+	leader := f.documentBot(t, "总管")
+	peer := f.documentBot(t, "专员")
+	override := &domain.BotOverrides{Role: "只检查日期"}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{BotID: peer, BotOverrides: override}, key("join"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary := f.member(t, "其他成员", domain.Permanent)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	req := f.referenceTurn(t, member, "", "你知道谁是主 Bot 吗")
+	var prompt struct {
+		Role   string                  `json:"responsibility"`
+		Roster []domain.BotRosterEntry `json:"workspace_bots"`
+	}
+	if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil || len(prompt.Roster) != 2 ||
+		prompt.Role != override.Role || prompt.Roster[0].ID != peer || !prompt.Roster[0].Self || prompt.Roster[0].Role != "" ||
+		prompt.Roster[1].ID != leader || !prompt.Roster[1].Primary || prompt.Roster[1].Role != "" {
+		t.Fatalf("频道 Bot 身份、局部角色或主 Bot 有误 %+v %v", prompt.Roster, err)
+	}
+	other := f.referenceTurn(t, ordinary, "", "检查原文")
+	if strings.Contains(other.Prompt, "workspace_bots") || strings.Contains(other.Prompt, string(leader)) {
+		t.Fatal("普通成员收到了工作区 Bot 名册")
+	}
+}

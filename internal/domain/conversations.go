@@ -11,6 +11,7 @@ type Conversation struct {
 }
 
 type BotConversation struct {
+	Primary            bool      `json:"primary"`
 	ID                 ID        `json:"id"`
 	Name               string    `json:"name"`
 	Avatar             BotAvatar `json:"avatar"`

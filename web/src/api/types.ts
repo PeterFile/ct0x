@@ -148,9 +148,11 @@ export interface BotAvatar {
 
 export interface BotInput extends Omit<ProfileInput, "account_policy"> {
   avatar: BotAvatar;
+  public_role?: string;
 }
 
 export interface Bot extends BotInput {
+  primary?: boolean;
   id: ID;
   workspace_id: ID;
   template_profile_id?: ID;
@@ -167,6 +169,7 @@ export type ConversationItem = {
 );
 
 export interface BotConversation {
+  primary?: boolean;
   id: ID;
   name: string;
   avatar: BotAvatar;
