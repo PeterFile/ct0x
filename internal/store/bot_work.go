@@ -16,12 +16,16 @@ const botWorkSelect = `WITH work(id,created_at,state,title,project_name,task_tit
 	JOIN channel_labels c ON c.id=a.channel_id AND c.project_id=p.id AND c.archived_at IS NULL
 	JOIN wakeups w ON w.project_id=p.id AND w.channel_id=c.id AND w.member_id=a.id
 	JOIN deliveries d ON d.id=w.delivery_id AND d.recipient_member_id=a.id
-	JOIN messages m ON m.id=d.message_id AND m.channel_id=c.id AND m.project_id=p.id AND m.background=0
+	JOIN messages m ON m.id=d.message_id AND m.channel_id=c.id AND m.project_id=p.id
 	LEFT JOIN turns t ON t.wakeup_id=w.id AND t.member_id=a.id AND t.delivery_id=d.id
 	LEFT JOIN messages reply ON reply.id=t.reply_message_id AND t.state='succeeded' AND reply.sender_id=a.id
 		AND reply.channel_id=c.id AND reply.project_id=p.id AND reply.background=0 AND reply.source_kind='member'
+		AND reply.task_id IS t.task_id AND reply.subarea_id IS CASE
+			WHEN t.task_id IS NULL OR w.reason GLOB 'delegate_reply:?*' OR w.reason GLOB 'discussion_invitation:?*' THEN m.subarea_id
+			ELSE t.task_id END
 	LEFT JOIN tasks k ON k.id=w.task_id AND k.project_id=p.id AND k.channel_id=c.id
 	WHERE b.bot_id=? AND p.workspace_id=? AND (t.id IS NOT NULL OR w.state='pending')
+		AND (m.background=0 OR reply.id IS NOT NULL)
 ) SELECT * FROM work WHERE 1=1`
 
 func (r repository) BotWorkLog(id domain.ID, q domain.BotWorkQuery) (domain.Page[domain.BotWorkEntry], error) {
