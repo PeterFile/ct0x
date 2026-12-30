@@ -255,6 +255,7 @@ export const t = translator({
   "所属项目已归档，频道历史只读。请先在项目设置中恢复项目。": "The parent project is archived. Channel history is read-only. Restore the project in project settings first.",
   "{0}已归档，历史只读。恢复后可继续协作。": "{0} archived. History is read-only. Restore to resume collaboration.",
   "名称": "Name",
+  "添加简介": "Add a description",
   "简介": "Description",
   "恢复与删除": "Restore or delete",
   "归档与删除": "Archive or delete",

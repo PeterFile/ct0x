@@ -390,6 +390,7 @@ export const t = translator({
   "重复记忆 {0}": "Duplicate memory {0}",
   "过期记忆 {0}": "Expired memory {0}",
   "移出{0}": "Remove {0}",
+  "移出": "Remove",
   "保留记忆 {0}": "Keep memory {0}",
 
   "问题": "Problem",
