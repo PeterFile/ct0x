@@ -581,7 +581,12 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(await pane.findByRole("radio", { name: /只看工作日/ })).toBeVisible();
 
   const history = within(screen.getByRole("region", { name: "消息时间线" }));
-  expect(history.queryByRole("button", { name: "查看成员 林青 前端" })).toBeNull();
+  const authorName = history.getByRole("button", { name: "查看成员 林青 前端" });
+  fireEvent.click(authorName);
+  const authorMenu = screen.getByRole("menu", { name: "林青 前端" });
+  expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
+  fireEvent.keyDown(authorMenu, { key: "Escape" });
+  expect(authorName).toHaveFocus();
   fireEvent.click(history.getByRole("button", { name: "成员头像 林青 前端" }));
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
   openMemberMore("成员工作记录");
@@ -1247,7 +1252,18 @@ describe("原生工作台", () => {
     fireEvent.click(row.getByRole("button", { name: "重新安排" }));
     fireEvent.change(row.getByLabelText("重新安排给"), { target: { value: duplicate.id } });
     fireEvent.click(row.getByRole("button", { name: "确认安排" }));
-    await row.findByText("林青 后端 排队中");
+    const recipient = await row.findByRole("button", { name: "查看成员 林青 后端" });
+    const route = row.getByLabelText("消息路由状态");
+    expect(route).toBeVisible();
+    expect(route).toHaveAttribute("data-status", "resolved");
+    expect(route).toHaveAttribute("data-queue", "queued");
+    expect(route).toHaveTextContent(/^林青 后端 排队中$/);
+    expect(within(route).getByRole("button")).toBe(recipient);
+    expect(recipient).toHaveTextContent(/^林青 后端$/);
+    fireEvent.click(recipient);
+    const profile = screen.getByRole("menu", { name: "林青 后端" });
+    fireEvent.keyDown(profile, { key: "Escape" });
+    expect(recipient).toHaveFocus();
     expect(screen.getAllByText(original.content)).toHaveLength(1);
     expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages/${original.id}/reroute`, method: "POST", body: { recipient_member_ids: [duplicate.id] } });
   });

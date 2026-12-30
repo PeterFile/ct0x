@@ -165,6 +165,30 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   expect(await activity.findByText("已完成核对。")).toBeVisible();
 });
 
+it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回复的 Bot", async () => {
+  const { feeds, activities, writes } = setup([chat(a, "日常整理")]);
+  const notice = { ...message(a, "林青已添加例行任务"), source_kind: "platform" as const, sender_id: "platform" };
+  feeds.set(a, [notice]);
+  activities.set(a, { turn_id: "t", state: "running", phase: "responding",
+    text: "林青核对了 git://host/归档(@林青)/ref 和 `林青`。" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 日常整理" }));
+  const list = await screen.findByRole("region", { name: "消息时间线" });
+  const event = await within(list).findByRole("article", { name: "" });
+  expect(event).toHaveAccessibleDescription(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`);
+  expect(event).toHaveTextContent("林青已添加例行任务");
+  expect(within(event).getByRole("button", { name: "查看 Bot 林青" })).toHaveTextContent("林青");
+  const current = within(await within(list).findByRole("region", { name: "当前运行" }));
+  expect(current.getByRole("status")).toHaveTextContent("正在回复");
+  const links = current.getAllByRole("button", { name: "查看 Bot 林青" });
+  expect(links.map(link => link.textContent)).toEqual(["林青", ""]);
+  expect(links[1].querySelector("svg")).toBeVisible();
+  fireEvent.click(links[1]);
+  expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe(bot.id);
+  expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(writes).toEqual([]);
+});
+
 it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复用原题草稿，回执跳到原提问和原答复", async () => {
   const { feeds, questions, writes } = setup([chat(a, "校对"), chat(b, "校对")]);
   const first = "按哪个月汇总？";
@@ -538,6 +562,34 @@ it("列表刷新故障保留当前会话和草稿，来自错误私聊的历史�
   expect(await screen.findByText(/私聊读取失败/)).toBeVisible();
   expect(input()).toHaveValue("采访草稿");
   expect(screen.getByText("采访已确认")).toBeVisible();
+});
+
+it("频道切私聊后不沿用成员别名，继承和删除项目的消息不打开当前 Bot", async () => {
+  const chats = [chat(a, "个人")];
+  const { feeds, fetcher } = setup(chats, true);
+  const local = { id: "alias", name: "频道校对", bot_id: bot.id, project_id: project.id, channel_id: "c", status: "active" };
+  const content = "频道校对请林青确认";
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path.endsWith("/members")) return Promise.resolve(page([local]));
+    if (path.endsWith("/channels/c/messages")) return Promise.resolve(page([
+      { ...message(a, content), direct_chat_id: undefined, project_id: project.id, channel_id: "c", sender_id: local.id },
+    ]));
+    return fetcher(url, init);
+  });
+  feeds.set(a, [{ ...message(a, content), inherited_author: "频道校对" }, message(a, content, 2)]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "日常" }));
+  const links = () => Array.from(document.querySelectorAll(".message-history .chat-markdown button"), node => node.textContent);
+  await waitFor(() => expect(links()).toEqual(["频道校对", "林青"]));
+  fireEvent.click(button("私聊 个人"));
+  await waitFor(() => expect(links()).toEqual(["林青"]));
+  expect(document.querySelector("[data-message=m1] .chat-bot-link")).toBeNull();
+  chats[0] = { ...chats[0], read_only: true, project_name: project.name };
+  act(() => Events.projectChanged());
+  await screen.findByText(/关联项目已永久删除/);
+  expect(links()).toEqual([]);
+  expect(document.querySelector(".message-history .chat-bot-link")).toBeNull();
 });
 
 it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次返回恢复原频道", async () => {
