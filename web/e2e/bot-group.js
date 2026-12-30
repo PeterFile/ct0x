@@ -247,6 +247,11 @@ async page => {
     await existing.waitFor();
     if (await existing.isEnabled()) throw Error("已入群的 Bot 可以重复加入");
     await choices.getByRole("button", { name, exact: true }).click();
+    if (name === left.name) {
+      const config = by("dialog", "将 Bot 加入频道");
+      await config.getByRole("switch", { name: "覆盖角色", exact: true }).click();
+      await config.getByRole("textbox", { name: "频道角色", exact: true }).fill("复核");
+    }
     const member = await request(button("加入频道"), "/members");
     if (member.name !== name || !member.bot_id || member.id === ids[name]) throw Error("加入成员身份不符 " + name);
     joins.push(member);
@@ -310,6 +315,37 @@ async page => {
     return name;
   };
   await author(newReply, rejoined.name, false);
+  if (rejoined.role !== "复核" || rejoined.bot_overrides?.role !== "复核") throw Error("重入后未保留频道角色");
+  const draft = "待核对的频道草稿";
+  await message.fill(draft);
+  const row = timeline.locator('article[data-message="' + newReply.id + '"]');
+  const speaker = row.getByRole("button", { name: "成员头像 " + rejoined.name, exact: true });
+  await speaker.click();
+  const card = by("menu", rejoined.name);
+  const description = "成员 " + rejoined.id;
+  if (await card.getAttribute("aria-description") !== description ||
+      await card.locator(".profile-name-row strong").textContent() !== rejoined.name ||
+      await card.locator(".profile-role").textContent() !== "复核") throw Error("资料卡作者、原成员 ID 或角色详情有误");
+  const more = card.getByRole("menuitem", { name: "更多操作", exact: true });
+  await more.click();
+  const actions = by("menu", rejoined.name + "的更多操作");
+  if (await actions.getAttribute("aria-description") !== description) throw Error("更多操作没有指向原成员");
+  await actions.getByRole("menuitem", { name: "成员工作记录", exact: true }).waitFor();
+  await capture("group-author-menu", 1440);
+  await page.keyboard.press("Escape");
+  await actions.waitFor({ state: "hidden" });
+  if (!await more.evaluate(node => document.activeElement === node)) throw Error("更多操作关闭后未归还焦点");
+  await card.getByRole("menuitem", { name: "Agent 设置", exact: true }).click();
+  const edit = by("dialog", "编辑频道配置");
+  const role = edit.getByRole("textbox", { name: "频道角色", exact: true });
+  if (await role.inputValue() !== "复核" || !await edit.getByRole("switch", { name: "覆盖角色", exact: true }).isChecked()) {
+    throw Error("设置入口未打开重入后的频道配置");
+  }
+  await capture("group-author-settings", 1440);
+  await edit.getByRole("button", { name: "关闭", exact: true }).click();
+  await edit.waitFor({ state: "hidden" });
+  await row.locator(".member-avatar:focus").waitFor();
+  if (await message.inputValue() !== draft) throw Error("查看作者资料后频道草稿发生变化");
   const pastAuthor = await author(pastReply, left.name + "（已退出）", false);
   await pastAuthor.scrollIntoViewIfNeeded();
   await capture("group-past-author", 1440);

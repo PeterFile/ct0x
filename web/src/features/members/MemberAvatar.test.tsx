@@ -4,6 +4,7 @@ import type { Member } from "../../api/types";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { ActiveAvatar, MemberAvatar, MemberProfileTrigger } from "./MemberAvatar";
 import { MemberWork } from "./MemberWork";
+import { chatNames } from "../chat/authorNames";
 import { Avatar, MemberIdentities } from "../../Avatar";
 
 stubDialogMethods();
@@ -78,6 +79,39 @@ it("Bot 资料卡可用方向键选择文档，打开后关闭菜单并归还焦
   expect(onDocuments).toHaveBeenCalledExactlyOnceWith({ id: "bot-1", name: "小林" });
   expect(menu).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
+});
+
+it("同名 Bot 作者以短编号区分菜单和更多操作，打开工作记录仍使用原成员", () => {
+  const owner = { ...member, id: "writer-123456", bot_id: "writer", role: "复核" };
+  const peer = { ...member, id: "other-654321", bot_id: "other", role: "整理" };
+  const members = [owner, peer];
+  const onHistory = vi.fn();
+  const onEdit = vi.fn();
+  const author = chatNames(members).authors.get(owner.id);
+  render(<MemberIdentities members={members}><MemberWork value={{ ...work, onHistory, onEdit }}>
+    <MemberAvatar member={owner} author={author} onRecipient={vi.fn()} />
+  </MemberWork></MemberIdentities>);
+  const speaker = screen.getByRole("button", { name: "成员头像 小林 123456" });
+  expect(speaker).toHaveAccessibleDescription("成员 writer-123456");
+  fireEvent.click(speaker);
+  const profile = screen.getByRole("menu", { name: "小林 123456" });
+  expect(profile).toHaveAccessibleDescription("成员 writer-123456");
+  fireEvent.click(within(profile).getByRole("menuitem", { name: "更多操作" }));
+  expect(profile.querySelector(".profile-name-row")).toHaveTextContent(/^小林 123456$/);
+  expect(profile.querySelector(".profile-header")!.outerHTML).not.toContain("复核");
+  expect(profile.querySelector(".profile-role")).toHaveTextContent(/^复核$/);
+  expect(within(profile).getByText("复核")).toBeVisible();
+  const more = screen.getByRole("menu", { name: "小林 123456的更多操作" });
+  expect(more).toHaveAccessibleDescription("成员 writer-123456");
+  expect(more.outerHTML).not.toContain("复核");
+  fireEvent.click(within(more).getByRole("menuitem", { name: "成员工作记录" }));
+  expect(onHistory).toHaveBeenCalledExactlyOnceWith(owner);
+  expect(speaker).toHaveFocus();
+  fireEvent.click(speaker);
+  const reopened = screen.getByRole("menu", { name: "小林 123456" });
+  fireEvent.click(within(reopened).getByRole("menuitem", { name: "Agent 设置" }));
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith(owner.id);
+  expect(speaker).toHaveFocus();
 });
 
 it("同名者已由职责区分时只显示一次，待答读取失败不能当作没有待答", () => {

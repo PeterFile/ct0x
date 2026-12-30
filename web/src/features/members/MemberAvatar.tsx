@@ -212,7 +212,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
     {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} aria-description={author?.description} onKeyDown={event => {
       if (!inSubmenu(event.target)) handleMenuKey(event, close);
     }}>
-      <WorkMenu member={member} recipientTarget={recipientTarget || work?.recipientTarget} onRecipient={onRecipient} close={close} />
+      <WorkMenu member={member} author={author} recipientTarget={recipientTarget || work?.recipientTarget} onRecipient={onRecipient} close={close} />
     </div>, trigger.current?.closest("dialog[open]") ?? document.body)}
     {contextMenu && canMention && <ContextMenu
       anchor={trigger.current}
