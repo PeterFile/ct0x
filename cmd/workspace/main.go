@@ -29,13 +29,23 @@ import (
 const instanceLockName = "workspace.lock"
 
 func checkTeamDirectory(dir string) error {
+	team, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("检查团队数据目录失败：%w", err)
+	}
+	if root, err := os.UserConfigDir(); err == nil {
+		personal, err := os.Stat(filepath.Join(root, "agent-workspace"))
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("检查默认个人数据目录失败：%w", err)
+		}
+		if err == nil && os.SameFile(team, personal) {
+			return errDefaultTeamDirectory
+		}
+	}
 	if _, err := os.Lstat(filepath.Join(dir, "workspace.db")); !os.IsNotExist(err) {
 		return err
 	}
 	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("检查团队数据目录失败：%w", err)
 	}
@@ -68,11 +78,6 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("启动已取消：%w", err)
 	}
-	if cfg.teamWorkspace {
-		if err := checkTeamDirectory(cfg.dataDir); err != nil {
-			return err
-		}
-	}
 	providerDir := filepath.Join(cfg.dataDir, "providers")
 	adapter, err := provider.NewProductionRegistry(cfg.providerPaths, providerDir, os.Getenv("AW_PROVIDER_ADAPTERS"))
 	if err != nil {
@@ -80,6 +85,11 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	}
 	if err := os.MkdirAll(cfg.dataDir, 0700); err != nil {
 		return fmt.Errorf("创建数据目录失败：%w", err)
+	}
+	if cfg.teamWorkspace {
+		if err := checkTeamDirectory(cfg.dataDir); err != nil {
+			return err
+		}
 	}
 	lock, err := lockDataDir(cfg.dataDir)
 	if err != nil {
@@ -149,7 +159,11 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	if err := service.Start(ctx); err != nil {
 		return err
 	}
-	devices := remote.New(cfg.dataDir, business)
+	var teamHostID string
+	if cfg.teamWorkspace {
+		teamHostID = string(service.DefaultExecutionNode())
+	}
+	devices := remote.New(cfg.dataDir, business, teamHostID)
 	defer func() { err = errors.Join(err, devices.Close()) }()
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{
 		Remote:      devices,

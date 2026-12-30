@@ -1,0 +1,47 @@
+.artifact-html,
+.artifact-html-page,
+.artifact-html-pages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.artifact-html { container-type: inline-size; }
+.artifact-html-pages { flex-direction: row; gap: var(--space-2); }
+.artifact-html-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+.artifact-html-actions select {
+  max-width: min(15rem, 100%);
+  min-height: 2rem;
+  font-size: var(--text-compact);
+}
+.artifact-html-page > small {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  padding: var(--space-1) var(--space-2);
+}
+.artifact-html-page iframe {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  background: var(--color-heading);
+  border: 0;
+  color-scheme: light;
+}
+.artifact-html-page :is([role=status], [role=alert]) {
+  padding: var(--space-2);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+.artifact-html-page [role=alert] { color: var(--color-danger); }
+@container (width < 44rem) {
+  .artifact-html-pages { flex-direction: column; }
+}

@@ -695,13 +695,15 @@ function remoteCommand({ method, path }: Write) {
     /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/(messages|tasks|tasks\/[\w-]+\/(attempts|pause|resume|cancel))$/.test(path));
 }
 
-export async function checkRemoteWrite(write: Write, signal: AbortSignal) {
+export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHostID?: string) {
   const { body, key } = write;
   const path = write.path.split("?", 1)[0];
   const original = { ...write, path };
   const supported = isClient ? remoteCommand(original) : isTerminalWrite(write);
   if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
+  if ((path === branchesPath || path.endsWith("/primary-chat")) &&
+      (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
   const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));
   if (!unchanged()) return;
   const value = await fetchJSON(path + "/receipt" + write.path.slice(path.length), { method: "POST", key, body, signal });

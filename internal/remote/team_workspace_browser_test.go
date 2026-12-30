@@ -20,7 +20,7 @@ func TestTeamHostBrowser(t *testing.T) {
 		t.Skip("设置 AW_RUN_TEAM_HOST_E2E=1 验证已配对设备打开团队 Bot 私聊")
 	}
 	service, handler := teamHost(t, true)
-	_, device, _, _ := remote.PairTeamDevices(t, handler)
+	_, device, _, _ := remote.PairTeamDevices(t, handler, string(service.DefaultExecutionNode()))
 	root := "../../web/dist"
 	index, err := os.ReadFile(filepath.Join(root, "index.html"))
 	if err != nil {

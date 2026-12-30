@@ -211,3 +211,22 @@ it("团队主会话丢响应后只向原主机查原键，身份或 Bot 不符�
     method: "POST", body: JSON.stringify(write.body), headers: expect.objectContaining({ "Idempotency-Key": write.key }),
   }));
 });
+
+it("主会话及分支回执带查询串时也不发给其他团队", async () => {
+  const writes = [
+    { path: "/api/v1/bots/assistant/primary-chat?limit=1", method: "POST", key: "p", body: { team_host_id: "team-a" } },
+    { path: "/api/v1/direct-chats/branches?limit=1", method: "POST", key: "b",
+      body: { team_host_id: "team-a", bot_id: "assistant", source: { direct_chat_id: "chat", message_id: "message" } } },
+  ];
+  await writeLocal(journal, writes);
+  host.mockImplementation(async () => Response.json({}, { status: 400 }));
+  const view = render(<RemoteWrites online teamHostID="team-b" />);
+  expect(host).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual(writes);
+  view.rerender(<RemoteWrites online teamHostID="team-a" />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(2));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([
+    "/api/v1/bots/assistant/primary-chat/receipt?limit=1", "/api/v1/direct-chats/branches/receipt?limit=1",
+  ]);
+  expect(pendingWrites()).toEqual(writes);
+});

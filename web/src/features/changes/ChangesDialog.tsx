@@ -1,4 +1,5 @@
 import { t } from "../../i18n/remote";
+import { ArtifactLink } from "../artifacts/ArtifactNavigation";
 import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { projectPath, query } from "../../api/client";
@@ -115,6 +116,9 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
         <RecordedDiff key={JSON.stringify([run.run_id, run.revision, current.key])} run={run} file={current} />
       </div>
       <footer ref={details} className="changes-origin">
+        <ArtifactLink onLeave={onClose} target={{ project_id: run.project_id, channel_id: run.channel_id, run_id: run.run_id, file_key: current.key }}>
+          {t("查看产物")}
+        </ArtifactLink>
         {onSelectFile && <Button type="button" variant="secondary" onClick={() => {
           dialog.onDismiss();
           onSelectFile(run, current);

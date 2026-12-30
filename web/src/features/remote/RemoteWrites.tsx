@@ -1,7 +1,6 @@
 import { t } from "../../i18n/remote";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { checkRemoteWrite, subscribeJournal, unconfirmedWrites } from "../../api/client";
-import { branchesPath } from "../../api/directChats";
 import { Button } from "../../ui/Button";
 import { clearSentDraft } from "../chat/draft";
 
@@ -20,12 +19,10 @@ export function RemoteWrites({ online, teamHostID }: { online: boolean; teamHost
     function check() {
       for (const write of unconfirmedWrites()) {
         if (checked.has(write.key)) continue;
-        if ((write.path === branchesPath || write.path.endsWith("/primary-chat")) &&
-          (write.body as { team_host_id?: string } | undefined)?.team_host_id !== teamHostID) continue;
         checked.add(write.key);
         running++;
         setChecking(true);
-        checkRemoteWrite(write, signal).then(result => {
+        checkRemoteWrite(write, signal, teamHostID).then(result => {
           if (signal.aborted || result === undefined) return;
           if (write.path.endsWith("/messages")) clearSentDraft(write.path, write.body);
           window.dispatchEvent(new CustomEvent("aw:remote-confirmed", { detail: { write, result } }));

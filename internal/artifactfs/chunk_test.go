@@ -1,6 +1,7 @@
 package artifactfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -38,5 +39,32 @@ func TestPutChunkReusesOnlyVerifiedBytes(t *testing.T) {
 	if _, err := s.PutChunk(ctx, []byte("unused")); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+	assertFiles(t, dir, 1)
+}
+
+func TestKnownLengthBlobRespectsReadLimit(t *testing.T) {
+	const block = 1 << 20
+	s, _, dir := fixture(t, block)
+	data := bytes.Repeat([]byte("abcdefgh"), block/4)
+	source := bytes.NewReader(data)
+	if _, err := s.Put(source); !errors.Is(err, ErrTooLarge) || source.Len() != block-1 {
+		t.Fatalf("超大内容读取边界有误 %v 剩余 %d", err, source.Len())
+	}
+	assertFiles(t, dir, 0)
+	source.Reset(data)
+	if _, err := source.Seek(block, 0); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s.Put(source)
+	must(t, err)
+	if blob.Size != block || blob.Hash != digest(string(data[block:])) {
+		t.Fatalf("完整块身份错误 %+v", blob)
+	}
+	again, err := s.PutChunk(t.Context(), data[block:])
+	must(t, err)
+	if again != blob {
+		t.Fatalf("重复块未使用同一身份 %+v", again)
+	}
+	assertRead(t, s, blob.Hash, string(data[block:]))
 	assertFiles(t, dir, 1)
 }

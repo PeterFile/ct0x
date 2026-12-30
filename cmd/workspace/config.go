@@ -23,6 +23,8 @@ const (
 	maxMaxActive         = 8
 )
 
+var errDefaultTeamDirectory = errors.New("团队工作区不能使用默认个人数据目录")
+
 type config struct {
 	listen        string
 	dataDir       string
@@ -140,7 +142,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	}
 	if cfg.teamWorkspace {
 		if root, err := os.UserConfigDir(); err == nil && cfg.dataDir == filepath.Join(root, "agent-workspace") {
-			return cfg, errors.New("团队工作区不能使用默认个人数据目录")
+			return cfg, errDefaultTeamDirectory
 		}
 	}
 	return cfg, nil

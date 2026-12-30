@@ -95,7 +95,11 @@ func TestTeamWorkspacePairing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			team := name == "专用团队主机"
 			service, handler := teamHost(t, team)
-			reader, writer, peer, revoke := remote.PairTeamDevices(t, handler)
+			var teamHostID string
+			if team {
+				teamHostID = string(service.DefaultExecutionNode())
+			}
+			reader, writer, peer, revoke := remote.PairTeamDevices(t, handler, teamHostID)
 			access := func(device *http.Client, write bool) domain.ExecutionNodeID {
 				t.Helper()
 				var grant struct {

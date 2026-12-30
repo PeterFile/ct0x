@@ -20,6 +20,7 @@ import { EmptyState } from "./ui/EmptyState";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
+import { ArtifactNavigation } from "./features/artifacts/ArtifactNavigation";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { useLocale } from "./i18n";
 import { t } from "./i18n/shell";
@@ -1300,9 +1301,24 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPage("runs");
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
-          <ChangeVisibility>
-            <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
-          </ChangeVisibility>
+          <ArtifactNavigation revision={revision}
+            onJump={(item, to) => leaveBot(() => {
+              if (to === "run") {
+                setFocusedRun({ member: item.member_id, name: item.member_name || "成员", id: item.run_id, target: "timeline" });
+                setPage("runs");
+                return;
+              }
+              const message = to === "message" ? item.reply_message_id : to === "request" ? item.trigger_message_id : undefined;
+              navigate(item.project_id, item.channel_id, message, selection.channels, to === "request" ? item.trigger_subarea_id : item.subarea_id);
+              if (to === "task" && item.task_id) {
+                setFocusedTask({ id: item.task_id, ticket: ++ticket.current });
+                setPanel("tasks");
+              }
+            })}>
+            <ChangeVisibility>
+              <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+            </ChangeVisibility>
+          </ArtifactNavigation>
         </AnswerWorkspace>
         {suggestions && <Suggestions {...suggestions} projects={availableProjects}
           projectError={projects.error} projectId={projectId || direct?.project_id}
