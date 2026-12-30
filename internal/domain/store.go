@@ -174,6 +174,11 @@ type Store interface {
 }
 
 type Reader interface {
+	ArtifactFeedbackTarget(projectID, artifactID ID, predecessor string) (ArtifactVersion, error)
+	ArtifactFeedbackTransfer(Turn, string) (ID, error)
+	ArtifactNotes(ID, ArtifactNoteQuery) (Page[ArtifactNote], error)
+	ArtifactFeedbackProgress(Scope, ID) (ArtifactFeedbackProgress, error)
+	ArtifactPacket(turnID, packetID ID, offset int64, length int) ([]byte, int64, error)
 	Conversations() (Conversations, error)
 	PrimaryChatID(ID) (ID, error)
 	DirectChatReader
@@ -310,6 +315,10 @@ type Reader interface {
 	Attempt(ID, ID) (Attempt, error)
 	ProjectVersionWriters(Turn) (map[string]ProjectFileVersion, error)
 	RelatedProjectJournals(Turn) ([]TurnExecutionRoot, error)
+	ArtifactVersions(Scope, ArtifactQuery) (Page[ArtifactVersion], error)
+	ArtifactVersion(projectID, versionID ID) (ArtifactVersion, error)
+	ArtifactFile(projectID, versionID ID, resource string) (ArtifactResource, error)
+	ArtifactEntrypoints(projectID ID, rootKey string, changed []string) ([]string, error)
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
 	LatestProjectTurn(ID) (Turn, error)
@@ -371,6 +380,11 @@ type Reader interface {
 }
 
 type Transaction interface {
+	InsertArtifactGroup(ArtifactFeedbackGroup) error
+	SaveArtifactNote(ArtifactNote) error
+	DeleteArtifactNote(ArtifactNoteRef) error
+	SaveArtifactPacket(turnID, packetID ID, body []byte) error
+	DropArtifactPacket(turnID ID) error
 	SetConversationPin(ConversationPin) (bool, error)
 	DirectChatTransaction
 	ScheduleTransaction
@@ -435,6 +449,8 @@ type Transaction interface {
 	RetryExecutorSwitch(TaskExecutorSwitch, ID, Attempt) error
 	SaveExecutorSwitch(TaskExecutorSwitch, ExecutorSwitchStatus) error
 	SaveTurnRoute(ID, ExecutionRoute) error
+	LinkArtifactRoots(t Turn, root, prior string) error
+	InsertArtifactVersions(Turn, []ArtifactVersion) error
 	InsertRunChanges(RunChanges) error
 	SavePublicationRequest(PublicationRequest) error
 	SaveWorktreePublication(WorktreePublication) error
