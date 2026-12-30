@@ -224,7 +224,7 @@ func (s *Service) dispatchSchedule(ctx context.Context, run domain.ScheduleRun) 
 				}
 			}
 			in := domain.DirectMessageInput{Content: current.Target.Content}
-			result, err := s.enqueueDirectMessage(ctx, tx, events, chat, in, turn, admission)
+			result, err := s.enqueueDirectMessage(ctx, tx, events, chat, in, turn, admission, domain.DirectScheduledInput)
 			if err != nil {
 				return err
 			}

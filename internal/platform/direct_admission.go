@@ -213,7 +213,7 @@ func (j directJob) current(r domain.Reader) (domain.DirectTurn, error) {
 	if err != nil {
 		return t, err
 	}
-	if t.ClaimToken != j.turn.ClaimToken || t.ChatID != j.chat.ID || t.ProjectID != j.chat.ProjectID ||
+	if t.ClaimToken != j.turn.ClaimToken || t.ChatID != j.chat.ID || t.ProjectID != j.chat.ProjectID || t.Origin != j.turn.Origin ||
 		t.SessionID != j.turn.SessionID || t.Generation != j.turn.Generation || t.Route != j.route ||
 		t.ContextThrough != j.turn.ContextThrough || t.MessageID != j.turn.MessageID ||
 		t.State != domain.RunStarting && t.State != domain.RunRunning {

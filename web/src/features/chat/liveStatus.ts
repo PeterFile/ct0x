@@ -30,6 +30,10 @@ export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, waiting = 
   return run.state ? statuses[run.state] : t("正在同步进度");
 }
 
+export function directRosterNotice(reason: string) {
+  if (reason === "私聊未启动，Bot 的公开资料已变化") return t(reason);
+}
+
 const endings = {
   not_started: ["未能启动", "提供方未能启动，请查看运行日志。"],
   failed: ["执行失败", "提供方报告执行失败，请查看运行日志。"],
@@ -40,6 +44,9 @@ export function liveReceipt(run: LiveRunActivity, reason?: string) {
   const state = run.state;
   if (state === "unknown" && reason === "请核对原运行。在确认前，执行锁会保留。") {
     return { label: t("结果未知，核实前保留执行锁。"), reason: undefined };
+  }
+  if (state === "not_started" && reason === "Bot 的公开资料已变化，本轮未启动") {
+    return { label: t("未能启动"), reason: t("Bot 的公开资料已变化") };
   }
   if (state === "not_started" || state === "failed" || state === "truncated") {
     const [label, fallback] = endings[state];

@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -353,4 +354,56 @@ func TestBotRosterSkipsDelegatedRun(t *testing.T) {
 		strings.Contains(req.Prompt, "workspace_bots") || strings.Contains(req.Prompt, string(peer)) {
 		t.Fatal("受限委派受工作区名册影响或带入了无关会话")
 	}
+}
+
+func TestBotRosterTeamSuggestionAndPlanning(t *testing.T) {
+	f := newRosterChat(t, "direct")
+	f.executor.(*directTestDriver).reply = func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if req.SingleUse && req.OpenQuestion != nil {
+			return `{"reply":"已整理。","proposal":{"kind":"create_team","bots":[{"name":"报表助手","role":"整理营业报表"}]}}`
+		}
+		if req.SingleUse {
+			return teamResponse
+		}
+		return "已整理"
+	}
+	for _, text := range []string{"整理上周的营业报表", "整理本周的营业报表"} {
+		sendTeamRequest(t, f.fixture, f.chat, text)
+		req := nextRun(t, f.p)
+		f.directState(t, f.chat, domain.RunSucceeded)
+		if req.SingleUse || !strings.Contains(req.Prompt, f.peer.PublicRole) || strings.Contains(req.Prompt, f.peer.Role) {
+			t.Fatal("日常工作未正常使用公开名册")
+		}
+	}
+	f.changeBeforeLaunch(t, "")
+	sendTeamRequest(t, f.fixture, f.chat, "整理今天的营业报表")
+	stopped := f.directState(t, f.chat, domain.RunFailed)
+	if len(f.p.runs) != 0 || !strings.Contains(stopped.Reason, "公开资料") {
+		t.Fatal("同事撤回公开职责后仍执行了建议轮次")
+	}
+	if _, err := f.s.DirectTeamPlan(f.ctx, f.chat, stopped.MessageID); !errors.Is(err, domain.NotFound) {
+		t.Fatal("启动前拦截的建议生成了建队方案", err)
+	}
+	sendTeamRequest(t, f.fixture, f.chat, "整理昨天的营业报表")
+	suggestion := teamPlanFor(t, f.fixture, f.chat)
+	next := nextRun(t, f.p)
+	if suggestion.State != domain.DirectTeamPending || !next.SingleUse || next.NativeSessionID != "" ||
+		next.OpenQuestion == nil || next.MCPToken != "" || !strings.Contains(next.Prompt, f.peer.Name) ||
+		strings.Contains(next.Prompt, f.peer.PublicRole) || strings.Contains(next.Prompt, f.peer.Role) {
+		t.Fatal("新请求没有按撤回后的名册与原任务权限生成待确认建议")
+	}
+	if fresh := f.send(t, "按当前分工继续"); fresh.NativeSessionID != "" {
+		t.Fatal("普通输入沿用了建议轮次的一次性会话")
+	}
+	f.changeBeforeLaunch(t, "复核发票")
+	sendTeamRequest(t, f.fixture, f.chat, "dr eggbot，规划产品团队")
+	plan := teamPlanFor(t, f.fixture, f.chat)
+	req := nextRun(t, f.p)
+	peer, err := f.s.Bot(f.ctx, f.peer.ID)
+	if err != nil || peer.PublicRole != "复核发票" || plan.State != domain.DirectTeamPending || !req.SingleUse ||
+		req.NativeSessionID != "" || req.OpenQuestion != nil || req.MCPToken != "" ||
+		strings.Contains(req.Prompt, "workspace_bots") || strings.Contains(req.Prompt, f.peer.Name) {
+		t.Fatal("独立规划未保持公开资料、会话和权限边界")
+	}
+	teamBotCount(t, f.fixture, 2)
 }

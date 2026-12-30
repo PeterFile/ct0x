@@ -9,6 +9,18 @@ async page => {
   await chat("月报核对").click();
   await page.getByText("表格的日期列已经核对。", { exact: true }).first().waitFor();
   await composer.fill("这段草稿不应发送");
+  const panel = page.getByRole("complementary", { name: "Bot 详情" });
+  await button("Bot 侧栏").click();
+  await panel.getByRole("tab", { name: "资料库" }).click();
+  await panel.getByText("记忆", { exact: true }).click();
+  await panel.getByText("内部里程碑", { exact: true }).waitFor();
+  await button("项目", tree).click();
+  await button("查看「临时月报」的产物", tree).click();
+  const artifacts = page.getByRole("dialog", { name: "项目产物" });
+  await button("关闭产物", artifacts).click();
+  await artifacts.waitFor({ state: "detached" });
+  await button("返回会话", tree).click();
+  await panel.getByText("内部里程碑", { exact: true }).waitFor();
   const original = page.url();
   const settings = await page.context().newPage();
   await settings.setViewportSize({ width: 1440, height: 900 });
@@ -30,6 +42,11 @@ async page => {
   await page.bringToFront();
   await readOnly.waitFor();
   await chat("月报核对").filter({ hasText: "只读" }).waitFor();
+  await panel.getByText("此私聊仅保留历史记录。", { exact: true }).waitFor();
+  if (await panel.getByRole("tab").count() || await button("新建计划", panel).count() ||
+      await panel.getByText("内部里程碑", { exact: true }).count()) throw Error("已删除项目仍能操作计划或读取旧记忆");
+  await page.screenshot({ path: "retired-panel-1440.png", animations: "disabled" });
+  await button("关闭详情", panel).click();
   for (const width of [1440, 390]) {
     if (width === 390) {
       await page.setViewportSize({ width: 390, height: 844 });

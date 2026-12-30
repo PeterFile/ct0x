@@ -168,7 +168,8 @@
   color: var(--color-danger);
   font-size: 13px;
 }
-.roster-remove:hover { background: var(--color-danger-border); }
+.roster-remove:hover:not(:disabled) { background: var(--color-danger-border); }
+.roster-remove:disabled { color: var(--color-muted); background: var(--color-hover); }
 @media (hover: hover) and (pointer: fine) {
   .roster-actions button {
     opacity: 0;

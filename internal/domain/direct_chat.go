@@ -86,6 +86,7 @@ type DirectSession struct {
 }
 
 type DirectMessageInput struct {
+	LocalInput       bool   `json:"-"`
 	Content          string `json:"content"`
 	ReplyToMessageID ID     `json:"reply_to_message_id,omitempty"`
 	AttachmentIDs    []ID   `json:"attachment_ids,omitempty"`
@@ -119,6 +120,7 @@ const DirectQueued RunState = "queued"
 
 type DirectTurn struct {
 	Turn
+	Origin     DirectInputOrigin
 	ChatID     ID
 	MessageID  ID
 	Route      ExecutionRoute
@@ -126,6 +128,8 @@ type DirectTurn struct {
 }
 
 type DirectChatService interface {
+	DirectTeamPlan(context.Context, ID, ID) (DirectTeamPlan, error)
+	DecideDirectTeam(context.Context, ID, ID, DirectTeamDecision, Mutation) (DirectTeamPlan, error)
 	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
 	ApplyDirectMemory(context.Context, ID, DirectMemoryConfirmation, Mutation) (DirectMemoryReceipt, error)
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
@@ -143,6 +147,9 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	DirectTeamPlan(ID, ID) (DirectTeamPlan, error)
+	RepeatedDirectTask(DirectTurn, time.Time) (bool, error)
+	BotNameInUse(string) (bool, error)
 	DirectMemoryRecord(chat, reply ID) (DirectMemoryRecord, error)
 	DirectDecision(ID) (Decision, error)
 	DirectDecisions(ID, PageQuery) (Page[Decision], error)
@@ -163,6 +170,9 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	RecordDirectInput(ID, DirectInputOrigin, string) error
+	InsertDirectTeamPlan(DirectTeamPlan) error
+	ResolveDirectTeamPlan(DirectTeamPlan) error
 	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error

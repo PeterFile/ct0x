@@ -114,6 +114,10 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 		scope_id IN (SELECT id FROM scoped_ids)
 		OR (operation IN ('create_schedule','run_schedule') AND json_extract(result_json,'$') IN (SELECT id FROM scoped_ids))
 		OR (scope_id='workspace' AND operation='create_project' AND ?2='' AND json_extract(result_json,'$.id')=?1)
+		OR (operation='dismiss_bot_checkin' AND (
+			(result_json->>'kind'='channel' AND result_json->>'id' IN (SELECT id FROM decisions WHERE `+purgeScope+`))
+			OR (?2='' AND result_json->>'kind'='direct' AND result_json->>'id' IN (
+				SELECT d.id FROM direct_questions d JOIN direct_chats c ON c.id=d.chat_id WHERE c.project_id=?1))))
 		OR (operation='create_quick_channel' AND json_extract(result_json,'$.id') IN (SELECT id FROM scoped_ids))
 		OR (scope_id=?1 AND operation='create_channel' AND json_extract(result_json,'$.id')=?2)
 		OR (scope_id=?1 AND substr(operation,1,instr(operation,':')-1) IN

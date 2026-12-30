@@ -323,6 +323,29 @@ it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草�
   expect(draft).toHaveValue("保留草稿");
 });
 
+async function writerSpeaker(label: "查看成员 资料校对" | "查看 Bot 资料校对") {
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const speaker = await timeline.findByRole("button", { name: "成员头像 资料校对" });
+  const row = speaker.closest("article")!;
+  expect(row).toHaveAttribute("data-message", message.id);
+  expect(speaker).toHaveAccessibleDescription("成员 " + message.sender_id);
+  const name = within(row).getByRole("button", { name: label });
+  expect(name).toBeVisible();
+  expect(name).toHaveTextContent(/^资料校对$/);
+  expect(name).toHaveAccessibleDescription("成员 " + message.sender_id);
+  expect(row.querySelector(".message-heading")!.outerHTML).not.toContain("复核");
+  return speaker;
+}
+
+function writerProfile(speaker: HTMLElement) {
+  fireEvent.click(speaker);
+  const profile = screen.getByRole("menu", { name: "资料校对" });
+  expect(profile).toHaveAccessibleDescription("成员 " + message.sender_id);
+  expect(profile.querySelector(".profile-name-row")).toHaveTextContent(/^资料校对$/);
+  expect(profile.querySelector(".profile-header")!.outerHTML).not.toContain("复核");
+  return profile;
+}
+
 it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料入口只编辑频道配置", async () => {
   const { roster } = setup();
   const bot = { id: "writer", avatar: { shape: "leaf", tint: "cyan" }, name: "资料校对", role: "复核", provider_id: "pi" };
@@ -335,10 +358,9 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   const avatar = (node: Element) => expect(node.querySelector('svg[data-shape="leaf"][fill="#00BCA6"]')).not.toBeNull();
   render(<App />);
   await openChannel();
-  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
+  const speaker = await writerSpeaker("查看成员 资料校对");
   avatar(speaker);
-  fireEvent.click(speaker);
-  const profile = screen.getByRole("menu", { name: "资料校对 复核" });
+  const profile = writerProfile(speaker);
   avatar(profile);
   expect(within(profile).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
   fireEvent.click(within(profile).getByRole("menuitem", { name: "Agent 设置" }));
@@ -388,9 +410,9 @@ it("成员资料卡直达首页 Bot 文档，往返设置保留草稿，放弃�
   setupBotDocument();
   render(<App />);
   await openChannel();
-  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
-  fireEvent.click(speaker);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
+  const speaker = await writerSpeaker("查看 Bot 资料校对");
+  const profile = writerProfile(speaker);
+  fireEvent.click(within(profile).getByRole("menuitem", { name: "Bot 文档" }));
   const home = within(screen.getByRole("region", { name: "Bot 工作区" }));
   const input = await home.findByLabelText("USER.md 内容");
   expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
@@ -581,7 +603,12 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(await pane.findByRole("radio", { name: /只看工作日/ })).toBeVisible();
 
   const history = within(screen.getByRole("region", { name: "消息时间线" }));
-  expect(history.queryByRole("button", { name: "查看成员 林青 前端" })).toBeNull();
+  const authorName = history.getByRole("button", { name: "查看成员 林青 前端" });
+  fireEvent.click(authorName);
+  const authorMenu = screen.getByRole("menu", { name: "林青 前端" });
+  expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
+  fireEvent.keyDown(authorMenu, { key: "Escape" });
+  expect(authorName).toHaveFocus();
   fireEvent.click(history.getByRole("button", { name: "成员头像 林青 前端" }));
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
   openMemberMore("成员工作记录");
@@ -1247,7 +1274,18 @@ describe("原生工作台", () => {
     fireEvent.click(row.getByRole("button", { name: "重新安排" }));
     fireEvent.change(row.getByLabelText("重新安排给"), { target: { value: duplicate.id } });
     fireEvent.click(row.getByRole("button", { name: "确认安排" }));
-    await row.findByText("林青 后端 排队中");
+    const recipient = await row.findByRole("button", { name: "查看成员 林青 后端" });
+    const route = row.getByLabelText("消息路由状态");
+    expect(route).toBeVisible();
+    expect(route).toHaveAttribute("data-status", "resolved");
+    expect(route).toHaveAttribute("data-queue", "queued");
+    expect(route).toHaveTextContent(/^林青 后端 排队中$/);
+    expect(within(route).getByRole("button")).toBe(recipient);
+    expect(recipient).toHaveTextContent(/^林青 后端$/);
+    fireEvent.click(recipient);
+    const profile = screen.getByRole("menu", { name: "林青 后端" });
+    fireEvent.keyDown(profile, { key: "Escape" });
+    expect(recipient).toHaveFocus();
     expect(screen.getAllByText(original.content)).toHaveLength(1);
     expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages/${original.id}/reroute`, method: "POST", body: { recipient_member_ids: [duplicate.id] } });
   });

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/skills"
 )
 
 func TestBuiltinSkillCatalog(t *testing.T) {
@@ -63,6 +64,15 @@ func TestBuiltinSkillCatalog(t *testing.T) {
 }
 
 func TestBuiltinSkillDirectBinding(t *testing.T) {
+	snapshots, err := skills.Bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := make(map[string]string, len(snapshots))
+	for _, snapshot := range snapshots {
+		record := snapshot.Record()
+		bodies[record.Name] = record.Content
+	}
 	f := newDirectFixture(t, false, nil)
 	for _, item := range []struct {
 		bot      string
@@ -71,6 +81,7 @@ func TestBuiltinSkillDirectBinding(t *testing.T) {
 		{"普通助手", nil},
 		{"技能设计", []string{"ct0x-skill-creator"}},
 		{"技能改进", []string{"ct0x-darwin-skill"}},
+		{"联合使用", []string{"ct0x-darwin-skill", "ct0x-skill-creator"}},
 	} {
 		bot, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: item.bot, Role: "整理流程", ProviderID: "test", Skills: item.selected}, key(item.bot))
 		if err != nil {
@@ -85,10 +96,16 @@ func TestBuiltinSkillDirectBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil || len(packet.Skills) != len(item.selected) {
 			t.Fatalf("%s 收到了错误数量的技能 %d，错误 %v", item.bot, len(packet.Skills), err)
 		}
+		var names []string
 		for _, skill := range packet.Skills {
-			if skill.Name != item.selected[0] || !strings.Contains(skill.Content, "ClawHub") {
-				t.Errorf("%s 未收到选中的技能正文", item.bot)
+			names = append(names, skill.Name)
+			if skill.Content == "" || skill.Content != bodies[skill.Name] {
+				t.Errorf("%s 收到的 %s 正文与内置快照不一致", item.bot, skill.Name)
 			}
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, item.selected) {
+			t.Fatalf("%s 应收到 %v，实际收到 %v", item.bot, item.selected, names)
 		}
 		f.directState(t, chat.ID, domain.RunSucceeded)
 	}

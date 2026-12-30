@@ -16,6 +16,7 @@ type checkedBotDocuments struct {
 
 type botSessionReference struct {
 	contextpack.BotReference
+	Private        bool `json:",omitempty"`
 	SourceRevision string
 	ItemID         domain.ID
 	Scope          domain.Scope
@@ -96,7 +97,7 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 			}
 			refs = append(refs, botSessionReference{
 				BotReference:   contextpack.BotReference{Kind: doc.Kind, Content: item.Content},
-				SourceRevision: item.SourceRevision, ItemID: item.ID, ExpiresAt: item.ExpiresAt,
+				SourceRevision: item.SourceRevision, ItemID: item.ID, ExpiresAt: item.ExpiresAt, Private: item.Private,
 				Scope: domain.Scope{ProjectID: item.ProjectID, ChannelID: item.ChannelID},
 			})
 		}

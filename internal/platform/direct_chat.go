@@ -243,11 +243,19 @@ func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain
 		}
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
-		return s.enqueueDirectMessage(ctx, tx, events, c, in, turn, admission)
+		return s.enqueueDirectMessage(ctx, tx, events, c, in, turn, admission, directInputOrigin(ctx, in))
 	})
 }
 
-func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, in domain.DirectMessageInput, turn domain.ID, admission *directAdmission) (domain.MessageResult, error) {
+func checkDirectOutcome(r domain.Reader, chat domain.ID) error {
+	current, err := r.DirectActivity(chat)
+	if err == nil && current.State == domain.RunUnknown {
+		return domain.Problem{Code: domain.Conflict, Message: "上一轮的执行结果尚未确认，暂时无法继续此私聊"}
+	}
+	return err
+}
+
+func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, in domain.DirectMessageInput, turn domain.ID, admission *directAdmission, origin domain.DirectInputOrigin) (domain.MessageResult, error) {
 	id := c.ID
 	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
 	if err := validateMessageInput(domain.MessageInput{Content: in.Content, AttachmentIDs: in.AttachmentIDs}); err != nil {
@@ -261,12 +269,8 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 			return out, err
 		}
 	}
-	current, err := tx.DirectActivity(id)
-	if err != nil {
+	if err := checkDirectOutcome(tx, id); err != nil {
 		return out, err
-	}
-	if current.State == domain.RunUnknown {
-		return out, domain.Problem{Code: domain.Conflict, Message: "上一轮的执行结果尚未确认，暂时无法继续此私聊"}
 	}
 	msg := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.LocalUser, domain.SourceUser, in.Content, quote)
 	msg.DirectChatID = id
@@ -292,6 +296,9 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 		return out, err
 	}
 	if err := tx.EnqueueDirectTurn(turn, msg); err != nil {
+		return out, err
+	}
+	if err := tx.RecordDirectInput(turn, origin, directTaskKey(c, origin, in)); err != nil {
 		return out, err
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, id)

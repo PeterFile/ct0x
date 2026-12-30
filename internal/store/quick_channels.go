@@ -11,6 +11,9 @@ const quickChannelSchema = `
 CREATE TABLE IF NOT EXISTS unassigned_projects (
  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS bot_groups (
+ channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS channel_naming (
  channel_id TEXT PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
  state TEXT NOT NULL CHECK(state IN ('waiting','claimed','failed'))
@@ -21,6 +24,41 @@ CREATE VIEW IF NOT EXISTS channel_labels AS
   CASE WHEN n.channel_id IS NULL THEN c.name ELSE '新频道' END AS name
  FROM channels c LEFT JOIN channel_naming n ON n.channel_id=c.id;
 `
+
+func (r repository) RegisterBotGroup(scope domain.Scope) error {
+	return r.change(`INSERT INTO bot_groups(channel_id)
+		SELECT c.id FROM channels c
+		JOIN unassigned_projects u ON u.project_id=c.project_id
+		JOIN projects p ON p.id=u.project_id
+		JOIN execution_nodes n ON n.id=p.node_id AND n.is_default=1
+		JOIN channel_members m ON m.channel_id=c.id AND m.status='active'
+		LEFT JOIN bot_members b ON b.member_id=m.id
+		WHERE c.project_id=? AND c.id=? AND p.workspace_id=? AND p.root_path=''
+		GROUP BY c.id HAVING count(*) BETWEEN ? AND ? AND count(DISTINCT b.bot_id)=count(*)`,
+		domain.Forbidden, scope.ProjectID, scope.ChannelID, defaultWorkspaceID, domain.MinBotGroupMembers, domain.MaxBotGroupMembers)
+}
+
+func (r repository) checkGroupMember(m domain.Member) error {
+	others, err := readOne(r, func(s scanner) (count int, err error) {
+		err = s.Scan(&count)
+		return
+	}, `SELECT CASE WHEN EXISTS(SELECT 1 FROM bot_groups WHERE channel_id=?) THEN
+		(SELECT count(*) FROM channel_members WHERE channel_id=? AND status='active' AND id<>?)
+		ELSE -1 END`, m.ChannelID, m.ChannelID, m.ID)
+	if err != nil || others < 0 {
+		return err
+	}
+	if m.BotID == "" || m.Lifecycle != domain.Permanent || m.TaskID != "" || m.CreatorID != domain.LocalUser {
+		return domain.Problem{Code: domain.Forbidden, Message: "群聊只能添加本工作区的 Bot"}
+	}
+	if m.Status == domain.MemberActive && others >= domain.MaxBotGroupMembers {
+		return domain.Problem{Code: domain.Conflict, Message: "群聊最多容纳 6 个 Bot"}
+	}
+	if m.Status == domain.MemberLeft && others < domain.MinBotGroupMembers {
+		return domain.Problem{Code: domain.Conflict, Message: "群聊至少保留 2 个 Bot，请先添加其他成员"}
+	}
+	return nil
+}
 
 func channelLookupName(c domain.Channel) string {
 	return cmp.Or(c.LookupName, c.Name)

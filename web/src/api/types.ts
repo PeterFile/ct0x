@@ -84,10 +84,13 @@ export interface RepositorySetupConfirmation {
   expires_at: number;
 }
 
-export type QuickChannelInput = { bot_ids?: ID[] } & (
-  | { project_id?: ID; root_path?: never }
-  | { root_path: string; project_id?: never }
-);
+export const minBotGroupMembers = 2;
+export const maxBotGroupMembers = 6;
+
+export type QuickChannelInput =
+  | { bot_group: true; group_name?: string; bot_ids: ID[]; project_id?: never; root_path?: never }
+  | { bot_group?: false; bot_ids?: ID[]; project_id?: ID; root_path?: never }
+  | { bot_group?: false; bot_ids?: ID[]; root_path: string; project_id?: never };
 
 export interface ChannelInput {
   name: string;
@@ -95,6 +98,7 @@ export interface ChannelInput {
 }
 
 export interface Channel extends ChannelInput {
+  bot_group?: boolean;
   default_chat_member_id?: ID;
   id: ID;
   project_id: ID;
@@ -472,6 +476,7 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  has_team_plan?: boolean;
   direct_chat_id?: ID;
   inherited_author?: string;
   subarea_id?: ID;
