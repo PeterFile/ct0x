@@ -7,12 +7,16 @@ async page => {
   const questions = timeline.getByRole("article").filter({ hasText: "要保留周末的样本吗？" });
   await questions.waitFor();
   const mainSource = await questions.getAttribute("data-message");
-  if (!mainSource || await timeline.locator(".change-summary").count()) {
+  if (!mainSource || await timeline.locator(".change-summary").count() ||
+      await timeline.getByRole("region", { name: /^变更文件，共/ }).count()) {
     throw new Error("主频道同文提问误带了负责人的变更");
   }
   await button("子区").click();
   const areas = page.getByRole("dialog", { name: "子区", exact: true });
   await areas.getByText("核查固定版本", { exact: true }).click();
+  const expand = row => row.getByRole("region", { name: "变更文件，共 1 个", exact: true })
+    .getByRole("button", { name: /^变更文件 1 / }).click();
+  await expand(questions);
   const owner = questions.filter({ has: page.getByRole("button", { name: /1 个文件有变更/ }) });
   const summary = owner.getByRole("button", { name: /1 个文件有变更/ });
   await summary.waitFor();
@@ -34,6 +38,7 @@ async page => {
   const full = await counts.innerText();
   await button("频道侧栏").click();
   await button("项目变更").click();
+  await button("历史记录").click();
   const project = page.getByRole("region", { name: "项目变更记录" });
   const statistics = project.locator(".change-counts");
   await statistics.waitFor();
@@ -62,9 +67,12 @@ async page => {
   if (await input.inputValue()) throw new Error("子区答复草稿串入了主频道");
   await button("频道侧栏").click();
   await button("项目变更").click();
+  await button("历史记录").click();
   const history = page.getByRole("region", { name: "项目变更记录" });
   await history.getByRole("button", { name: "定位成员消息" }).press("Enter");
-  await timeline.locator('[data-message="' + source + '"][data-located="true"]').getByRole("button", { name: /1 个文件有变更/ }).waitFor();
+  const located = timeline.locator('[data-message="' + source + '"][data-located="true"]');
+  await expand(located);
+  await located.getByRole("button", { name: /1 个文件有变更/ }).waitFor();
   await button("返回主频道").waitFor();
   await target.waitFor();
   if (await input.inputValue() !== draft) throw new Error("从项目变更定位后丢失了子区草稿");

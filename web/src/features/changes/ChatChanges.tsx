@@ -7,7 +7,7 @@ import { useDialogEntry } from "../../ui/Dialog";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Badge } from "../../ui/Badge";
-import { knownLines } from "./ChangeSummary";
+import { ChangeSummary, knownLines } from "./ChangeSummary";
 import { DiffStat, SignedCounts } from "./DiffStat";
 import "./changes.css";
 
@@ -71,13 +71,14 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
           {run.partial && <Badge size="sm" tone="warning">{t("部分记录")}</Badge>}
         </span>
         <span className="chat-changes-summary">
-          {totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
-            totals.unknown ? <Badge size="sm">{t("行数未知")}</Badge> : null}
+          {!expanded && (totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
+            totals.unknown ? <Badge size="sm">{t("行数未知")}</Badge> : null)}
           <Icon name="down" size={14} className="chat-changes-chevron" />
         </span>
       </button>
       <div id={listId} className="chat-changes-drawer" aria-hidden={!expanded}>
         <div className="chat-changes-drawer-inner">
+          {expanded && <ChangeSummary run={run} onLocate={onLocate} placement="chat" />}
           <HoverCardGroup><ul className="chat-changes-list">
             {run.files.map(file => {
               const repo = file.repository_name || file.repository_id;

@@ -90,6 +90,18 @@ describe("ChatChanges", () => {
     expect(drawer).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("展开后可直接审阅本轮差异，不跳到当前工作副本", async () => {
+    const onSelectFile = vi.fn();
+    const run = { ...sampleRun, files: [{ ...sampleRun.files[0], binary: true }] };
+    render(<ChatChanges run={run} onSelectFile={onSelectFile} />);
+    expect(screen.queryByRole("button", { name: /个文件有变更/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /变更文件/ }));
+    fireEvent.click(screen.getByRole("button", { name: /1 个文件有变更.*归属不确定/ }));
+    const detail = await screen.findByRole("dialog", { name: "本次变更" });
+    expect(detail).toHaveTextContent("reminders.ts");
+    expect(onSelectFile).not.toHaveBeenCalled();
+  });
+
   it("invokes onSelectFile when a specific file row is clicked", () => {
     const onSelectFile = vi.fn();
     render(<ChatChanges run={sampleRun} onSelectFile={onSelectFile} />);
