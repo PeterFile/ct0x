@@ -685,6 +685,12 @@ func restRoutes(s domain.Service) []Route {
 			return s.ArchiveScheduleFailure(q.ctx, q.id("run"), m)
 		})),
 
+		localAccountRoute(read("/api/v1/bots/{bot}/check-ins", "", func(q request) (domain.BotCheckins, error) {
+			return s.BotCheckins(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/bots/{bot}/check-ins/dismiss", "", http.StatusOK, func(q request, in domain.BotCheckinKey, m domain.Mutation) (domain.BotCheckinKey, error) {
+			return s.DismissBotCheckin(q.ctx, q.id("bot"), in, m)
+		})),
 		localAccountRoute(read("/api/v1/conversations", "", func(q request) (domain.Conversations, error) {
 			return s.Conversations(q.ctx)
 		})),

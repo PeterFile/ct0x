@@ -1,0 +1,68 @@
+button.checkin-trigger {
+  text-align: start;
+}
+.checkin-trigger > :first-child, .checkin-name > :first-child { flex: none; }
+.checkin-trigger > span:nth-child(2), .checkin-name > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.checkin-trigger .notification-count {
+  margin-inline-start: auto;
+  color: var(--color-secondary);
+  background: var(--color-hover-strong);
+}
+.checkin-card {
+  width: min(100%, 24rem);
+  margin: 24px auto 10px;
+  display: grid;
+  gap: var(--space-2);
+  justify-items: center;
+  color: var(--color-secondary);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.checkin-card > span {
+  color: var(--color-muted);
+  font-size: var(--text-compact);
+}
+.checkin-card > p, .checkin-list p { margin: 0; }
+button.checkin-name {
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-heading);
+  font-size: var(--text-body);
+}
+button.checkin-name:hover { background: var(--color-hover); }
+.checkin-name strong { font-weight: var(--weight-semibold); }
+.checkin-list {
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.checkin-item, .checkin-item > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.checkin-item {
+  justify-content: space-between;
+  padding-block: var(--space-3);
+}
+.checkin-item + .checkin-item { border-top: var(--border-rule); }
+.checkin-item > div:last-child { margin-inline-start: auto; }
+.checkin-item time, .checkin-item [role="status"] {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+.checkin-list [role="alert"] { color: var(--color-danger); }
