@@ -218,6 +218,7 @@ type Reader interface {
 	PrimaryBot() (Bot, error)
 	BotRoster(ID, string) ([]BotRosterEntry, error)
 	ChannelBotPeers(Scope, ID) ([]ChannelBotPeer, error)
+	BotWorkLog(ID, BotWorkQuery) (Page[BotWorkEntry], error)
 	ActiveBotMembers(Scope, ID) ([]Member, error)
 	Profiles(PageQuery) (Page[AgentProfile], error)
 	Profile(ID) (AgentProfile, error)

@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS bot_members (
 	avatar_json TEXT NOT NULL CHECK(json_valid(avatar_json) AND json_type(avatar_json)='object')
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_bot_members_bot ON bot_members(bot_id);
+CREATE INDEX IF NOT EXISTS idx_wakeups_member ON wakeups(member_id);
+CREATE INDEX IF NOT EXISTS idx_turns_wakeup ON turns(wakeup_id);
 `
 
 const primaryBotSchema = `

@@ -74,10 +74,14 @@ it("更换主 Bot 等待目录刷新，不打开私聊或提前移动星标", as
   await waitFor(() => expect(onMutation).toHaveBeenCalledWith("bot"));
   expect(send).toHaveBeenCalledWith("/api/v1/bots/round/primary", expect.objectContaining({ method: "PUT" }));
   expect(row).not.toHaveAccessibleDescription("主 Bot");
-  rerender(botTree(true).tree(1));
+  const updated = botTree(true);
+  rerender(updated.tree(1));
   expect(row).toHaveAccessibleDescription("主 Bot");
   fireEvent.contextMenu(row);
   expect(screen.getByRole("menuitem", { name: "主 Bot" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作日志" }));
+  expect(updated.onBotTarget).toHaveBeenCalledWith({ kind: "log", id: "round" });
+  expect(updated.direct.open).not.toHaveBeenCalled();
   expect(direct.open).not.toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
 });
@@ -114,6 +118,15 @@ it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通�
   expect(button("会话")).toHaveAttribute("aria-pressed", "true");
   rerender(tree(2));
   expect(button("新建 Bot")).toBeVisible();
+});
+
+it("从 Bot 菜单查工作日志不会新建私聊", () => {
+  const { tree, onBotTarget, direct } = botTree();
+  render(tree(1));
+  fireEvent.click(screen.getByRole("button", { name: "管理 小圆" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作日志" }));
+  expect(onBotTarget).toHaveBeenCalledWith({ kind: "log", id: "round" });
+  expect(direct.open).not.toHaveBeenCalled();
 });
 
 it("行尾菜单、右键与键盘都能管理 Bot，不创建主聊，退出菜单恢复焦点", () => {

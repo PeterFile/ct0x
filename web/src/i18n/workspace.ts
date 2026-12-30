@@ -94,6 +94,7 @@ export const t = translator({
   "管理": "Manage",
   "编辑 Bot": "Edit Bot",
   "Bot 文档": "Bot documents",
+  "工作日志": "Work log",
   "部分项目或频道暂时无法读取": "Some projects or channels are unavailable",
   "原项目已变更或不可用，请关闭后重新选择项目。": "The original project changed or is unavailable. Close this window and select the project again.",
   "请选择本机目录。": "Choose a local directory.",
