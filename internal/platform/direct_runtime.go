@@ -21,21 +21,90 @@ type directStream struct {
 	accepted     time.Time
 	native       string
 	text         strings.Builder
+	phase        domain.LivePhase
+	tool         domain.LiveToolActivity
+	toolKey      string
 	token        string
 	planningTool *domain.LiveToolActivity
 	toolsCropped bool
 }
 
-func (stream *directStream) snapshot() string {
+func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActivity {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
+	a.Phase = stream.phase
+	if stream.toolKey != "" {
+		tool := stream.tool
+		a.Tool = &tool
+	}
 	text := strings.ReplaceAll(stream.text.String(), stream.token, "[已脱敏]")
 	for n := min(len(text), len(stream.token)-1); n > 0; n-- {
 		if strings.HasSuffix(text, stream.token[:n]) {
-			return text[:len(text)-n]
+			text = text[:len(text)-n]
+			break
 		}
 	}
-	return text
+	a.Text = text
+	return a
+}
+
+func directToolStep(tool *domain.ProviderToolActivity) domain.LiveToolActivity {
+	step := domain.LiveToolActivity{Kind: domain.LiveTool}
+	switch tool.Kind {
+	case domain.LiveRead, domain.LiveWrite, domain.LiveEdit, domain.LiveCommand, domain.LiveConnector:
+		step.Kind = tool.Kind
+	}
+	switch tool.State {
+	case domain.LiveToolPending, domain.LiveToolRunning, domain.LiveToolSucceeded, domain.LiveToolFailed:
+		step.State = tool.State
+	}
+	return step
+}
+
+func (stream *directStream) observe(a *domain.ProviderActivity, showText bool) {
+	if tool := a.Tool; tool != nil {
+		if tool.Key == "" || len(tool.Key) > 256 {
+			return
+		}
+		switch tool.State {
+		case domain.LiveToolPending, domain.LiveToolRunning:
+			stream.phase, stream.toolKey = domain.LiveWorking, tool.Key
+			stream.tool = directToolStep(tool)
+			if tool.Operation.Valid() {
+				stream.tool.Operation = tool.Operation
+			}
+		case domain.LiveToolSucceeded, domain.LiveToolFailed:
+			if stream.toolKey == tool.Key {
+				stream.toolKey = ""
+			}
+		}
+		return
+	}
+	switch a.Phase {
+	case domain.LiveWorking:
+		stream.phase = a.Phase
+		return
+	case domain.LiveThinking, domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt:
+		stream.phase, stream.toolKey = a.Phase, ""
+		return
+	case domain.LiveResponding:
+	case "":
+		if a.Text == "" && !a.ReplaceText {
+			return
+		}
+	default:
+		return
+	}
+	stream.phase, stream.toolKey = domain.LiveResponding, ""
+	if !showText {
+		return
+	}
+	if a.ReplaceText {
+		stream.text.Reset()
+	}
+	if stream.text.Len()+len(a.Text) <= maxChatMessageBytes {
+		stream.text.WriteString(a.Text)
+	}
 }
 
 func (s *Service) executeDirect(ctx context.Context, j directJob) {
@@ -159,23 +228,16 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 	}
 	if p.action.planning() && e.Activity != nil && e.Activity.Tool != nil {
 		if stream.planningTool == nil {
-			tool := e.Activity.Tool
-			stream.planningTool = &domain.LiveToolActivity{Index: 1, Kind: tool.Kind, State: tool.State,
-				Uncertain: tool.State != domain.LiveToolSucceeded && tool.State != domain.LiveToolFailed}
+			step := directToolStep(e.Activity.Tool)
+			step.Index = 1
+			step.Uncertain = step.State != domain.LiveToolSucceeded && step.State != domain.LiveToolFailed
+			stream.planningTool = &step
 		} else {
 			stream.toolsCropped = true
 		}
 	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
-		if p.action.kind != "" {
-			return nil
-		}
-		if a.ReplaceText {
-			stream.text.Reset()
-		}
-		if stream.text.Len()+len(a.Text) <= maxChatMessageBytes {
-			stream.text.WriteString(a.Text)
-		}
+		stream.observe(a, p.action.kind == "")
 	}
 	return nil
 }
@@ -269,6 +331,9 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				}
 			}
 			t.ReplyMessageID = message.ID
+			if err := tx.RecordDirectMemory(t.ID, p.references); err != nil {
+				return err
+			}
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}

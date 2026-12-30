@@ -16,6 +16,7 @@ type checkedBotDocuments struct {
 
 type botSessionReference struct {
 	contextpack.BotReference
+	Private        bool `json:",omitempty"`
 	SourceRevision string
 	ItemID         domain.ID
 	Scope          domain.Scope
@@ -63,6 +64,11 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 	if ref != checked.ref {
 		return nil
 	}
+	private := false
+	switch ref.Conversation.(type) {
+	case directConversation, branchConversation:
+		private = true
+	}
 	var refs []botSessionReference
 	for _, verified := range checked.versions {
 		doc, err := r.BotDocumentVersion(verified.BotDocumentKey, "")
@@ -83,7 +89,7 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 			continue
 		}
 		for _, item := range memory.Items {
-			if item.Issue != "" || item.ID == "" || item.SourceRevision == "" ||
+			if item.Private && !private || item.Issue != "" || item.ID == "" || item.SourceRevision == "" ||
 				item.ExpiresAt != nil && !at.Before(*item.ExpiresAt) ||
 				item.ProjectID != "" && item.ProjectID != scope.ProjectID ||
 				item.ChannelID != "" && (item.ProjectID == "" || item.ChannelID != scope.ChannelID) {
@@ -91,7 +97,7 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 			}
 			refs = append(refs, botSessionReference{
 				BotReference:   contextpack.BotReference{Kind: doc.Kind, Content: item.Content},
-				SourceRevision: item.SourceRevision, ItemID: item.ID, ExpiresAt: item.ExpiresAt,
+				SourceRevision: item.SourceRevision, ItemID: item.ID, ExpiresAt: item.ExpiresAt, Private: item.Private,
 				Scope: domain.Scope{ProjectID: item.ProjectID, ChannelID: item.ChannelID},
 			})
 		}

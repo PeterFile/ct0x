@@ -76,6 +76,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS direct_busy ON direct_turns(chat_id) WHERE sta
 CREATE INDEX IF NOT EXISTS direct_pending ON direct_turns(state,input_sequence);
 CREATE INDEX IF NOT EXISTS direct_turn_order ON direct_turns(chat_id,input_sequence);
 CREATE INDEX IF NOT EXISTS direct_chat_pending ON direct_turns(chat_id,input_sequence) WHERE state='queued';
+CREATE TABLE IF NOT EXISTS direct_memory_inputs (
+	turn_id TEXT PRIMARY KEY REFERENCES direct_turns(id) ON DELETE CASCADE,
+	refs_json TEXT NOT NULL CHECK(json_valid(refs_json))
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS retired_direct_chats (
 	chat_id TEXT PRIMARY KEY REFERENCES direct_chats(id),
 	project_id TEXT NOT NULL REFERENCES audit_projects(project_id),
@@ -349,4 +353,17 @@ func (r repository) ReconcileDirectTurn(t domain.DirectTurn) error {
 		return err
 	}
 	return r.exec(`UPDATE budget_charges SET state='pending' WHERE turn_id=? AND state='reserved'`, t.ID)
+}
+
+func (r repository) RecordDirectMemory(turn domain.ID, refs []domain.MemoryReferenceKey) error {
+	return r.exec(`INSERT INTO direct_memory_inputs(turn_id,refs_json) VALUES(?,?)`, turn, asJSON(refs))
+}
+
+func (r repository) DirectMemoryRecord(chat, reply domain.ID) (domain.DirectMemoryRecord, error) {
+	return readOne(r, func(row scanner) (record domain.DirectMemoryRecord, err error) {
+		err = row.Scan(&record.ReplyID, jsonInto(&record.References))
+		return
+	}, `SELECT t.reply_message_id,m.refs_json FROM direct_turns t JOIN direct_memory_inputs m ON m.turn_id=t.id
+	WHERE t.id=(SELECT id FROM direct_turns WHERE chat_id=? AND state='succeeded' AND (?='' OR reply_message_id=?)
+	ORDER BY input_sequence DESC LIMIT 1)`, chat, reply, reply)
 }

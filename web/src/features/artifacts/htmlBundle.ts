@@ -52,7 +52,7 @@ async function read(url: string, size: number, signal: AbortSignal) {
 }
 
 export async function loadHtmlBundle({ version, url, resourceURL }: PreviewSource, signal: AbortSignal): Promise<HtmlBundle> {
-  if (version.size > maxPage) throw new Error("网页源码超过 4 MiB，请切换到源码查看。");
+  if (version.size > maxPage) throw new Error("网页源码超过 4 MiB，请下载原文件查看。");
   const files = version.resources ?? [];
   if (files.length > 256 || files.reduce((sum, file) => sum + file.size, version.size) > maxBundle) {
     throw new Error("网页依赖超过 256 个或总体积超过 48 MiB，请切换到源码查看。");

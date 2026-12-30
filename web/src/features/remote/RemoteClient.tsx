@@ -3,6 +3,7 @@ import { useLocale } from "../../i18n";
 import { LanguagePicker } from "../../shell/GeneralSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../../api/client";
+import { validId } from "../../api/directChats";
 import { flushClientState } from "../../api/clientState";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
@@ -21,9 +22,15 @@ type Status = {
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
 
-async function readAccess(signal: AbortSignal) {
+type Access = { workspace: boolean; team_workspace?: boolean; team_host_id?: string };
+
+async function readAccess(signal: AbortSignal): Promise<Access> {
   try {
-    return await request<{ workspace: boolean }>("/api/v1/remote-access", { signal });
+    const access = await request<Access>("/api/v1/remote-access", { signal });
+    if (access.team_workspace && access.workspace ? !validId(access.team_host_id) : access.team_host_id !== undefined) {
+      throw new ApiError(409, { code: "conflict", message: "无法确认团队主机身份，请重新连接。" });
+    }
+    return access;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return { workspace: false };
     throw error;
@@ -56,6 +63,11 @@ function Workspace({ host, status, checking, onHosts }: {
   const renderHost = (offline: boolean) => <div className="client-host">
     <Icon name="providers" size={14} /><span>{host}</span>
     <Connection status={status} checking={checking || offline || !!error} />
+    {data?.team_workspace && <span className="client-team">
+      <strong>{t("团队专用主机")}</strong>
+      {data.workspace ? t("获准设备共享整个工作区，包括所有 Bot 和私聊记录。本设备可管理任务和处理单次审批。")
+        : t("获准设备共享整个工作区，包括所有私聊记录。本设备仅可查看。")}
+    </span>}
   </div>;
   if (!data) return <main className="client-center">
     <EmptyState title={error || t("正在连接主机…")} variant={error ? "error" : undefined}
@@ -63,7 +75,9 @@ function Workspace({ host, status, checking, onHosts }: {
       primaryAction={error ? { label: t("重试"), onClick: refresh } : undefined}
       secondaryAction={{ label: t("切换主机"), onClick: onHosts }} />
   </main>;
-  return data.workspace === true ? <RemoteWorkspace renderHost={renderHost} onHosts={onHosts} verify={refresh} />
+  return data.workspace === true ? <RemoteWorkspace key={data.team_host_id} teamHostID={data.team_host_id}
+    suspended={checking || !!error || status.path === "unreachable" || status.path === "connecting"}
+    renderHost={renderHost} onHosts={onHosts} verify={refresh} />
     : <ReadOnlyWorkspace renderHost={renderHost} onHosts={onHosts} />;
 }
 

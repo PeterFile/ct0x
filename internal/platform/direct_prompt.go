@@ -105,7 +105,7 @@ func (p *directPacket) addInherited(r domain.Reader, chat domain.ID, fits func(a
 	return nil
 }
 
-func directPrompt(r domain.Reader, j directJob, msg domain.Message, prepared preparedBotSession, next sessionContinuation) (string, error) {
+func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Message, prepared preparedBotSession, next sessionContinuation) (string, error) {
 	if msg.InheritedAuthor != "" || msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.Sequence != j.turn.ContextThrough {
 		return "", domain.Forbidden
 	}
@@ -124,8 +124,12 @@ func directPrompt(r domain.Reader, j directJob, msg domain.Message, prepared pre
 		return true
 	}
 	for _, ref := range prepared.references {
-		if fits(ref) {
-			p.References = append(p.References, ref)
+		if fits(ref.BotReference) {
+			p.References = append(p.References, ref.BotReference)
+			plan.references = append(plan.references, ref.key())
+			if plan.action.kind == suggestTeam && ref.Private {
+				plan.action.privateMemory = append(plan.action.privateMemory, memoryComparable(ref.Content))
+			}
 		}
 	}
 	for _, id := range prepared.skillIDs {
@@ -171,11 +175,12 @@ func directRef(c domain.DirectChat) botSessionRef {
 }
 
 type directPlan struct {
-	req     domain.RunRequest
-	action  directAction
-	workKey string
-	next    sessionContinuation
-	docs    checkedBotDocuments
+	references []domain.MemoryReferenceKey
+	req        domain.RunRequest
+	action     directAction
+	workKey    string
+	next       sessionContinuation
+	docs       checkedBotDocuments
 }
 
 func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
@@ -203,7 +208,11 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 		return prepared, sessionContinuation{}, err
 	}
 	revision := routeIdentity([]any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()})
-	return prepared, prepared.continuation(revision), nil
+	next := prepared.continuation(revision)
+	if plan.action.kind == suggestTeam {
+		next.revision = routeIdentity([]any{next.revision, prepared.botRevision})
+	}
+	return prepared, next, nil
 }
 
 func (s *Service) directWork(chat domain.ID, create bool) (string, string, error) {
@@ -344,7 +353,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			p.req.Prompt, err = (directPacket{Role: "dr eggbot", Messages: []domain.Message{msg}}).encode()
 			return err
 		}
-		p.req.Prompt, err = directPrompt(r, *j, msg, prepared, next)
+		p.req.Prompt, err = p.directPrompt(r, *j, msg, prepared, next)
 		return err
 	})
 	if err != nil {

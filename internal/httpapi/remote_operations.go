@@ -10,8 +10,9 @@ import (
 )
 
 type remoteBot struct {
-	ID   domain.ID `json:"id"`
-	Name string    `json:"name"`
+	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	ID         domain.ID              `json:"id"`
+	Name       string                 `json:"name"`
 	domain.BotModel
 }
 
@@ -91,7 +92,7 @@ func remoteOperations(s domain.Service) []Route {
 		remoteRead("/api/v1/bots", pageFields, func(q request) (domain.Page[remoteBot], error) {
 			page, err := s.Bots(q.ctx, q.page)
 			return remotePage(page, func(b domain.Bot) remoteBot {
-				return remoteBot{ID: b.ID, Name: b.Name, BotModel: b.BotModel}
+				return remoteBot{TeamHostID: remoteTeamHost(q.ctx), ID: b.ID, Name: b.Name, BotModel: b.BotModel}
 			}), err
 		}),
 		remoteRead(channelPath+"/members", pageFields, func(q request) (domain.Page[remoteMember], error) {

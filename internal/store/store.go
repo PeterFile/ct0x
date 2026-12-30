@@ -24,6 +24,7 @@ var targetSchemaSQL string
 const (
 	TargetUserVersion     = 100
 	databaseApplicationID = 0x41574354
+	teamApplicationID     = 0x4157544D
 	TargetSchemaFamily    = "target_v1"
 	TargetSchemaRev       = domain.SchemaRevision
 	defaultWorkspaceID    = "workspace-default"
@@ -60,7 +61,8 @@ func (m SQLiteSyncMode) pragmaValue() (string, error) {
 }
 
 type OpenOptions struct {
-	SyncMode SQLiteSyncMode
+	TeamWorkspace bool
+	SyncMode      SQLiteSyncMode
 }
 
 type PragmaSnapshot struct {
@@ -119,11 +121,15 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	hostID, err := teamDirectoryHost(abs, existing, opts.TeamWorkspace)
+	if err != nil {
+		return nil, err
+	}
 	if existing {
-		if err := verifyExistingTargetDB(abs); err != nil {
+		if err := verifyExistingTargetDB(abs, hostID); err != nil {
 			return nil, err
 		}
-	} else if err := initializeFreshTargetDB(abs, mode); err != nil {
+	} else if err := initializeWorkspaceDB(abs, mode, opts.TeamWorkspace); err != nil {
 		return nil, storeError("初始化目标数据库失败", err)
 	}
 
@@ -249,7 +255,7 @@ func unrecognizedDatabase(version int) error {
 		domain.Invalid, version, TargetSchemaFamily, TargetSchemaRev)
 }
 
-func verifyExistingTargetDB(absPath string) error {
+func verifyExistingTargetDB(absPath, hostID string) error {
 	probePath, query, cleanup, err := probeLocation(absPath)
 	if err != nil {
 		return storeError("准备只读探测失败", err)
@@ -259,7 +265,7 @@ func verifyExistingTargetDB(absPath string) error {
 	if err != nil {
 		return storeError("只读探测数据库失败", err)
 	}
-	if err := inspectTargetSchema(probeDB); err != nil {
+	if err := inspectWorkspaceSchema(probeDB, hostID); err != nil {
 		return errors.Join(err, probeDB.Close())
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
@@ -276,7 +282,8 @@ type schemaQueries interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-func inspectTargetSchema(db schemaQueries) error {
+func inspectWorkspaceSchema(db schemaQueries, hostID string) error {
+	team := hostID != ""
 	var uv, applicationID int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
 		return errors.Join(unrecognizedDatabase(0), storeError("读取数据库版本失败", err))
@@ -284,8 +291,24 @@ func inspectTargetSchema(db schemaQueries) error {
 	if err := db.QueryRow(`PRAGMA application_id`).Scan(&applicationID); err != nil {
 		return errors.Join(unrecognizedDatabase(uv), storeError("读取数据库标识失败", err))
 	}
-	if uv != TargetUserVersion || applicationID != databaseApplicationID || !tableExists(db, "schema_meta") {
+	if uv != TargetUserVersion || (applicationID != databaseApplicationID && applicationID != teamApplicationID) || !tableExists(db, "schema_meta") {
 		return unrecognizedDatabase(uv)
+	}
+	if team != (applicationID == teamApplicationID) {
+		if team {
+			return fmt.Errorf("%w：不能将个人工作区转为团队工作区，请指定独立的空目录", domain.Invalid)
+		}
+		return fmt.Errorf("%w：这是团队专用工作区，重启时必须指定 --team-workspace", domain.Invalid)
+	}
+	var host string
+	err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='team_host_id'`).Scan(&host)
+	if team {
+		var node string
+		if err != nil || host != hostID || db.QueryRow(`SELECT id FROM execution_nodes WHERE is_default=1`).Scan(&node) != nil || host != node {
+			return fmt.Errorf("%w：团队主机身份与默认执行节点不一致，已拒绝启动", domain.Invalid)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w：个人工作区的主机身份异常，已拒绝启动", domain.Invalid)
 	}
 	var family, rev, searchRev string
 	if err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family); err != nil {
@@ -303,7 +326,7 @@ func inspectTargetSchema(db schemaQueries) error {
 		return unrecognizedDatabase(uv)
 	}
 	var validLayout bool
-	err := db.QueryRow(`SELECT
+	err = db.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('channels') WHERE name='default_chat_member_id')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='subarea_id')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='generation')
@@ -485,7 +508,7 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 	return writeDB, readDB, nil
 }
 
-func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error) {
+func initializeWorkspaceDB(absPath string, syncMode SQLiteSyncMode, team bool) (err error) {
 	syncPragma, err := syncMode.pragmaValue()
 	if err != nil {
 		return err
@@ -529,7 +552,15 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error
 			return errors.Join(err, tx.Rollback(), db.Close())
 		}
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", databaseApplicationID)); err != nil {
+	nodeID := rand.Text()
+	applicationID, workspaceName := databaseApplicationID, "默认工作空间"
+	if team {
+		applicationID, workspaceName = teamApplicationID, "团队工作区"
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key, value) VALUES('team_host_id', ?)`, nodeID); err != nil {
+			return errors.Join(err, tx.Rollback(), db.Close())
+		}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	for k, v := range map[string]string{
@@ -543,10 +574,10 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error
 			return errors.Join(err, tx.Rollback(), db.Close())
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces(id,name,is_default) VALUES(?, '默认工作空间', 1)`, defaultWorkspaceID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces(id,name,is_default) VALUES(?, ?, 1)`, defaultWorkspaceID, workspaceName); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO execution_nodes(id,is_default) VALUES(?,1)`, rand.Text()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO execution_nodes(id,is_default) VALUES(?,1)`, nodeID); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	if err := tx.Commit(); err != nil {
@@ -556,6 +587,9 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error
 	closeErr := db.Close()
 	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
 		return fmt.Errorf("新库校验失败：integrity=%s fk=%d err=%v close=%v", ic, fkCount, chkErr, closeErr)
+	}
+	if team {
+		return bindTeamDirectory(absPath, nodeID)
 	}
 	return nil
 }

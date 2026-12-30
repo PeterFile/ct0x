@@ -25,6 +25,7 @@ async page => {
   });
   await button(page, "频道侧栏").click();
   await button(page, "项目变更").press("Enter");
+  await button(page, "历史记录").press("Enter");
   const { items } = await (await projectRead).json();
   const guide = items.find(run => run.channel_name === "文档");
   const first = items.find(run => run.files[0].path === "first.txt");
@@ -42,13 +43,14 @@ async page => {
   await page.screenshot({ path: "located-reply.png" });
   await button(page, "频道侧栏").click();
   await button(page, "项目变更").click();
+  await button(page, "历史记录").click();
   await button(rows.first(), "定位触发消息").click();
   await message(items[0].trigger_message_id).waitFor();
   await page.screenshot({ path: "located-source.png" });
   await button(page, "频道侧栏").click();
-  await region("任务列表").getByRole("button", { name: /修改文件/ }).click();
-  await region("任务详情").getByRole("button", { name: "任务管理" }).click();
-  const expand = region("任务详情").getByText("任务变更", { exact: true });
+  await button(region("任务列表"), "请修改文件并发布结果 已完成").click();
+  await button(region("任务详情"), "更多任务操作").click();
+  const expand = page.getByRole("menuitem", { name: "任务变更", exact: true });
   await expand.waitFor();
   if (taskReads || patches) throw new Error("任务详情提前读取变更");
   await expand.press("Enter");
@@ -69,6 +71,7 @@ async page => {
   await page.reload();
   await button(page, "频道侧栏").click();
   await button(page, "项目变更").click();
+  await button(page, "历史记录").click();
   await docs.waitFor();
   if (await history.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("项目变更窄屏溢出");
   await page.screenshot({ path: "project-mobile.png" });
@@ -79,6 +82,7 @@ async page => {
     await other.goto(page.url());
     await button(other, "项目").click();
     await button(other, "文档").click();
+    await button(other, "管理频道 文档").locator("..").hover();
     await button(other, "管理频道 文档").click();
     await button(other, "归档").click();
     await other.locator(".im-chat-header").getByText("已归档", { exact: true }).waitFor();

@@ -36,6 +36,7 @@ type record struct {
 }
 
 type registry struct {
+	TeamHostID  string            `json:"team_host_id,omitempty"`
 	Root        []byte            `json:"root"`
 	Interface   string            `json:"interface"`
 	Port        uint16            `json:"port"`
@@ -90,18 +91,20 @@ var (
 	errCommand = errors.New("设备操作参数有误")
 )
 
-func New(dataDir string, business http.Handler) *Manager {
-	return open(dataDir, business, network{addresses: interfaceAddresses, interfaces: lan.Interfaces, listen: lan.ListenPort, advertise: lan.Advertise, direct: listenDirect})
+func New(dataDir string, business http.Handler, teamHostID string) *Manager {
+	return open(dataDir, business, network{addresses: interfaceAddresses, interfaces: lan.Interfaces, listen: lan.ListenPort, advertise: lan.Advertise, direct: listenDirect}, teamHostID)
 }
 
-func open(dataDir string, business http.Handler, n network) *Manager {
+func open(dataDir string, business http.Handler, n network, teamHostID string) *Manager {
 	m := &Manager{network: n, file: filepath.Join(dataDir, "remote", "devices.json"), business: business}
 	m.terminals, _ = business.(TerminalControl)
 	data, err := os.ReadFile(m.file)
 	if errors.Is(err, os.ErrNotExist) {
+		m.state.TeamHostID = teamHostID
 		return m
 	}
-	if err != nil || json.Unmarshal(data, &m.state) != nil || len(m.state.Root) == 0 || m.state.Devices == nil {
+	if err != nil || json.Unmarshal(data, &m.state) != nil || m.state.TeamHostID != teamHostID ||
+		len(m.state.Root) == 0 || m.state.Devices == nil {
 		m.state = registry{}
 		m.problem = errState
 		return m

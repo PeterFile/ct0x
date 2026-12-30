@@ -24,9 +24,12 @@ browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 browser resize 1440 900
 fixture=$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- "$project" "$channel" "$task_card" "$evidence" "$preview_path")
 review=$(cat <<'JS'
-  for (const label of [project, channel]) {
-    await page.getByRole("button", { name: label, exact: true }).click();
-  }
+  const tree = page.getByRole("navigation", { name: "项目与频道", exact: true });
+  await tree.getByRole("button", { name: "项目", exact: true }).click();
+  const group = tree.getByRole("region", { name: project, exact: true });
+  const toggle = group.getByRole("button", { name: project, exact: true });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await group.getByRole("button", { name: channel, exact: true }).click();
   const tools = page.getByRole("navigation", { name: "频道工具" });
   await tools.waitFor();
   await tools.getByRole("button", { name: "频道侧栏", exact: true }).click();

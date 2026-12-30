@@ -21,8 +21,50 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("Bot", nav).click();
   await button("总管", page.locator("#project-list")).click();
-  await composer.fill("产品发布");
   const planner = button("dr eggbot · 规划 Bot 团队");
+  const sources = page.getByRole("region", { name: "本轮记忆来源" });
+  const checkMemory = async (expected, capture) => {
+    const privateText = "活动安排按周四归档";
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/memory/preview") && !r.request().postDataJSON().reply_id),
+      request("你这次调用了哪些记忆？"),
+    ]);
+    const record = await response.json();
+    const refs = record.references ?? [];
+    if (!response.ok() || !record.reply_id || record.action !== "references" || record.hidden ||
+      refs.length !== (expected ? 1 : 0) || expected && (refs[0].content !== privateText || refs[0].kind !== "memory")) {
+      throw Error("当前回复的原始记忆回执不符");
+    }
+    const title = expected ? "MEMORY.md · " + privateText : "这次请求没有附带记忆或 Bot 文档。";
+    const entry = sources.getByText(title, { exact: true });
+    await entry.waitFor();
+    if (expected) await entry.click();
+    const visible = sources.getByText(expected ? privateText : title, { exact: true });
+    await visible.waitFor();
+    const present = await visible.evaluate((node, text) => node.closest(".direct-memory").innerText.includes(text), privateText);
+    if (present !== expected) throw Error("本轮记忆来源不符");
+    if (capture) await page.screenshot({ path: capture + ".png", animations: "disabled" });
+    await button("关闭", sources).click();
+  };
+  await request("请记住并保密：活动安排按周四归档");
+  const memory = page.getByRole("region", { name: "私聊记忆" });
+  await memory.getByText(/仅私聊可用/).waitFor();
+  if (await planner.count()) throw Error("记忆待确认时组队入口仍能改写草稿");
+  await button("保存记忆", memory).click();
+  await page.getByText("已记住", { exact: true }).waitFor();
+  await request("核对本季发布安排");
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const reply = timeline.getByRole("article").filter({ hasText: "已核对发布安排。" });
+  await reply.waitFor();
+  const sentAt = await reply.getAttribute("aria-description");
+  if (!sentAt?.startsWith("发送于 ")) throw Error("私聊缺少精确时间");
+  await reply.click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "消息操作" });
+  await menu.getByText(sentAt, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await checkMemory(true, "ordinary-memory");
+  await composer.fill("产品发布");
   await planner.hover();
   await page.getByRole("tooltip", { name: "组队", exact: true }).waitFor();
   await planner.click();
@@ -32,6 +74,7 @@ async page => {
   await composer.press("Enter");
   await button("创建 2 个 Bot", team.first()).waitFor();
   await assertBots(["总管"]);
+  await checkMemory(false, "plan-memory");
   await page.screenshot({ path: "review-team.png", animations: "disabled" });
   await button("创建 2 个 Bot", team.first()).click();
   await button("与市场调研员私聊", team.first()).waitFor();
@@ -61,12 +104,29 @@ async page => {
   await specialist.getByText("报表专员", { exact: true }).waitFor();
   await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
   await page.screenshot({ path: "suggest-specialist.png", animations: "disabled" });
+  await checkMemory(true, "specialist-memory");
   await button("忽略", specialist).click();
   await specialist.getByText("已忽略", { exact: true }).waitFor();
   await request("整理昨天的营业报表");
   await completed.nth(2).waitFor();
   if (await team.count() !== 4 || await button("忽略").count()) throw Error("重复提出已忽略的方案");
   await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
+  await request("请创建一个负责录制的 Bot");
+  const review = button("核对私聊执行");
+  await review.waitFor();
+  if (await team.count() !== 4) throw Error("未核对的响应产生了建队方案");
+  await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
+  await page.screenshot({ path: "unknown-creation.png", animations: "disabled" });
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "核对私聊执行", exact: true });
+  await button("确认标记为失败", dialog).click();
+  await dialog.waitFor({ state: "hidden" });
+  await timeline.getByText(/已确认原进程退出/).first().waitFor();
+  await request("核对后继续工作");
+  await timeline.getByText("核对后可继续。", { exact: true }).waitFor();
+  await checkMemory(true);
+  await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
+  await page.screenshot({ path: "after-reconcile.png", animations: "disabled" });
   await button("与校对员私聊", team.nth(1)).click();
   await page.getByRole("heading", { name: "校对员", exact: true }).waitFor();
   await composer.waitFor();

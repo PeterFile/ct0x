@@ -33,9 +33,11 @@ const (
 )
 
 type directAction struct {
-	kind  directActionKind
-	count int
-	names []string
+	kind          directActionKind
+	count         int
+	names         []string
+	task          string
+	privateMemory []string
 }
 
 func (a directAction) planning() bool {
@@ -63,6 +65,39 @@ var (
 	repeatedWork      = regexp.MustCompile(`(?i)调研|总结|整理|汇总|分析|核对|检查|审查|审校|校对|同步|编写|撰写|生成|导出|收集|翻译|记录|查询|发布|review|check|summarize|generate|analyze|collect|translate`)
 	taskPeriod        = regexp.MustCompile(`今天|今日|本周|这周|本月|昨天|昨日|上周|上月|(?:20[0-9]{2}年)?[0-9]{1,2}月[0-9]{1,2}日`)
 )
+
+var (
+	specialistPrefix  = regexp.MustCompile(teamPrefix)
+	specialistPeriod  = regexp.MustCompile(`\s*(?:` + taskPeriod.String() + `)\s*的?\s*`)
+	specialistSubject = regexp.MustCompile(`^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*$`)
+	specialistTitle   = regexp.MustCompile(`(?i)(?:专员|小助手|助手|助理|负责人|分析师|编辑|bot|specialist|assistant)$`)
+	specialistNoun    = regexp.MustCompile(`^(?:报表|报告|账单|数据|销售数据|邮件|文档|记录|订单|资料|文案)$`)
+)
+
+func (a directAction) allowsSpecialist(bot domain.PlannedBot) bool {
+	if len(a.privateMemory) == 0 {
+		return true
+	}
+	specialist := memoryComparable(bot.Name + bot.Role)
+	for _, private := range a.privateMemory {
+		if strings.Contains(specialist, private) {
+			return false
+		}
+	}
+	task := strings.TrimSpace(specialistPeriod.ReplaceAllString(a.task, ""))
+	task = strings.TrimRight(strings.TrimPrefix(task, specialistPrefix.FindString(task)), " 。.!！")
+	verb := repeatedWork.FindStringIndex(task)
+	if verb == nil || verb[0] != 0 || strings.TrimSpace(strings.TrimPrefix(bot.Role, "负责")) != task {
+		return false
+	}
+	subject := strings.TrimSpace(task[verb[1]:])
+	title := specialistTitle.FindString(bot.Name)
+	stem := strings.TrimSpace(strings.TrimSuffix(bot.Name, title))
+	if title == "" || !specialistSubject.MatchString(stem) || !specialistSubject.MatchString(subject) {
+		return false
+	}
+	return stem == subject || strings.HasSuffix(subject, " "+stem) || specialistNoun.MatchString(stem) && strings.HasSuffix(subject, stem)
+}
 
 func canSuggestBot(content string) bool {
 	return len(content) <= 2048 && !strings.ContainsAny(content, "「」“”\"<>\x60?？") &&
@@ -146,7 +181,7 @@ func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (dir
 	if err != nil || !repeated {
 		return directAction{}, err
 	}
-	return directAction{kind: suggestTeam}, nil
+	return directAction{kind: suggestTeam, task: msg.Content}, nil
 }
 
 func (action directAction) instructions() string {

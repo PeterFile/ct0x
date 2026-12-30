@@ -96,10 +96,18 @@ func teamCreatedText(bots []domain.PlannedBot) string {
 	return "已创建 Bot " + strings.Join(teamNames(bots), "、") + "。"
 }
 
+func embeddedTeamProposal(text string) bool {
+	if !strings.Contains(text, "{") {
+		return false
+	}
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, `"proposal"`) || strings.Contains(lower, "create_team")
+}
+
 func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Event, j directJob, action directAction, message *domain.Message) (*domain.DirectTeamPlan, []domain.Bot, error) {
 	reply, raw, ok := actionReply(message.Content)
-	if !ok {
-		if action.kind != suggestTeam || strings.HasPrefix(strings.TrimSpace(message.Content), "{") {
+	if !ok || embeddedTeamProposal(reply) {
+		if action.kind != suggestTeam || strings.HasPrefix(strings.TrimSpace(message.Content), "{") || embeddedTeamProposal(message.Content) {
 			message.Content = "未收到有效的组队方案，未创建 Bot。请重新说明工作目标和分工。"
 		}
 		return nil, nil, nil
@@ -120,6 +128,9 @@ func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Even
 	bots := decodeTeamPlan(raw)
 	if len(bots) == 0 || action.kind == suggestTeam && len(bots) != 1 {
 		return decline("组队方案中的名称或职责无效，未创建 Bot。请重新说明分工。")
+	}
+	if action.kind == suggestTeam && !action.allowsSpecialist(bots[0]) {
+		return nil, nil, nil
 	}
 	target, err := s.newDirectTarget(tx, j.chat.DirectChatInput)
 	if err != nil || !target.bot.UpdatedAt.Equal(j.bot.UpdatedAt) || j.turn.Origin != domain.DirectLocalInput {
@@ -203,6 +214,9 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 		} else {
 			if !now().Before(plan.ExpiresAt) {
 				return plan, domain.Problem{Code: domain.Conflict, Message: "组队方案已过期，请重新规划"}
+			}
+			if err := checkDirectOutcome(tx, c.ID); err != nil {
+				return plan, err
 			}
 			turn, err := tx.DirectTurn(plan.SourceTurnID)
 			if err != nil || turn.Origin != domain.DirectLocalInput || turn.ChatID != c.ID || turn.State != domain.RunSucceeded ||

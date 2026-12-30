@@ -616,3 +616,261 @@ func TestDirectTeamStreamToolBlocksCreation(t *testing.T) {
 	}
 	teamBotCount(t, f, 1)
 }
+
+func TestDirectTeamMemoryAndAuthorityRecovery(t *testing.T) {
+	ready := make(chan func(domain.ProviderEvent) error, 1)
+	release := make(chan struct{})
+	f := newDirectFixture(t, true, func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) string {
+		if !req.SingleUse {
+			return "已核对安排。"
+		}
+		if strings.Contains(req.Prompt, "负责录制") {
+			ready <- emit
+			select {
+			case <-ctx.Done():
+				return ""
+			case <-release:
+			}
+		}
+		return teamResponse
+	})
+	bot := f.documentBot(t, "组队助理")
+	chat := f.directChat(t, bot, "", "安排与分工")
+	const secret = "仅在私聊核对活动安排"
+	private := true
+	mem := f.applyBotMemory(t, f.readBotMemory(t, bot), domain.MemoryAction{Action: "save", Content: secret, Private: &private}, "private")
+	const ask = "你这次调用了哪些记忆？"
+	sendTeamRequest(t, f, chat.ID, "核对这次安排")
+	first := nextRun(t, f.p)
+	ordinary := f.directState(t, chat.ID, domain.RunSucceeded)
+	if !strings.Contains(first.Prompt, secret) || first.OpenQuestion == nil {
+		t.Fatal("普通工作缺失当前记忆或提问能力")
+	}
+	sendTeamRequest(t, f, chat.ID, "dr eggbot，规划两人小组")
+	planner := nextRun(t, f.p)
+	plan := teamPlanFor(t, f, chat.ID)
+	refs := previewMemory(t, f, chat.ID, ask)
+	if refs.ReplyID != plan.MessageID || len(refs.References) != 0 || refs.Hidden != 0 ||
+		strings.Contains(planner.Prompt, secret) || planner.NativeSessionID != "" || planner.OpenQuestion != nil {
+		t.Fatal("规划使用或声称使用了原私聊记忆或权限")
+	}
+	sendTeamRequest(t, f, chat.ID, "创建两个 Bot，负责录制和审核")
+	nextRun(t, f.p)
+	emit := <-ready
+	if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveResponding, Text: teamResponse}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := f.s.DirectActivity(f.ctx, chat.ID); err != nil || a.Phase != domain.LiveResponding || a.Text != "" {
+		t.Fatal("组队进度缺失或泄露了未核实提案", err)
+	}
+	tool := domain.ProviderToolActivity{Key: "read", Kind: domain.LiveRead, State: domain.LiveToolRunning,
+		LiveToolDetails: domain.LiveToolDetails{Name: "私有名称", Detail: "私有参数"}}
+	if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Tool: &tool}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := f.s.DirectActivity(f.ctx, chat.ID); err != nil || a.Phase != domain.LiveWorking || a.Text != "" ||
+		a.Tool == nil || a.Tool.Kind != domain.LiveRead || a.Tool.LiveToolDetails != (domain.LiveToolDetails{}) {
+		t.Fatal("实际步骤未按公开字段展示", err)
+	}
+	close(release)
+	unknown := f.directState(t, chat.ID, domain.RunUnknown)
+	f = restartDirectFixture(t, f)
+	if current := f.directState(t, chat.ID, domain.RunUnknown); current.TurnID != unknown.TurnID || current.MessageID != "" || len(f.p.runs) != 0 {
+		t.Fatal("重启后重复消费了未知输入")
+	}
+	if _, err := f.s.SendDirectMessage(f.ctx, chat.ID, domain.DirectMessageInput{Content: "继续", LocalInput: true}, key("blocked")); !errors.Is(err, domain.Conflict) {
+		t.Fatal("执行结果未知时仍能提交后续消息", err)
+	}
+	create := domain.DirectTeamDecision{Action: "create"}
+	if _, err := f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, create, key("blocked-team")); !errors.Is(err, domain.Conflict) {
+		t.Fatal("执行结果未知时仍能批准建队", err)
+	}
+	history := domain.DirectMemoryInput{Content: ask, ReplyID: ordinary.MessageID}
+	before, err := f.s.PreviewDirectMemory(f.ctx, chat.ID, history)
+	if err != nil || before.ReplyID != ordinary.MessageID || len(before.References) != 1 || before.References[0].Content != secret {
+		t.Fatal("原回复的引用未按历史消息保留", err)
+	}
+	permission := func(tool domain.ToolName) {
+		t.Helper()
+		_, err := f.s.SaveBot(f.ctx, bot, domain.BotInput{Name: "组队助理", Role: "校对", ProviderID: "test",
+			Tools: []domain.ToolName{tool}}, key(string(tool)))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	permission(domain.ToolReadHistory)
+	reconciled, err := f.s.ReconcileDirectChat(f.ctx, chat.ID, domain.DirectReconcileInput{TurnID: unknown.TurnID}, key("settle"))
+	if err != nil || reconciled.TurnID != unknown.TurnID || reconciled.State != domain.RunFailed || len(f.p.runs) != 0 {
+		t.Fatal("核对没有关闭原执行或重发了消息", err)
+	}
+	sendTeamRequest(t, f, chat.ID, "核对后继续工作")
+	resumed := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunSucceeded)
+	if resumed.OpenQuestion != nil || resumed.NativeSessionID != "" || strings.Contains(resumed.Prompt, "负责录制") || !strings.Contains(resumed.Prompt, secret) {
+		t.Fatal("核对后复用了未知执行或未遵守最新权限")
+	}
+	f.applyBotMemory(t, mem, domain.MemoryAction{Action: "remove", ID: mem.Items[0].ID}, "forget")
+	permission(domain.ToolProposeTaskDecision)
+	sendTeamRequest(t, f, chat.ID, "恢复提问后继续")
+	restored := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunSucceeded)
+	if restored.OpenQuestion == nil || restored.NativeSessionID != "" || strings.Contains(restored.Prompt, secret) {
+		t.Fatal("恢复提问后未轮换已忘记的资料")
+	}
+	if after, err := f.s.PreviewDirectMemory(f.ctx, chat.ID, history); err != nil || after.Hidden != 1 || len(after.References) != 0 {
+		t.Fatal("遗忘后仍能查到已撤销的原文", err)
+	}
+	if _, err := f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, create, key("stale-team")); !errors.Is(err, domain.Conflict) {
+		t.Fatal("恢复权限后旧方案仍能生效", err)
+	}
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamSuggestionRechecksPrivateMemory(t *testing.T) {
+	f, chat := teamFixture(t, teamResponse)
+	private := true
+	mem := f.applyBotMemory(t, f.readBotMemory(t, chat.BotID), domain.MemoryAction{
+		Action: "save", Content: "只能在本轮前使用的资料", Private: &private,
+	}, "store")
+	for _, period := range []string{"上周", "本周"} {
+		sendTeamRequest(t, f, chat.ID, "整理"+period+"的营业报表")
+		nextRun(t, f.p)
+		f.directState(t, chat.ID, domain.RunSucceeded)
+	}
+	driver := f.executor.(*directTestDriver)
+	driver.before = func() {
+		_, err := f.s.ApplyMemoryAction(f.ctx, chat.BotID, domain.MemoryAction{
+			Action: "remove", ID: mem.Items[0].ID, BaseRevision: mem.Revision,
+		}, key("revoke-before-launch"))
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	sendTeamRequest(t, f, chat.ID, "整理今天的营业报表")
+	stopped := f.directState(t, chat.ID, domain.RunFailed)
+	if len(f.p.runs) != 0 || len(f.readBotMemory(t, chat.BotID).Items) != 0 {
+		t.Fatal("建议轮次仍发送了启动前已撤销的记忆")
+	}
+	if _, err := f.s.DirectTeamPlan(f.ctx, chat.ID, stopped.MessageID); !errors.Is(err, domain.NotFound) {
+		t.Fatal("启动被拒后生成了提案", err)
+	}
+	revoked := f.readBotMemory(t, chat.BotID)
+	driver.before = func() {
+		_, err := f.s.ApplyMemoryAction(f.ctx, chat.BotID, domain.MemoryAction{
+			Action: "save", Content: "与组队无关的新记忆", BaseRevision: revoked.Revision,
+		}, key("change-before-planning"))
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	sendTeamRequest(t, f, chat.ID, "dr eggbot，规划产品团队")
+	plan := teamPlanFor(t, f, chat.ID)
+	if plan.State != domain.DirectTeamPending || strings.Contains(nextRun(t, f.p).Prompt, "新记忆") {
+		t.Fatal("不使用记忆的规划受到无关资料变更影响")
+	}
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamPrivateSuggestionOutput(t *testing.T) {
+	const secret = "活动安排按周四归档"
+	const suggested = `{"reply":"报表已整理。","proposal":{"kind":"create_team","bots":[{"name":"报表助手","role":"核对活动安排按周四归档"}]}}`
+	responses := make(chan string, 1)
+	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if !req.SingleUse {
+			return "已处理"
+		}
+		if !strings.Contains(req.Prompt, secret) {
+			t.Error("专员建议轮次未得到原工作所需的资料")
+		}
+		return <-responses
+	})
+	bot := f.documentBot(t, "资料助理")
+	chat := f.directChat(t, bot, "", "内部报表")
+	private := true
+	f.applyBotMemory(t, f.readBotMemory(t, bot), domain.MemoryAction{Action: "save", Content: secret, Private: &private}, "remember")
+	for _, tc := range []struct{ task, output, want string }{
+		{"营业报表", suggested, "报表已整理。"},
+		{"流量报表", strings.ReplaceAll(strings.ReplaceAll(suggested, secret, "报表"), "报表助手", secret), "报表已整理。"},
+		{"库存报表", "\x60\x60\x60json\n" + suggested + "\n\x60\x60\x60", ""},
+		{"客户报表", "建议如下：" + suggested, ""},
+		{"发货报表", "已核对，没有异常。", "已核对，没有异常。"},
+	} {
+		responses <- tc.output
+		for _, period := range []string{"上周", "本周", "今天"} {
+			sendTeamRequest(t, f, chat.ID, "整理"+period+"的"+tc.task)
+			f.directState(t, chat.ID, domain.RunSucceeded)
+		}
+		page, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 1}})
+		if err != nil || len(page.Items) != 1 || len(responses) != 0 {
+			t.Fatal("没有收到实际建议轮次的答复", err)
+		}
+		reply := page.Items[0]
+		if reply.HasTeamPlan || strings.Contains(reply.Content, secret) || strings.Contains(reply.Content, "proposal") ||
+			strings.Contains(reply.Content, "create_team") || tc.want != "" && reply.Content != tc.want {
+			t.Fatal("保密资料或内部提案进入了专员方案或答复，或丢失了原任务答复", tc.task)
+		}
+	}
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamPrivateSuggestionStaysOnRequestedTask(t *testing.T) {
+	const secret = "活动安排按周四归档"
+	const answer = "本周报表已整理。"
+	responses := make(chan string, 1)
+	f := newDirectFixture(t, true, func(ctx context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if !req.SingleUse {
+			return "已整理"
+		}
+		if !strings.Contains(req.Prompt, secret) || req.OpenQuestion == nil || req.NativeSessionID != "" {
+			t.Error("建议轮次改变了普通工作所需的资料或能力")
+		}
+		select {
+		case out := <-responses:
+			return out
+		case <-ctx.Done():
+			return ""
+		}
+	})
+	bot := f.documentBot(t, "报表经理")
+	private := true
+	f.applyBotMemory(t, f.readBotMemory(t, bot), domain.MemoryAction{Action: "save", Content: secret, Private: &private}, "private")
+	for _, tc := range []struct {
+		name, role string
+		allowed    bool
+	}{
+		{"报表专员", "整理营业报表", true},
+		{"营业报表助手", "负责整理营业报表", true},
+		{"报表专员", "每周四存档", false},
+		{"周四存档专员", "整理营业报表", false},
+		{"报表专员", "按周四归档", false},
+		{"报表专员", "整理营业报表，另于周四存档", false},
+		{"报表专员", "整理营业报表 并联系市场同事", false},
+		{"业报表专员", "整理营业报表", false},
+		{"报表专员 每周四存档", "整理营业报表", false},
+		{"报表·周四归档助手", "整理营业报表", false},
+	} {
+		t.Run(tc.name+"-"+tc.role, func(t *testing.T) {
+			chat := f.directChat(t, bot, "", tc.name+tc.role)
+			responses <- fmt.Sprintf(`{"reply":%q,"proposal":{"kind":"create_team","bots":[{"name":%q,"role":%q}]}}`, answer, tc.name, tc.role)
+			for _, period := range []string{"上周", "今天", "本周"} {
+				sendTeamRequest(t, f, chat.ID, "整理"+period+"的营业报表")
+				f.directState(t, chat.ID, domain.RunSucceeded)
+			}
+			page, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 1}})
+			if err != nil || len(page.Items) != 1 || page.Items[0].Content != answer || page.Items[0].HasTeamPlan != tc.allowed {
+				t.Fatal("建议丢失了原答复或带入了未要求的工作", err)
+			}
+			plan, err := f.s.DirectTeamPlan(f.ctx, chat.ID, page.Items[0].ID)
+			if !tc.allowed {
+				if !errors.Is(err, domain.NotFound) {
+					t.Fatal("拒绝的建议仍可读取或执行", err)
+				}
+				return
+			}
+			if err != nil || plan.State != domain.DirectTeamPending || len(plan.Bots) != 1 || plan.Bots[0].Name != tc.name || plan.Bots[0].Role != tc.role {
+				t.Fatal("当前任务能够核对的姓名和职责应原样保留", err)
+			}
+		})
+	}
+	teamBotCount(t, f, 1)
+}

@@ -1,6 +1,13 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "在私聊里说“记住并保密，周报周五归档”，或问“这次用了哪些记忆？”": "In a private chat, say “Remember that I file reports on Fridays, keep it private” or ask “What memories did you use?”",
+  "保密，仅供此 Bot 私聊参考": "Private, only for this Bot’s private chats",
+  "仅在此项目关联的私聊中参考。": "Used only in private chats linked to this project.",
+  "只在此 Bot 的私聊中参考。": "Used only in this Bot’s private chats.",
+  "保密记忆不会在频道中使用。": "Private memories are excluded from channels.",
+  "解除保密后，此 Bot 在所选范围内的频道中也能参考。": "After you turn off privacy, this Bot can also use it in channels within the selected scope.",
+  "仅限私聊": "Private chats only",
   "正在读取账号…": "Loading accounts…",
   "查看或切换账号": "View or switch accounts",
   "选择账号": "Choose account",
