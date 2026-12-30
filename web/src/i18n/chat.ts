@@ -6,7 +6,7 @@ export const t = translator({
   "关闭后，Bot 不能再接收新的私下交接，原交接也不会继续回传结果。": "When disabled, Bots cannot receive new handoffs or return results from earlier handoffs.",
   "正在读取协作设置…": "Loading collaboration settings…",
   "在私聊中交接": "Hand off work in a private chat",
-  "输入「发给小圆：请核对这份名单」或「@小圆 请核对这份名单」。只交接指定的文字，结果会回到原私聊。": "Enter “@小圆 Check this list”. Only the specified text is sent. The result comes back to the original chat.",
+  "输入「发给小圆：请核对这份名单」或「@小圆 请核对这份名单」。只交接指定的文字，结果会回到原私聊。": "Enter “@Yuan Check this list” with the Bot’s actual name in place of “Yuan”. Only the specified text is sent. The result comes back to the original chat.",
   "你可以对单个 Bot 说「不要私下联系其他 Bot，先问我」「禁止联系其他 Bot」或「允许联系其他 Bot」。": "Tell a Bot “Ask me before contacting other Bots”, “Do not contact other Bots”, or “Allow contacting other Bots”.",
   "交接回执不符，请核对原消息。": "The handoff receipt did not match. Check the original message.",
   "确认交接": "Confirm handoff",
