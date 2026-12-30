@@ -34,6 +34,11 @@ async page => {
     await button(page, "频道侧栏").click();
     await button(page, "核对月末发票 已完成").click();
     await button(page, "更多任务操作").click();
+    await page.getByRole("menuitem", { name: "任务产物", exact: true }).waitFor();
+    await page.getByRole("menuitem", { name: "任务变更", exact: true }).click();
+    await page.getByRole("region", { name: "任务变更记录" }).waitFor();
+    await button(page, "返回任务活动").click();
+    await button(page, "更多任务操作").click();
     await page.getByRole("menuitem", { name: "示教为技能" }).click();
     const steps = field(dialog, "操作步骤");
     if (await steps.inputValue() !== "1. 读取文件") throw Error("未从最终执行回执提取成功步骤");

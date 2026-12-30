@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
+import { ArtifactNavigation } from "../artifacts/ArtifactNavigation";
 import { stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest } from "./shared";
 import OperationsPanel from ".";
@@ -27,7 +29,7 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const field = (name: string) => screen.getByRole("textbox", { name });
 const edit = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 
-async function openTask(result: unknown, readOnly = false) {
+async function openTask(result: unknown, readOnly = false, trigger = "更多任务操作") {
   const writes: unknown[] = [];
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") {
@@ -43,12 +45,34 @@ async function openTask(result: unknown, readOnly = false) {
       name: "audit", content: "已人工核对", content_sha256: "123" };
     return { items: [] };
   });
-  render(<OperationsPanel section="tasks" scope={scope} readOnly={readOnly} members={[]} revision={0}
-    focusedTask="task" request={request as ApiRequest} />);
+  render(<ArtifactNavigation revision={() => 0} onJump={vi.fn()}>
+    <OperationsPanel section="tasks" scope={scope} readOnly={readOnly} members={[]} revision={0}
+      focusedTask="task" request={request as ApiRequest} />
+  </ArtifactNavigation>);
   await screen.findByRole("heading", { name: task.title });
-  click("更多任务操作");
+  click(trigger);
   return { request, writes };
 }
+
+it.each([
+  ["zh-CN", "更多任务操作", "任务产物", "任务变更", "示教为技能", "工作树", "返回任务活动"],
+  ["en-US", "More task actions", "Task artifacts", "Task changes", "Teach as a skill", "Worktrees", "Back to task activity"],
+] as const)("已交付任务的 %s 菜单可从变更历史返回并示教", async (locale, trigger, artifacts, changes, teach, trees, back) => {
+  await setLocale(locale);
+  try {
+    const { writes } = await openTask(run, false, trigger);
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual([artifacts, changes, teach, trees]);
+    fireEvent.click(screen.getByRole("menuitem", { name: changes }));
+    click(back);
+    expect(screen.getByRole("button", { name: trigger })).toHaveFocus();
+    click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: teach }));
+    expect(await screen.findByRole("dialog", { name: teach })).toBeVisible();
+    expect(writes).toHaveLength(0);
+  } finally {
+    await setLocale("zh-CN");
+  }
+});
 
 it("从当前交付提取已确认成功的动作，审核前不写入，保存后仍需确认才能共享", async () => {
   const { writes } = await openTask(run);
