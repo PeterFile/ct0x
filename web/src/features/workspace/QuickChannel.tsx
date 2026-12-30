@@ -80,7 +80,7 @@ export function QuickChannel({ projects, conversations, removedScopes, updating,
         onClick={event => recent && !error ? void create({ project_id: recent.id }) : choose(event.currentTarget)}>
         <Icon name="plus" size={15} />{t("新建")}
       </Button>
-      <Button variant="icon" aria-label={t("选择项目和成员")} aria-haspopup="dialog" data-tip={t("自定义频道或创建群聊")} disabled={busy}
+      <Button variant="icon" aria-label={t("选择项目和成员")} aria-description={t("自定义频道或创建群聊")} aria-haspopup="dialog" data-tip={t("自定义")} disabled={busy}
         onClick={event => choose(event.currentTarget)}><Icon name="down" size={14} /></Button>
     </div>
     {!entry && failure && <AlertBanner variant="danger" size="sm" title={failure} dismissible onOpenChange={() => setFailure("")} />}

@@ -292,3 +292,124 @@ func TestBotGroupBroadcastKeepsLowerPolicyAndAudience(t *testing.T) {
 		t.Fatal("原发送请求重放时改写了收件范围")
 	}
 }
+
+func TestBotGroupReplyAndAudienceKeepOriginalMembers(t *testing.T) {
+	f := newFixture(t)
+	ids := groupBots(t, f)
+	f = createGroup(t, f, ids[:3])
+	team, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(team.Items) != 3 {
+		t.Fatalf("群成员 %v %v", team, err)
+	}
+	old := team.Items[0]
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		_, err := tx.InsertMessage(domain.Message{Scope: f.scope, ID: "before-leave", SenderID: old.ID, SourceKind: domain.SourceMember, Content: "我来核对", CreatedAt: old.CreatedAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply := f.message(t, domain.MessageInput{Content: "继续核对", ReplyToMessageID: "before-leave"}, key("reply"))
+	broadcast := f.message(t, domain.MessageInput{Content: "@everyone 请查看议题"}, key("broadcast"))
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, old.ID, key("leave")); err != nil {
+		t.Fatal(err)
+	}
+	rejoined := f.joinReferenceBot(t, old.BotID)
+	if rejoined.ID == old.ID || rejoined.Name != old.Name {
+		t.Fatal("重新加入群聊的 Bot 应使用新的成员身份")
+	}
+	resolved, err := f.completeFixtureRoute(f.ctx, reply)
+	route := resolved.Message.Route
+	if err != nil || route == nil || route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 ||
+		len(route.DeliveryOutcomes) != 1 || route.DeliveryOutcomes[0].RecipientMemberID != old.ID {
+		t.Fatalf("回复被转给了原发言人以外的成员 %+v %v", route, err)
+	}
+	resolved, err = f.completeFixtureRoute(f.ctx, broadcast)
+	route = resolved.Message.Route
+	if err != nil || route == nil || route.Status != domain.MessageRouteResolved || len(route.RecipientMemberIDs) != 2 ||
+		!slices.Contains(route.RecipientMemberIDs, team.Items[1].ID) || !slices.Contains(route.RecipientMemberIDs, team.Items[2].ID) ||
+		len(route.DeliveryOutcomes) != 3 || !slices.Equal(resolved.Message.RecipientMemberIDs, broadcast.Message.RecipientMemberIDs) {
+		t.Fatalf("群发改写了发送时的收件人或向重入的同名成员补发 %+v %v", route, err)
+	}
+	named := f.routedMessage(t, domain.MessageInput{Content: "@" + old.Name + " @" + old.Name + " 请查看"}, key("new-mention"), fixtureRouteSpec{})
+	if named.Message.Route == nil || !slices.Equal(named.Message.Route.RecipientMemberIDs, []domain.ID{rejoined.ID}) {
+		t.Fatalf("再次点名应只投给当前同名成员一次 %+v", named.Message.Route)
+	}
+}
+
+func TestBotGroupDirectChatIsolation(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	ids := groupBots(t, f)
+	f = createGroup(t, f, ids[:2])
+	direct := f.directChat(t, ids[0], "", "单独核对")
+	private := f.directSend(t, direct.ID, "私聊限定紫藤记录")
+	privateRun := nextRun(t, f.p)
+	f.directState(t, direct.ID, domain.RunSucceeded)
+	if _, err := f.s.SendMessage(f.ctx, f.scope, domain.MessageInput{Content: "@everyone 讨论", ReplyToMessageID: private.ID}, key("quote-private")); !errors.Is(err, domain.NotFound) {
+		t.Fatalf("群聊引用了私聊消息 %v", err)
+	}
+	public := f.message(t, domain.MessageInput{Content: "@研究员 群内青杉计划"}, key("public")).Message
+	groupRun := nextRun(t, f.p)
+	if !strings.Contains(privateRun.Prompt, private.Content) || !strings.Contains(groupRun.Prompt, "群内青杉计划") ||
+		strings.Contains(groupRun.Prompt, private.Content) || privateRun.SessionID == groupRun.SessionID || groupRun.NativeSessionID != "" {
+		t.Fatal("同一个 Bot 在私聊与群聊间共用了私聊输入或执行会话")
+	}
+	if _, err := f.s.SendDirectMessage(f.ctx, direct.ID, domain.DirectMessageInput{Content: "继续", ReplyToMessageID: public.ID}, key("quote-group")); !errors.Is(err, domain.NotFound) {
+		t.Fatalf("私聊引用了群消息 %v", err)
+	}
+	next := f.directSend(t, direct.ID, "继续单独核对")
+	follow := nextRun(t, f.p)
+	f.directState(t, direct.ID, domain.RunSucceeded)
+	if !strings.Contains(follow.Prompt, next.Content) || strings.Contains(follow.Prompt, "群内青杉计划") || follow.SessionID != privateRun.SessionID {
+		t.Fatal("回到原私聊时混入群聊内容或丢失原会话")
+	}
+}
+
+func TestBotGroupAddressDoesNotExpandTaskReferencesOrMixedMentions(t *testing.T) {
+	f := newFixture(t)
+	ids := groupBots(t, f)
+	f = createGroup(t, f, ids[:2])
+	for _, title := range []string{"everyone", "核对导出口径", "研究员"} {
+		task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: title}, key("task:"+title))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := domain.MessageInput{Content: "@" + title + " 看一下进度", References: []domain.MessageReference{{Kind: "task", TaskID: task.ID, Revision: task.Revision}}}
+		sent, err := f.s.SendMessage(f.ctx, f.scope, input, key("reference:"+title))
+		if err != nil || len(sent.Message.RecipientMemberIDs) != 0 || len(sent.Message.References) != 1 || sent.Message.References[0].Title != title {
+			t.Errorf("任务引用 %s 被当作群聊点名 %+v %v", title, sent.Message, err)
+		}
+		if title == "核对导出口径" {
+			input.Content = "@研究员 核对这项任务"
+			item := f.message(t, input, key("task-mention"))
+			if len(item.Message.RecipientMemberIDs) != 1 {
+				t.Fatalf("无关任务引用吞掉了开头点名 %+v", item.Message)
+			}
+		}
+	}
+	if _, err := f.s.SendMessage(f.ctx, f.scope, domain.MessageInput{Content: "@研究员 @everyone 请回复"}, key("mixed")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("混合点名不应悄悄扩大到全员 %v", err)
+	}
+}
+
+func TestBotGroupAddressStaysInOneGroup(t *testing.T) {
+	f := newFixture(t)
+	ids := groupBots(t, f)
+	f = createGroup(t, f, ids[:2])
+	first := f.message(t, domain.MessageInput{Content: "@研究员 仅限本群"}, key("first"))
+	second, err := f.s.CreateQuickChannel(f.ctx, domain.QuickChannelInput{BotGroup: true, BotIDs: ids[:2]}, key("second-group"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: second.ProjectID, ChannelID: second.ID}
+	if _, err := f.s.SendMessage(f.ctx, f.scope, domain.MessageInput{Content: "@everyone 接着聊", ReplyToMessageID: first.Message.ID}, key("other-quote")); !errors.Is(err, domain.NotFound) {
+		t.Fatalf("共享 Bot 的其他群能引用本群消息 %v", err)
+	}
+	foreign := f.routedMessage(t, domain.MessageInput{Content: "接着聊", RecipientMemberIDs: first.Message.RecipientMemberIDs}, key("foreign"), fixtureRouteSpec{})
+	if route := foreign.Message.Route; route == nil || route.Status != domain.MessageRouteUnavailable || len(route.RecipientMemberIDs) != 0 {
+		t.Fatalf("跨群成员 ID 意外送达 %+v", route)
+	}
+	local := f.routedMessage(t, domain.MessageInput{Content: "@研究员 只看此群"}, key("local"), fixtureRouteSpec{})
+	if route := local.Message.Route; route == nil || len(route.RecipientMemberIDs) != 1 || slices.Equal(route.RecipientMemberIDs, first.Message.RecipientMemberIDs) {
+		t.Fatalf("同一 Bot 的两个群共用成员身份 %+v", route)
+	}
+}

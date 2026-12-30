@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
+import { t } from "../i18n/shell";
 import { readLocal, removeLocal, writeLocal } from "../api/client";
 
 export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; width: number } | undefined>(undefined);
   const id = pane === "subarea" ? "subarea-split" : "channel-context";
-  const label = pane === "subarea" ? "调整子区宽度" : "调整右栏宽度";
+  const label = pane === "subarea" ? t("调整子区宽度") : t("调整右栏宽度");
   const property = "--preferred-" + pane;
   const storageKey = "aw:v1:pane-width:" + pane;
   const minWidth = pane === "subarea" ? 320 : 288;
@@ -34,13 +35,13 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
     const observer = new ResizeObserver(() => {
       const width = target.offsetWidth;
       node.setAttribute("aria-valuenow", String(width));
-      node.setAttribute("aria-valuetext", width + " 像素");
+      node.setAttribute("aria-valuetext", t("{0} 像素", width));
       node.setAttribute("aria-valuemax", String(node.parentElement!.clientWidth));
     });
     observer.observe(target);
     observer.observe(node.parentElement!);
     return () => observer.disconnect();
-  }, [id]);
+  }, [id, label]);
 
   function resize(width?: number) {
     const main = handle.current?.parentElement;
@@ -51,7 +52,7 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
 
   return <div ref={handle} className="pane-divider" data-pane={pane} role="separator" tabIndex={0}
     aria-label={label} aria-controls={id} aria-orientation="vertical" aria-valuemin={minWidth}
-    aria-description="左右方向键每次调整 16 像素，按 Enter 或双击复位"
+    aria-description={t("左右方向键每次调整 16 像素，按 Enter 或双击复位")}
     onDoubleClick={() => { resize(); remember(true); }}
     onPointerDown={event => {
       const target = document.getElementById(id);

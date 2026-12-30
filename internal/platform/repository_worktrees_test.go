@@ -192,6 +192,17 @@ func TestSelectedTaskDelivery(t *testing.T) {
 			if err != nil || len(changes.Items) != 1 {
 				t.Fatalf("missing run changes: %v", err)
 			}
+			versions, err := f.s.ArtifactVersions(f.ctx, f.scope, domain.ArtifactQuery{RunID: attempt.TurnID})
+			if err != nil || len(versions.Items) != len(changes.Items[0].Files) {
+				t.Fatalf("工作树留存与变更不一致 %+v %v", versions, err)
+			}
+			artifacts := make(map[string]domain.ArtifactVersion)
+			for _, v := range versions.Items {
+				if v.TreeID == "" || v.RepositoryID == "" || v.FileKey == "" || v.ArtifactID == "" || v.Source != "worktree" {
+					t.Fatalf("未记录工作树来源 %+v", v)
+				}
+				artifacts[v.FileKey] = v
+			}
 			var patches string
 			seen := map[string]bool{}
 			for _, file := range changes.Items[0].Files {
@@ -201,6 +212,20 @@ func TestSelectedTaskDelivery(t *testing.T) {
 				seen[file.Key] = true
 				if mode != "legacy" && (file.RepositoryID == "" || file.TreeID == "" || file.RepositoryName == "") {
 					t.Fatal("missing repository change identity")
+				}
+				version := artifacts[file.Key]
+				if version.Path != file.Path || mode != "legacy" && (version.TreeID != file.TreeID || version.RepositoryID != file.RepositoryID) {
+					t.Fatalf("同名文件归属错乱 %+v %+v", version, file)
+				}
+				expected := "created"
+				if file.Path == "shared.txt" {
+					expected = "task-0"
+					if multi && file.RepositoryID == secondID {
+						expected = "task-1"
+					}
+				}
+				if got := artifactText(t, f, version.ID, ""); got != expected {
+					t.Fatalf("工作树 %s 留存了 %q", version.TreeID, got)
 				}
 				patch, err := f.s.ChangeFile(f.ctx, pid, attempt.TurnID, file.Key)
 				if err != nil {

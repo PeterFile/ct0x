@@ -139,6 +139,11 @@ func groupDelimiter(r rune) bool {
 	return unicode.IsSpace(r) || strings.ContainsRune(",，:：、。!！?？；;", r)
 }
 
+func groupAddressMatches(text, name string) bool {
+	tail, ok := strings.CutPrefix(text, name)
+	return ok && (tail == "" || strings.IndexFunc(tail, groupDelimiter) == 0)
+}
+
 func bindGroupAddresses(r domain.Reader, scope domain.Scope, in *domain.MessageInput) error {
 	if in.TaskID != "" || in.SubareaID != "" || in.SteerTurnID != "" || in.QueueTurnID != "" || len(in.RecipientMemberIDs) != 0 {
 		return nil
@@ -151,18 +156,39 @@ func bindGroupAddresses(r domain.Reader, scope domain.Scope, in *domain.MessageI
 	if err != nil || !c.BotGroup {
 		return err
 	}
+	if len(in.References) > 16 {
+		return domain.Invalid
+	}
+	var taskTitles []string
+	for _, ref := range in.References {
+		if ref.Kind != "task" {
+			continue
+		}
+		task, err := r.Task(scope, ref.TaskID)
+		if err != nil {
+			return staleReference
+		}
+		taskTitles = append(taskTitles, task.Title)
+	}
 	team, err := r.Members(scope, domain.PageQuery{Limit: domain.MaxBotGroupMembers})
 	if err != nil {
 		return err
 	}
 	for strings.HasPrefix(text, "@") {
 		text = text[1:]
+		for _, title := range taskTitles {
+			if groupAddressMatches(text, title) {
+				return nil
+			}
+		}
 		end := strings.IndexFunc(text, groupDelimiter)
 		if end < 0 {
 			end = len(text)
 		}
 		if strings.EqualFold(text[:end], "everyone") {
-			in.RecipientMemberIDs = in.RecipientMemberIDs[:0]
+			if len(in.RecipientMemberIDs) != 0 {
+				return domain.Problem{Code: domain.Invalid, Message: "请只点名要联系的 Bot，或在消息开头用 @everyone 群发"}
+			}
 			for _, member := range team.Items {
 				in.RecipientMemberIDs = append(in.RecipientMemberIDs, member.ID)
 			}
@@ -171,8 +197,7 @@ func bindGroupAddresses(r domain.Reader, scope domain.Scope, in *domain.MessageI
 		var id domain.ID
 		length := 0
 		for _, member := range team.Items {
-			if tail, ok := strings.CutPrefix(text, member.Name); ok && len(member.Name) > length &&
-				(tail == "" || strings.IndexFunc(tail, groupDelimiter) == 0) {
+			if len(member.Name) > length && groupAddressMatches(text, member.Name) {
 				id, length = member.ID, len(member.Name)
 			}
 		}

@@ -3045,3 +3045,55 @@ it("只有群聊开头未绑定收件人的 @everyone 提示群发", async () =>
   fireEvent.change(input, { target: { value: "@everyone" } });
   expect(screen.queryByRole("button", { name: /@everyone/ })).toBeNull();
 });
+
+it("群聊进退通知可切换语言，保留历史名称和同文的普通消息", async () => {
+  const joined: Message = { ...message, source_kind: "platform", content: "小青 加入了群聊" };
+  const left = { ...joined, id: "m2", sequence: 2, content: "小青 退出了群聊" };
+  const ordinary = { ...message, id: "m3", sequence: 3, content: joined.content };
+  vi.stubGlobal("fetch", vi.fn(async () => page(ordinary, left, joined)));
+  const props = chat([member]).props;
+  const view = render(<Chat {...props} botGroup />);
+  await screen.findByText(left.content);
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    view.rerender(<Chat {...props} botGroup />);
+    expect(screen.getByText("小青 joined the group")).toBeVisible();
+    expect(screen.getByText("小青 left the group")).toBeVisible();
+    expect(screen.getByText(ordinary.content)).toBeVisible();
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+});
+
+it.each(["核对导出口径", "everyone"])("群聊里用 @ 选择任务 %s 不会变成点名或群发", async title => {
+  const writes = captureMessage();
+  const task: Task = { ...scope, id: "t-sync", title, status: "running", revision: 2, assignee_member_id: member.id };
+  render(<Chat {...chat([member, whale]).props} botGroup tasksById={new Map([[task.id, task]])} />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+  const picker = screen.getByRole("group", { name: "选择要提及的成员" });
+  fireEvent.click(within(picker).getByRole("button", { name: new RegExp("^" + title) }));
+  expect(input).toHaveValue("#" + title);
+  expect(screen.queryByText(/将按开头|将发送给群内|未指定收件人/)).toBeNull();
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content: "#" + title, references: [{ kind: "task", task_id: task.id, title, revision: 2 }] });
+});
+
+it("群聊恢复 @everyone 任务旧草稿时保留引用和原文，不提示全员投递", async () => {
+  const writes = captureMessage();
+  const references = [{ kind: "task", task_id: "t-sync", title: "everyone", revision: 2 }];
+  const content = "@everyone 看一下进度";
+  const props = chat([member, whale]).props;
+  localStorage.setItem("aw:v1:draft:" + props.path, JSON.stringify({ content, references, recipients: [] }));
+  render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue(content);
+  expect(screen.queryByText(/将按开头|将发送给群内/)).toBeNull();
+  await readyToSend();
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content, references });
+});

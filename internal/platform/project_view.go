@@ -268,6 +268,18 @@ func (job run) finishProjectView(ctx context.Context, tx domain.Transaction, eve
 		changes.Partial = changes.Partial || file.Partial
 		changes.Files = append(changes.Files, file)
 	}
+	if len(changes.Files) > 0 {
+		var applied, conflicted []domain.FileChange
+		for _, file := range changes.Files {
+			if file.Attribution == "conflict" {
+				conflicted = append(conflicted, file)
+			} else {
+				applied = append(applied, file)
+			}
+		}
+		job.artifacts.files(job, tx, v.files.Artifacts(applied, false), "native", "isolated")
+		job.artifacts.files(job, tx, v.files.Artifacts(conflicted, true), "conflict", "conflict")
+	}
 	if len(versions) > 0 {
 		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: t.MemberID, Type: "project_versions_applied",
 			EntityType: "turn", EntityID: t.ID, Payload: auditPayload(versions), CreatedAt: now()}); err != nil {

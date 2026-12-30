@@ -3,9 +3,9 @@ async page => {
   const button = name => by("button", name);
   const message = by("textbox", "消息");
   const timeline = by("region", "消息时间线");
-  const request = async (target, suffix) => {
+  const request = async (target, suffix, method = "POST") => {
     const [response] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(suffix)),
+      page.waitForResponse(r => r.request().method() === method && new URL(r.url()).pathname.endsWith(suffix)),
       target.click(),
     ]);
     if (!response.ok()) throw Error(suffix + " 请求失败 " + response.status());
@@ -19,7 +19,10 @@ async page => {
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("选择项目和成员").click();
+  const customize = button("选择项目和成员");
+  await customize.hover();
+  await page.getByRole("tooltip").filter({ hasText: /^自定义$/ }).waitFor();
+  await customize.click();
   await button("Bot 群聊").click();
   await by("textbox", "群聊名称").fill("发布计划");
   await by("checkbox", "研究员").check();
@@ -40,6 +43,20 @@ async page => {
   const joined = timeline.getByRole("article").filter({ hasText: "加入了群聊" });
   await joined.nth(2).waitFor();
   if (await joined.count() !== 3) throw Error("加入记录重复");
+  await button("添加附件或引用文件、任务").click();
+  const [artifacts] = await Promise.all([
+    page.waitForResponse(r => {
+      const url = new URL(r.url());
+      return url.pathname === "/api/v1/projects/" + channel.project_id + "/artifacts" && url.searchParams.get("channel_id") === channel.id;
+    }),
+    by("menuitem", "频道产物").click(),
+  ]);
+  if (!artifacts.ok()) throw Error("群聊产物读取失败");
+  const dialog = by("dialog", "项目产物");
+  await dialog.getByText("没有匹配的产物", { exact: true }).waitFor();
+  await capture("group-artifacts", 1440);
+  await button("关闭产物").click();
+  await dialog.waitFor({ state: "hidden" });
   const offset = await joined.first().evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el.querySelector(".member-notice-text"));
@@ -107,5 +124,74 @@ async page => {
     throw Error("刷新后消息不一致");
   }
   await capture("group-chat-mobile", 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("频道成员，共 3 人").click();
+  const panel = by("dialog", "频道成员");
+  await button("成员操作 文件检索员").click();
+  await by("menuitem", "将文件检索员移出频道").click();
+  const left = await request(button("确认移出文件检索员"), "/members/" + ids["文件检索员"], "DELETE");
+  if (left.status !== "left" || left.id !== ids["文件检索员"]) throw Error("群聊移除成员错误");
+  await panel.getByRole("heading", { name: "已加入 2" }).waitFor();
+  await timeline.getByText(/文件检索员.*退出了群聊/).first().waitFor();
+  for (const open of [
+    () => button("成员操作 研究员").click(),
+    () => panel.getByRole("button", { name: /^成员头像 研究员/ }).click({ button: "right" }),
+  ]) {
+    await open();
+    const leave = page.getByRole("menuitem", { name: /^将研究员移出频道/ });
+    await leave.getByText("群聊至少保留 2 个 Bot").waitFor();
+    if (await leave.isEnabled()) throw Error("群聊剩两人仍可移出");
+    await page.keyboard.press("Escape");
+  }
+  const add = panel.getByRole("button", { name: "添加 Bot", exact: true });
+  let size = 2;
+  for (const name of ["文件检索员", "设计师", "实验员", "校对员"]) {
+    await add.click();
+    const choices = by("dialog", "选用已有 Bot");
+    const existing = choices.getByRole("button", { name: "研究员", exact: true });
+    await existing.waitFor();
+    if (await existing.isEnabled()) throw Error("已入群的 Bot 可以重复加入");
+    await choices.getByRole("button", { name, exact: true }).click();
+    const member = await request(button("加入频道"), "/members");
+    if (member.name !== name || !member.bot_id || member.id === ids[name]) throw Error("加入成员身份不符 " + name);
+    await panel.getByRole("heading", { name: "已加入 " + ++size }).waitFor();
+  }
+  const blocked = "群聊最多容纳 6 个 Bot";
+  await panel.getByText(blocked).waitFor();
+  if (await add.isEnabled() || await add.getAttribute("aria-description") !== blocked) throw Error("群聊人数已满时缺少原因");
+  await capture("group-members-full", 1440);
+  await capture("group-members-mobile", 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("关闭成员列表").click();
+  const task = await page.evaluate(async path => {
+    const response = await fetch(path + "/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "group-task-everyone" },
+      body: JSON.stringify({ title: "everyone" }),
+    });
+    if (!response.ok) throw Error("无法创建同名任务");
+    return response.json();
+  }, path);
+  await page.reload();
+  await message.fill("@ever");
+  await page.getByRole("button", { name: /^everyone/ }).click();
+  if (await message.inputValue() !== "#everyone" || await page.getByText("将发送给群内全部 Bot").count()) {
+    throw Error("引用 everyone 任务时错误提示群发");
+  }
+  await page.keyboard.insertText(" 请看进度");
+  const reference = await request(button("发送"), "/messages");
+  if (reference.message.recipient_member_ids?.length || reference.message.references?.[0]?.task_id !== task.id) {
+    throw Error("选择任务变成了群发或丢失原任务");
+  }
+  await button("工作区设置").click();
+  const settings = by("searchbox", "查找设置项");
+  await settings.fill("language");
+  await settings.press("Enter");
+  await button("English").click();
+  await button("Back to workspace").click();
+  await page.getByText("文件检索员 left the group", { exact: true }).waitFor();
+  await page.getByText("文件检索员 joined the group", { exact: true }).nth(1).waitFor();
+  await page.getByText("谁能复核计划？", { exact: true }).first().waitFor();
+  await capture("group-language", 1440);
   return "bot-group-e2e passed";
 }
