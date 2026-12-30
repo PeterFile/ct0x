@@ -91,3 +91,48 @@ func readCases(t *testing.T, name string) []frozenCase {
 	}
 	return rows
 }
+
+func TestDispatchExamplesBindVisibleTasks(t *testing.T) {
+	seen := make(map[routeproposal.Intent]bool)
+	lines := bufio.NewScanner(bytes.NewReader(readFile(t, "testdata/dispatch-rubric.jsonl")))
+	for lines.Scan() {
+		var row struct {
+			Case    string
+			Message string
+			Action  routeproposal.Intent
+			TaskRef *string `json:"task_ref"`
+		}
+		if err := json.Unmarshal(lines.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		in := routeproposal.Input{Message: row.Message, Project: routeproposal.Project{Name: "回放"}, Tasks: []routeproposal.TaskCandidate{{ID: "export", Title: "修复 CSV 列顺序"}}}
+		var question *string
+		if row.Action == routeproposal.Clarify {
+			question = &row.Message
+		}
+		data, err := json.Marshal(map[string]any{
+			"action": row.Action, "task_ref": row.TaskRef, "reason": row.Message, "goal_summary": "核对导出",
+			"speaker_ref": nil, "clarification": question, "objective_ref": nil, "supplemental_requirement": nil,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := build(t, in).Decode(bytes.NewReader(data))
+		if err != nil || result.Intent != row.Action || (row.TaskRef == nil && result.TaskID != "") || (row.TaskRef != nil && result.TaskID != "export") {
+			t.Fatalf("%s 未按可见任务解析 %v %v", row.Case, result, err)
+		}
+		if row.TaskRef != nil {
+			in.Tasks = nil
+			reject(t, build(t, in), bytes.NewReader(data))
+		}
+		seen[row.Action] = true
+	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, intent := range []routeproposal.Intent{routeproposal.Discuss, routeproposal.NewWork, routeproposal.ContinueTask, routeproposal.Clarify} {
+		if !seen[intent] {
+			t.Errorf("分派样本缺少 %s", intent)
+		}
+	}
+}

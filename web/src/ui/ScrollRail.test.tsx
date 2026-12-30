@@ -7,7 +7,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(content = 220) {
+function setup(content = 220, viewport = 200) {
   let measure = () => {};
   vi.stubGlobal("ResizeObserver", class {
     constructor(update: () => void) { measure = update; }
@@ -22,7 +22,7 @@ function setup(content = 220) {
   </div>);
   const list = screen.getByRole("region");
   Object.defineProperties(list, {
-    clientHeight: { value: 200 },
+    clientHeight: { value: viewport },
     scrollHeight: { get: () => content },
   });
   act(() => measure());
@@ -47,6 +47,21 @@ it("只多一项的菜单滑块不超过轨道四成，长列表保留最短滑�
   expect(list.scrollTop).toBe(0);
   resize(120);
   expect(track).not.toBeVisible();
+});
+
+it.each([36, 79, 80, 81, 320])("长列表在 %ipx 轨道上仍能拖到两端", size => {
+  const viewport = size + 12;
+  const { list } = setup(1_000_000, viewport);
+  const track = list.querySelector<HTMLElement>(".scroll-track")!;
+  const thumb = list.querySelector<HTMLElement>(".scroll-thumb")!;
+  const length = parseFloat(thumb.style.height);
+  expect(length).toBeCloseTo(size < 80 ? size * .4 : 32);
+  track.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(thumb, { pointerId: 1, button: 0, clientY: 0 });
+  fireEvent.pointerMove(track, { pointerId: 1, clientY: size - length });
+  expect(list.scrollTop).toBeCloseTo(1_000_000 - viewport);
+  fireEvent.pointerMove(track, { pointerId: 1, clientY: 0 });
+  expect(list.scrollTop).toBe(0);
 });
 
 it("滚动菜单时显示滑块，停滚 800ms 后隐藏", () => {
