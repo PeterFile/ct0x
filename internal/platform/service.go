@@ -91,6 +91,20 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	if cfg.MaxActive <= 0 {
 		cfg.MaxActive = 1
 	}
+	if cfg.Browser != nil {
+		if err := db.View(context.Background(), func(r domain.Reader) error {
+			workspace, err := r.Workspace()
+			if err != nil {
+				return err
+			}
+			if workspace.TeamHostID != "" {
+				cfg.Browser = nil
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	defaultNode, nodes, err := loadExecutionNodes(context.Background(), db, provider, cfg.ExecutionNodes)
 	if err != nil {
 		return nil, err

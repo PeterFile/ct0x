@@ -1,5 +1,9 @@
 async page => {
   page.setDefaultTimeout(15000);
+  let memoryRequests = 0;
+  page.on("request", request => {
+    if (/\/memory\/(preview|actions)$/.test(new URL(request.url()).pathname)) memoryRequests++;
+  });
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
   const size = width => page.setViewportSize({ width, height: 900 });
   const settings = async () => {
@@ -30,17 +34,21 @@ async page => {
     await button(name, sidebar).click();
     await page.getByRole("heading", { name: name + "的私聊", exact: true }).waitFor();
     if (name === "乙") await size(390);
+    const composer = page.getByRole("textbox", { name: "消息", exact: true });
+    await composer.fill(name + "的草稿");
     await button("分享网页").click();
     const panel = page.getByRole("dialog", { name: "分享网页选区" });
     await panel.getByText(/controlled-model/).waitFor();
-    await panel.getByRole("textbox").fill(name + "的请求");
+    await panel.getByRole("textbox").fill(name === "甲" ? "请记住并保密：甲的请求" : "乙的请求");
     const request = button("发起主机确认", panel);
     await capture(name === "甲" ? "share-desktop" : "share-mobile", request);
     await request.click();
     await panel.waitFor({ state: "detached" });
     await page.locator(".message-history").getByText(name === "甲" ? "已读[本轮网页选区]" : "收到更新", { exact: true }).first().waitFor();
+    if (await composer.inputValue() !== name + "的草稿") throw Error("网页分享修改了普通私聊草稿");
+    if (memoryRequests || await page.getByRole("region", { name: "私聊记忆" }).count()) throw Error("网页分享触发了记忆指令");
     if (await page.getByText(/网页夹具标记/).count()) throw Error("选区原文泄露");
-    if (name === "乙" && await page.getByText("甲的请求", { exact: true }).count()) throw Error("跨私聊显示了消息");
+    if (name === "乙" && await page.getByText(/甲的请求/).count()) throw Error("跨私聊显示了消息");
   }
   await size(1440);
   await settings();

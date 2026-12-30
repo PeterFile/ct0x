@@ -22,7 +22,7 @@ export function LanguagePicker({ persist = true }: { persist?: boolean }) {
   </div>;
 }
 
-export function GeneralSettings() {
+export function GeneralSettings({ browserSharing }: { browserSharing?: boolean }) {
   return <div>
     <PageHeader title={t("通用设置")} />
     <div className="settings-language">
@@ -32,6 +32,6 @@ export function GeneralSettings() {
       </div>
       <LanguagePicker />
     </div>
-    <BrowserSettings />
+    {browserSharing && <BrowserSettings />}
   </div>;
 }

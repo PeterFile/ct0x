@@ -61,20 +61,24 @@
 .branch-actions { display: flex; gap: var(--space-1); }
 .branch-origin .branch-base { padding-bottom: var(--space-1); }
 .direct-modal select { min-width: 0; width: 100%; }
-.direct-heading > div { min-width: 0; }
-.direct-heading h2 { font-size: var(--text-body); line-height: 20px; }
-.direct-heading :is(h2, small > span) {
-  display: block;
+.im-header-slot:has(> [data-direct]) { pointer-events: none; }
+.im-chat-header[data-direct] > * { pointer-events: auto; }
+.direct-heading {
+  position: absolute;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 104px);
+  gap: 0;
+  padding-inline-end: var(--space-2);
+}
+.direct-heading h2 {
+  min-width: 0;
+  font-size: var(--text-body);
+  line-height: 22px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.direct-heading small {
-  display: flex;
-  white-space: nowrap;
-  font-size: var(--text-meta);
-  color: var(--color-secondary);
-  line-height: 1.3;
 }
 @media (pointer: coarse) {
   .branch-origin .button-link { min-height: 38px; }

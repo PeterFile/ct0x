@@ -65,6 +65,15 @@ it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通�
   expect(button("新建 Bot")).toBeVisible();
 });
 
+it("从 Bot 菜单查工作日志不会新建私聊", () => {
+  const { tree, onBotTarget, direct } = botTree();
+  render(tree(1));
+  fireEvent.click(screen.getByRole("button", { name: "管理 小圆" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作日志" }));
+  expect(onBotTarget).toHaveBeenCalledWith({ kind: "log", id: "round" });
+  expect(direct.open).not.toHaveBeenCalled();
+});
+
 it("行尾菜单、右键与键盘都能管理 Bot，不创建主聊，退出菜单恢复焦点", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
