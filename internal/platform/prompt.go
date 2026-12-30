@@ -365,7 +365,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 					for _, member := range team.Items {
 						if member.TaskID == task.ID && member.ID != job.member.ID && policyWorkerAllowed(p, member.ID) && len(input.TaskTeam) < 12 {
-							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)})
+							peer := publicMember(member)
+							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(peer.Name, 100), Role: textExcerpt(peer.Role, 200)})
 						}
 					}
 				}
@@ -441,6 +442,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		input.Responsibility, input.SkillIDs = prepared.role, prepared.skillIDs
+		if expected.BotID != "" {
+			input.WorkspaceBots, err = workspaceBots(tx, expected.BotID, input.Pending[0].Content)
+			if err != nil {
+				return err
+			}
+			req.SystemPrompt += botRosterPrompt
+		}
 		if len(prepared.references) > 0 {
 			for _, ref := range prepared.references {
 				input.BotReferences = append(input.BotReferences, ref.BotReference)
@@ -475,6 +483,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if input.TaskArtifacts != nil {
 			artifactReadDir, artifactWriteDir = input.TaskArtifacts.ReadDir, input.TaskArtifacts.WriteDir
 		}
+		peers, err := tx.ChannelBotPeers(scope, job.member.BotID)
+		if err != nil {
+			return err
+		}
+		for i := range peers {
+			peers[i].Name = publicBotText(peers[i].Name)
+			peers[i].Role = publicBotText(peers[i].Role)
+		}
 		serialized, err := json.Marshal(struct {
 			Policy           domain.ID
 			Coordinator      domain.ID               `json:"coordinator,omitempty"`
@@ -499,7 +515,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Worktree         *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
 			ArtifactReadDir  string                      `json:"artifact_read_dir,omitempty"`
 			ArtifactWriteDir string                      `json:"artifact_write_dir,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir})
+			BotPeers         []domain.ChannelBotPeer     `json:"bot_peers,omitempty"`
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir, peers})
 		if err != nil {
 			return err
 		}

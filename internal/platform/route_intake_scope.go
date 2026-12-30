@@ -159,8 +159,9 @@ func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) 
 				continue
 			}
 			status := s.nodeProviderStatus(node, m.ProviderID)
-			speakers = append(speakers, routeSpeaker{ID: m.ID, Kind: routeproposal.MemberSpeaker, Name: clipRouteText(m.Name, 0, 120),
-				Role: clipRouteText(m.Role, 0, 120), Identity: routeIdentity([2]any{m, status.Selection()})})
+			name, role := routeMemberCard(m)
+			speakers = append(speakers, routeSpeaker{ID: m.ID, Kind: routeproposal.MemberSpeaker, Name: name,
+				Role: role, Identity: routeIdentity([2]any{m, status.Selection()})})
 		}
 		if page.NextCursor == "" {
 			break
@@ -220,6 +221,31 @@ func (s *Service) chatRecipients(r domain.Reader, setup chatRouteSetup, ids []do
 		members = append(members, id)
 	}
 	return members, unavailable, nil
+}
+
+func routeMemberCard(m domain.Member) (string, string) {
+	peer := publicMember(m)
+	return clipRouteText(peer.Name, 0, 120), clipRouteText(peer.Role, 0, 120)
+}
+
+func (snap routeSnapshot) checkBotCards(r domain.Reader, scope domain.Scope) error {
+	for _, speaker := range snap.Speakers {
+		if speaker.Kind != routeproposal.MemberSpeaker {
+			continue
+		}
+		m, err := r.Member(scope, speaker.ID)
+		if err != nil {
+			return err
+		}
+		if m.BotID == "" {
+			continue
+		}
+		name, role := routeMemberCard(m)
+		if m.Status != domain.MemberActive || role != speaker.Role || name != speaker.Name {
+			return domain.PreconditionFailed
+		}
+	}
+	return nil
 }
 
 func (snap routeSnapshot) modelRequest(content string) (routeproposal.Request, error) {

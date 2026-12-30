@@ -220,6 +220,7 @@ type Input struct {
 	Responsibility   string
 	SkillIDs         []domain.ID
 	BotReferences    []BotReference
+	WorkspaceBots    []domain.BotRosterEntry
 	Worktree         *WorktreeTarget
 	TaskArtifacts    *domain.TaskArtifactSpace
 	TaskID           domain.ID
@@ -281,6 +282,7 @@ type packet struct {
 	Responsibility string                    `json:"responsibility,omitempty"`
 	SkillIDs       []domain.ID               `json:"skill_snapshot_ids,omitempty"`
 	BotReferences  []BotReference            `json:"bot_references,omitempty"`
+	WorkspaceBots  []domain.BotRosterEntry   `json:"workspace_bots,omitempty"`
 	Worktree       *WorktreeTarget           `json:"worktree,omitempty"`
 	TaskArtifacts  *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
 	State          *contextState             `json:"context_state,omitempty"`
@@ -299,6 +301,23 @@ type packet struct {
 	Pending        []domain.Message          `json:"pending"`
 
 	TaskDependencies []domain.TaskDependencyResult `json:"task_dependencies,omitempty"`
+}
+
+func FitBotRoster(entries []domain.BotRosterEntry, budget int) ([]domain.BotRosterEntry, int) {
+	budget = min(budget, 8<<10)
+	size := 0
+	for i, entry := range entries {
+		data, _ := json.Marshal(entry)
+		extra := len(data) + 1
+		if i == 0 {
+			extra = len(data) + len(`,"workspace_bots":[]`)
+		}
+		if extra > budget-size {
+			return entries[:i], size
+		}
+		size += extra
+	}
+	return entries, size
 }
 
 func promptMessage(m domain.Message) domain.Message {
@@ -491,6 +510,9 @@ func Build(in Input) ([]byte, error) {
 			p.BotReferences = append(p.BotReferences, ref)
 		}
 	}
+	var rosterBytes int
+	p.WorkspaceBots, rosterBytes = FitBotRoster(in.WorkspaceBots, in.MaxBytes-size)
+	size += rosterBytes
 	cut := len(history)
 	for j, refSize := range refSizes {
 		data, _ := json.Marshal(history[cut-1])

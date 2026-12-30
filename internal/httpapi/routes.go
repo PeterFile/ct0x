@@ -494,6 +494,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, "/api/v1/bots", "", http.StatusCreated, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
 			return s.SaveBot(q.ctx, "", body, mutation)
 		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/bots/{bot}/primary", "", http.StatusOK, func(q request, _ struct{}, mutation domain.Mutation) (domain.Bot, error) {
+			return s.SetPrimaryBot(q.ctx, q.id("bot"), mutation)
+		})),
 		localAccountRoute(change(http.MethodPut, "/api/v1/bots/{bot}", "", http.StatusOK, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
 			return s.SaveBot(q.ctx, q.id("bot"), body, mutation)
 		})),
