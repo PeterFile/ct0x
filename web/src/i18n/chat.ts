@@ -1,6 +1,23 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "组队": "Plan team",
+  "dr eggbot · 规划 Bot 团队": "dr eggbot · Plan a Bot team",
+  "dr eggbot，帮我规划一组 Bot，目标是": "dr eggbot, plan a team of Bots to ",
+  "正在核对组队结果，请稍候。": "Checking the team setup. Please wait.",
+  "无法核对组队方案。": "Couldn’t verify this team plan.",
+  "正在读取组队方案…": "Loading team plan…",
+  "Bot 团队方案": "Bot team plan",
+  "专属 Bot": "Specialist Bot",
+  "团队分工": "Team roles",
+  "已创建": "Created",
+  "已忽略": "Dismissed",
+  "已过期": "Expired",
+  "待确认": "Awaiting confirmation",
+  "与{0}私聊": "Chat with {0}",
+  "仅创建 Bot，默认不分配任务或开通新权限。": "Only create the Bots. No tasks are assigned or extra permissions granted.",
+  "创建 {0} 个 Bot": "Create Bots ({0})",
+  "忽略": "Dismiss",
   "新增记忆": "New memory",
   "将记忆设为保密": "Make this memory private",
   "已设为保密": "Memory made private",

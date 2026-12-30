@@ -153,6 +153,9 @@ func (d *browserTestDriver) RunBrowser(ctx context.Context, req domain.RunReques
 	if strings.Contains(req.Prompt, "只摘录片段") {
 		r.Text = "摘录结果为网页夹具标记甲。"
 	}
+	if req.Prompt == webTeamCommand {
+		r.Text = teamResponse
+	}
 	if strings.Contains(req.Prompt, "乙的请求") {
 		r.Text = "收到更新"
 	}
@@ -442,17 +445,20 @@ func TestBrowserSharingUI(t *testing.T) {
 	h.Revoke(true)
 	browserGroup(t, f)
 	runChatBrowser(t, f.s, dir, "browser-sharing")
-	if len(h.reviews) != 2 || len(f.p.runs) != 2 {
+	if len(h.reviews) != 3 || len(f.p.runs) != 3 {
 		t.Fatal("unexpected browser confirmations or deliveries")
 	}
-	for _, name := range []string{"甲", "乙"} {
+	teamBotCount(t, f, 2)
+	for index, name := range []string{"甲", "乙", "乙"} {
 		review := <-h.reviews
 		want := name + "的请求"
 		if name == "甲" {
 			want = "请记住并保密：" + want
+		} else if index == 2 {
+			want = webTeamCommand
 		}
 		req := <-f.p.runs
-		if !strings.HasPrefix(review.Bot, name) || !strings.HasPrefix(review.Chat, name+"的私聊") || review.Message != want || !strings.Contains(req.Prompt, "网页夹具标记"+name) {
+		if !strings.HasPrefix(review.Bot, name) || !strings.HasPrefix(review.Chat, name+"的私聊") || review.Message != want || !strings.Contains(req.Prompt, "网页夹具标记"+name) || !req.SingleUse || req.OpenQuestion != nil || strings.Contains(req.SystemPrompt, "create_team") {
 			t.Fatal("browser input reached another chat")
 		}
 	}

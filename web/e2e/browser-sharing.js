@@ -1,9 +1,11 @@
 async page => {
   page.setDefaultTimeout(15000);
   let memoryRequests = 0;
+  let teamRequests = 0;
   let inGroup = false;
   let groupRequests = 0;
   page.on("request", request => {
+    if (new URL(request.url()).pathname.includes("/team-plans/")) teamRequests++;
     if (inGroup && /\/(browser-device|browser-messages)$/.test(new URL(request.url()).pathname)) groupRequests++;
     if (/\/memory\/(preview|actions)$/.test(new URL(request.url()).pathname)) memoryRequests++;
   });
@@ -54,6 +56,17 @@ async page => {
     if (memoryRequests || await page.getByRole("region", { name: "私聊记忆" }).count()) throw Error("网页分享触发了记忆指令");
     if (await page.getByText(/网页夹具标记/).count()) throw Error("选区原文泄露");
     if (name === "乙" && await page.getByText(/甲的请求/).count()) throw Error("跨私聊显示了消息");
+    if (name === "乙") {
+      await button("分享网页").click();
+      await panel.getByText(/controlled-model/).waitFor();
+      await panel.getByRole("textbox").fill("帮我创建两个 Bot，一个做市场调研，一个负责文案");
+      await request.click();
+      await panel.waitFor({ state: "detached" });
+      await page.locator(".message-history").getByText(/分成调研与撰写两项工作/).first().waitFor();
+      if (teamRequests || await page.getByRole("region", { name: "Bot 团队方案" }).count()) throw Error("网页回答触发了组队方案");
+      if (memoryRequests || await composer.inputValue() !== "乙的草稿") throw Error("网页回答修改了普通草稿或触发了记忆指令");
+      await capture("share-inert-team", composer);
+    }
     if (name === "甲") {
       await button("会话", page.getByRole("group", { name: "会话导航" })).click();
       await button("选区隔离群", sidebar).click();

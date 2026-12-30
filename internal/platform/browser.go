@@ -170,7 +170,7 @@ func (s *Service) SendBrowserMessage(ctx context.Context, id domain.ID, in domai
 		if in.Target != routeIdentity([]any{target.id, c.LastMessageID}) {
 			return out, browserExpired
 		}
-		out, err = s.enqueueDirectMessage(ctx, tx, events, c, domain.DirectMessageInput{Content: in.Content}, turn, a)
+		out, err = s.enqueueDirectMessage(ctx, tx, events, c, domain.DirectMessageInput{Content: in.Content}, turn, a, domain.DirectUnverifiedInput)
 		if err != nil {
 			return out, err
 		}
