@@ -45,12 +45,13 @@ function TriggerPreview() {
     {open && <section aria-label={t("事件触发器")} className="schedule-triggers">
       <p>{t("事件源尚未接入。接入后，每个计划最多添加 8 个触发器。")}</p>
       <dl>
-        <dt>{t("应用事件")}</dt><dd>{t("Gmail 新邮件、Slack 频道消息、GitHub 拉取请求或 Linear 工单变更。")}</dd>
+        <dt>{t("应用事件")}</dt><dd>{t("Gmail 新邮件、Slack 频道中匹配的消息、GitHub 新拉取请求或 Linear 工单变更。")}</dd>
         <dt>{t("专属邮箱")}</dt><dd>{t("按发件人、域名（如 *@example.com）或主题筛选，默认校验发件人认证。")}</dd>
         <dt>Webhook</dt><dd>{t("自动生成专属地址和密钥，可用 HTTP POST 发送带 Authorization: Bearer 鉴权的 JSON 请求。")}</dd>
         <dt>{t("网页变更")}</dt><dd>{t("最短每 15 分钟检查一次，每个账号最多监控 5 个网页。")}</dd>
       </dl>
       <p>{t("接入后，主 Bot 可将只读轮询改为事件触发并通知你。你改回定时后，它不会再切换。授权失效时会提醒你重新连接。")}</p>
+      <p>{t("X Chat 暂不支持跟进未完话题。团队 Bot 缺少权限时，暂不能在 Slack 线程中 @ 成员求助。")}</p>
     </section>}
   </Disclosure>;
 }

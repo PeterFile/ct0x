@@ -296,7 +296,11 @@ it("事件触发器只展示接入计划，保留时间规则和待创建的消�
   expect(triggers.getByText(/发件人.*认证/)).toBeVisible();
   expect(triggers.getByText(/Bearer.*JSON/)).toBeVisible();
   expect(triggers.getByText(/15 分钟.*5 个网页/)).toBeVisible();
+  expect(triggers.getByText(/只读轮询.*改回定时.*重新连接/)).toBeVisible();
+  expect(triggers.getByText(/X Chat.*暂不支持.*团队 Bot.*Slack.*求助/)).toBeVisible();
   expect(triggers.queryByRole("textbox")).toBeNull();
+  expect(triggers.queryByRole("button")).toBeNull();
+  expect(triggers.queryByRole("link")).toBeNull();
   expect(screen.getByLabelText("私聊消息")).toHaveValue("核对今天的进度");
   expect(screen.getByLabelText("重复方式")).toHaveValue("daily");
   expect(attempts.filter(item => !item.path.endsWith("/preview"))).toEqual([]);

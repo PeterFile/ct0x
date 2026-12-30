@@ -127,7 +127,12 @@ async page => {
   await triggers.click();
   const preview = by(settings(page), "region", "事件触发器");
   await preview.getByText(/尚未接入/).waitFor();
-  for (const width of [390, 1200]) await capture(page, "triggers", triggers, width);
+  const unavailableServices = preview.getByText(/X Chat.*暂不支持.*团队 Bot.*Slack.*求助/);
+  await unavailableServices.waitFor();
+  for (const width of [390, 1200]) {
+    await capture(page, "triggers", triggers, width);
+    await capture(page, "trigger-status", unavailableServices, width);
+  }
   await triggers.click();
   await field("私聊消息").press("Escape");
   if (!await button("继续编辑").evaluate(node => document.activeElement === node)) throw Error("退出确认未聚焦继续编辑");
