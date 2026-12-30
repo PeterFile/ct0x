@@ -354,3 +354,35 @@ it("按目标打开编辑和记忆审核页，不把已编辑内容写入链接"
     history.replaceState(null, "", "/");
   }
 });
+
+it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版本，排除频道草稿和失效来源", async () => {
+  const snapshot = { id: "a".repeat(64), name: "audit", description: "核对账单", source: "user", content_sha256: "1".repeat(64) };
+  const builtin = { ...snapshot, id: "b".repeat(64), name: "audit-guide", source: "builtin", content_sha256: "2".repeat(64) };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([bot]);
+    if (url.startsWith("/api/v1/skills?")) return page([
+      snapshot, builtin, { ...snapshot, id: "channel", channel_id: "test" }, { ...snapshot, id: "project", project_id: "p" },
+      { ...snapshot, id: "retired", source_missing: true }, { ...snapshot, id: "unconfirmed", conflict: true },
+      { ...snapshot, id: "draft", source: "project_draft" }, { ...snapshot, id: "native", source: "native" },
+    ]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const { save } = open({ kind: "edit", id: bot.id });
+  const input = await screen.findByLabelText("技能");
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "audit" } });
+  const options = await screen.findAllByRole("option");
+  expect(options).toHaveLength(2);
+  expect(options[0]).toHaveTextContent("audit · 11111111");
+  expect(options[1]).toHaveTextContent("audit-guide · 22222222");
+  fireEvent.click(options[0]);
+  fireEvent.change(input, { target: { value: "audit-guide" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(writes).toHaveLength(0);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [snapshot.id, builtin.id] })]);
+});

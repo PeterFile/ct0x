@@ -72,6 +72,7 @@ export function TaskRequirements({ task }: { task: TaskDetails }) {
 
 export type TaskMoreActions = {
   quote?: { label: string; onSelect: () => void };
+  teach?: { onSelect: () => void };
   worktrees?: { onSelect: () => void };
   stop?: { onSelect: () => void };
 };
@@ -92,6 +93,9 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   const actions: DropdownMenuItem[] = [];
   if (moreActions?.quote) {
     actions.push({ id: "quote", label: moreActions.quote.label, icon: <Icon name="reply" />, onSelect: moreActions.quote.onSelect });
+  }
+  if (moreActions?.teach) {
+    actions.push({ id: "teach", label: t("示教为技能"), opensDialog: true, icon: <Icon name="skills" />, onSelect: moreActions.teach.onSelect });
   }
   if (moreActions?.worktrees) {
     actions.push({ id: "worktrees", label: t("工作树"), opensDialog: true, icon: <Icon name="changes" />, onSelect: moreActions.worktrees.onSelect });

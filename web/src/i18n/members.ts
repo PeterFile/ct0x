@@ -212,6 +212,8 @@ export const t = translator({
   "关闭头像编辑器": "Close avatar editor",
   "技能 {0}": "Skills ({0})",
   "技能": "Skills",
+  "技能库读取失败，仍可输入技能名称。": "Could not load the skill library. You can still enter a skill name.",
+  "输入名称查找工作区技能，选择后绑定该版本。": "Type a skill name and select a workspace version to pin it.",
   "更多操作": "More actions",
   "更多": "More",
   "关闭成员资料": "Close member profile",

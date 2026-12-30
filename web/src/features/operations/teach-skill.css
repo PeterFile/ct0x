@@ -1,0 +1,15 @@
+.teach-skill { --dialog-width: min(540px, calc(100vw - 32px)); }
+.teach-lesson, .teach-lesson form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.teach-lesson .skill-body {
+  background: var(--color-hover);
+  border-radius: var(--radius-control);
+}
+.teach-feedback:not(:empty) {
+  position: sticky;
+  top: 0;
+  z-index: var(--layer-heading);
+}

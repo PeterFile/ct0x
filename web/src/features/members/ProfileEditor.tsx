@@ -1,7 +1,8 @@
 import { t } from "../../i18n/members";
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
-import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
+import { useCatalog } from "../../api/queries";
+import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus, SkillSnapshot } from "../../api/types";
 import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { Button } from "../../ui/Button";
@@ -13,11 +14,22 @@ import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
 
-export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
-  return <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
+export function SkillInput({ skills, autoFocus, onChange, workspace }: {
+  skills?: string[]; autoFocus?: boolean; onChange: () => void; workspace?: boolean;
+}) {
+  const [browse, setBrowse] = useState(false);
+  const pinned = skills?.some(item => /^[a-f0-9]{64}$/.test(item));
+  const catalog = useCatalog<SkillSnapshot>(workspace && (browse || pinned) ? api + "/skills" : "", 0);
+  const suggestions = catalog.data?.filter(item => (item.source === "user" || item.source === "builtin") &&
+    !item.project_id && !item.channel_id && !item.source_missing && !item.conflict).map(item => ({
+    value: item.id, label: item.name + " · " + item.content_sha256.slice(0, 8), description: item.description,
+  }));
+  const field = <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
     placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
+    suggestions={suggestions} hint={workspace && (catalog.error ? t("技能库读取失败，仍可输入技能名称。") : t("输入名称查找工作区技能，选择后绑定该版本。"))}
     defaultValue={skills} onValueChange={onChange} />;
+  return workspace ? <div onFocusCapture={() => setBrowse(true)}>{field}</div> : field;
 }
 
 function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProfile) {
@@ -149,7 +161,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
         aria-label={t("角色")} aria-required="true" placeholder={t("描述职责、偏好与协作边界")}
         defaultValue={profile?.role} error={invalid.role && (bot ? t("请输入 Bot 角色。") : t("请输入模板角色。"))} />
       <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
-      <SkillInput skills={profile?.skills} onChange={changed} />
+      <SkillInput skills={profile?.skills} onChange={changed} workspace={bot} />
     </fieldset>
     {!pending && blocked}
     {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「写入待确认」。")}</div>}

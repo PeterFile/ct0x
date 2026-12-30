@@ -39,6 +39,7 @@ import { CreateTaskForm } from "./CreateTaskForm";
 import { TaskDependencies } from "./TaskDependencies";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
 
+const TeachSkill = deferredDialog(() => t("示教为技能"), () => import("./TeachSkill"));
 const TaskWorktrees = deferredDialog(() => t("任务工作树"), () => import("./TaskWorktrees"));
 
 export const runStates = {
@@ -457,11 +458,13 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
-  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees">();
+  const teachRun = task.status === "completed" && task.completed_attempt_id && !context.readOnly ?
+    task.activity?.filter(row => row.kind === "delivery").at(-1)?.run : undefined;
+  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees" | "teach">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!canStop && dialog === "stop") setDialog(undefined);
-  }, [canStop, dialog]);
+    if ((!canStop && dialog === "stop") || (!teachRun && dialog === "teach")) setDialog(undefined);
+  }, [canStop, dialog, teachRun]);
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
@@ -485,6 +488,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
   const moreActions: TaskMoreActions = {
     worktrees: { onSelect: () => setDialog("worktrees") },
+    teach: teachRun && !refreshing ? { onSelect: () => setDialog("teach") } : undefined,
     ...(context.onDiscussTask ? {
       quote: {
         label: quoteLabel(context),
@@ -516,6 +520,8 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
         refreshing={refreshing} reload={reload} />}
     </div>
+    {dialog === "teach" && teachRun && <TeachSkill key={teachRun} task={task} runId={teachRun} context={context} write={write}
+      refreshing={refreshing} trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     {dialog === "worktrees" && <TaskWorktrees key={dialogKey} task={task} path={path} context={context} write={write} refreshing={refreshing}
       trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     <StopTaskDialog open={dialog === "stop" && canStop} task={task} path={path} write={write} refreshing={refreshing}
