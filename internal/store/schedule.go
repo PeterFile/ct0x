@@ -78,19 +78,36 @@ WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL BEGIN
 END;
 `
 
-const scheduleSelect = `SELECT s.id,s.title,s.rule_json,s.target_json,s.version,s.state,s.next_at,s.last_slot,s.consecutive_failures,s.created_at,s.updated_at,
+const scheduleExecutor = `COALESCE(NULLIF(s.target_json->>'$.bot_id',''),(SELECT bot_id FROM bot_members WHERE member_id=s.target_json->>'$.member_id'),'')`
+
+const scheduleSelect = `SELECT s.id,s.title,s.rule_json,s.target_json,s.version,s.state,s.next_at,s.last_slot,s.consecutive_failures,s.created_at,s.updated_at,` + scheduleExecutor + `,
 	COALESCE((SELECT id FROM schedule_runs WHERE schedule_id=s.id AND state IN ('running','unknown')),'')
 	FROM schedules s WHERE s.workspace_id=? AND s.owner_id=?`
 
 func scanSchedule(row scanner) (s domain.Schedule, err error) {
 	err = row.Scan(&s.ID, &s.Title, jsonInto(&s.Rule), jsonInto(&s.Target),
-		&s.Version, &s.State, maybeWhen(&s.NextAt), maybeWhen(&s.LastSlot), &s.ConsecutiveFailures, when(&s.CreatedAt), when(&s.UpdatedAt), &s.ActiveRunID)
+		&s.Version, &s.State, maybeWhen(&s.NextAt), maybeWhen(&s.LastSlot), &s.ConsecutiveFailures, when(&s.CreatedAt), when(&s.UpdatedAt), &s.ExecutorBotID, &s.ActiveRunID)
 	return
 }
 
 func (r repository) Schedules(q domain.PageQuery) (domain.Page[domain.Schedule], error) {
 	return readPage(r, scanSchedule, q, func(s domain.Schedule) []string { return timeKey(s.CreatedAt, s.ID) },
 		scheduleSelect, "s.created_at, s.id", defaultWorkspaceID, domain.LocalUser)
+}
+
+const botScheduleFilter = ` AND ` + scheduleExecutor + `=? AND (s.state IN ('active','paused','auto_paused')
+	OR (s.state='completed' AND EXISTS(SELECT 1 FROM schedule_runs WHERE schedule_id=s.id AND state IN ('running','unknown') AND trigger_kind='scheduled')))`
+
+func (r repository) BotSchedules(bot domain.ID, q domain.PageQuery) (domain.Page[domain.Schedule], error) {
+	return readPage(r, scanSchedule, q, func(s domain.Schedule) []string { return timeKey(s.CreatedAt, s.ID) },
+		scheduleSelect+botScheduleFilter, "s.created_at, s.id", defaultWorkspaceID, domain.LocalUser, bot)
+}
+
+func (r repository) BotScheduleCount(bot domain.ID) (int, error) {
+	return readOne(r, func(row scanner) (count int, err error) {
+		err = row.Scan(&count)
+		return
+	}, `SELECT COUNT(*) FROM schedules s WHERE s.workspace_id=? AND s.owner_id=?`+botScheduleFilter, defaultWorkspaceID, domain.LocalUser, bot)
 }
 
 func (r repository) Schedule(id domain.ID) (domain.Schedule, error) {
@@ -114,6 +131,13 @@ func (r repository) UpdateSchedule(s domain.Schedule) error {
 	return r.change(`UPDATE schedules SET version=?,state=?,next_at=?,last_slot=?,consecutive_failures=?,updated_at=?
 		WHERE id=? AND workspace_id=? AND owner_id=?`, domain.NotFound,
 		s.Version, s.State, optionalTime(s.NextAt), optionalTime(s.LastSlot), s.ConsecutiveFailures, stamp(s.UpdatedAt), s.ID, defaultWorkspaceID, domain.LocalUser)
+}
+
+func (r repository) EditSchedule(s domain.Schedule) error {
+	return r.change(`UPDATE schedules SET title=?,rule_json=?,target_json=?,version=?,state=?,next_at=?,updated_at=?
+		WHERE id=? AND workspace_id=? AND owner_id=? AND version=?`, domain.PreconditionFailed,
+		s.Title, asJSON(s.Rule), asJSON(s.Target), s.Version, s.State, optionalTime(s.NextAt), stamp(s.UpdatedAt),
+		s.ID, defaultWorkspaceID, domain.LocalUser, s.Version-1)
 }
 
 const scheduleRunSelect = `SELECT r.id,r.schedule_id,r.version,r.trigger_kind,r.state,r.scheduled_at,r.started_at,r.finished_at,COALESCE(i.id,''),
@@ -155,9 +179,12 @@ func (r repository) RunningScheduledInspections() ([]domain.ScheduleRun, error) 
 
 func scheduleRunCursor(run domain.ScheduleRun) []string { return timeKey(run.StartedAt, run.ID) }
 
-func (r repository) ScheduleRuns(id domain.ID, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
-	return readPage(r, scanScheduleRun, q, scheduleRunCursor, scheduleRunSelect+` AND r.schedule_id=?`,
-		"r.started_at, r.id", defaultWorkspaceID, domain.LocalUser, id)
+func (r repository) ScheduleRuns(plan domain.Schedule, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
+	query := scheduleRunSelect + ` AND r.schedule_id=?`
+	if plan.ExecutorBotID != "" {
+		query = scheduleRunSelect + ` AND r.id IN (SELECT id FROM schedule_runs WHERE schedule_id=? ORDER BY started_at DESC,id DESC LIMIT 20)`
+	}
+	return readPage(r, scanScheduleRun, q, scheduleRunCursor, query, "r.started_at, r.id", defaultWorkspaceID, domain.LocalUser, plan.ID)
 }
 
 func (r repository) ScheduleFailures(archived bool, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {

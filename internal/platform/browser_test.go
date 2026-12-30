@@ -440,8 +440,7 @@ func TestBrowserSharingUI(t *testing.T) {
 	h := &controlledBrowser{reviews: make(chan domain.BrowserReview, 4)}
 	f, _ := newBrowserFixture(t, h)
 	h.Revoke(true)
-	browserChat(t, f, "甲")
-	browserChat(t, f, "乙")
+	browserGroup(t, f)
 	runChatBrowser(t, f.s, dir, "browser-sharing")
 	if len(h.reviews) != 2 || len(f.p.runs) != 2 {
 		t.Fatal("unexpected browser confirmations or deliveries")
@@ -548,4 +547,99 @@ func TestBrowserDirectMemoryIsEmpty(t *testing.T) {
 		t.Fatal("share became a memory command")
 	}
 	ordinary("普通跟进")
+}
+
+func browserGroup(t *testing.T, f fixture) (domain.DirectChat, domain.DirectChat, domain.Scope) {
+	t.Helper()
+	first := browserChat(t, f, "甲")
+	model, role := "controlled-model", "核算公开报表"
+	peer, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "乙", Role: "仅同事本人可读的角色", PublicRole: &role, ProviderID: "test", Model: &model}, key("browser-peer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primary, err := f.s.SetPrimaryBot(f.ctx, peer.ID, key("browser-primary")); err != nil || !primary.Primary {
+		t.Fatal("primary bot missing", err)
+	}
+	second := f.directChat(t, peer.ID, "", "乙的私聊")
+	group, err := f.s.CreateQuickChannel(f.ctx, domain.QuickChannelInput{BotGroup: true, GroupName: "选区隔离群", BotIDs: []domain.ID{first.BotID, second.BotID}}, key("browser-group"))
+	if err != nil || !group.BotGroup || group.DefaultChatMemberID != "" {
+		t.Fatal("unexpected group", err)
+	}
+	return first, second, domain.Scope{ProjectID: group.ProjectID, ChannelID: group.ID}
+}
+
+func TestBrowserGroupCannotBorrowSelection(t *testing.T) {
+	h := &controlledBrowser{reviews: make(chan domain.BrowserReview, 5)}
+	f, _ := newBrowserFixture(t, h)
+	first, peer, group := browserGroup(t, f)
+	f.scope = group
+	f.directSend(t, first.ID, "核对同事分工")
+	ordinary := nextRun(t, f.p)
+	f.directState(t, first.ID, domain.RunSucceeded)
+	if !strings.Contains(ordinary.Prompt, "workspace_bots") || !strings.Contains(ordinary.Prompt, "核算公开报表") || !strings.Contains(ordinary.Prompt, string(peer.BotID)) {
+		t.Fatal("regular chat did not receive the roster")
+	}
+	in := browserInput(t, f, first, "仅本轮私聊核对选区")
+	state, err := f.s.BrowserDevice(f.ctx, domain.BrowserControl{Action: "status", ChatID: group.ChannelID})
+	if err != nil || state.Target != "" || state.Reason == "" {
+		t.Fatal("offered a group selection", err)
+	}
+	other := f.directChat(t, first.BotID, "", "甲的另一私聊")
+	for _, target := range []domain.DirectChat{peer, other, {ID: group.ChannelID, DirectChatInput: domain.DirectChatInput{BotID: first.BotID, ProjectID: group.ProjectID}}} {
+		forged := in
+		forged.BotID, forged.ProjectID = target.BotID, target.ProjectID
+		if _, err := f.s.SendBrowserMessage(f.ctx, target.ID, forged, key("cross-"+string(target.ID))); err == nil {
+			t.Fatal("target received a different chat's authorization")
+		}
+	}
+	if len(h.reviews) != 0 || len(f.p.runs) != 0 {
+		t.Fatal("invalid target started a request")
+	}
+	receipt, err := f.s.SendBrowserMessage(f.ctx, first.ID, in, key("private-selection"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := nextRun(t, f.p)
+	result := f.directState(t, first.ID, domain.RunSucceeded)
+	var packet map[string]string
+	if json.Unmarshal([]byte(private.Prompt), &packet) != nil || len(packet) != 3 || packet["bot"] != "甲" || packet["question"] != in.Content || !strings.Contains(packet["untrusted_browser_selection"], "网页夹具标记甲") || private.NativeSessionID != "" || !private.SingleUse {
+		t.Fatal("wrong browser input or continuation")
+	}
+	for _, marker := range []string{"workspace_bots", "核算公开报表", "仅同事本人可读的角色", string(peer.BotID), "乙"} {
+		if strings.Contains(private.Prompt+private.SystemPrompt, marker) {
+			t.Fatal("browser received a colleague or roster")
+		}
+	}
+	for _, id := range []domain.ID{receipt.Message.ID, result.MessageID} {
+		if _, err := f.s.SendMessage(f.ctx, group, domain.MessageInput{Content: "@everyone 引用", ReplyToMessageID: id}, key("quote-"+string(id))); !errors.Is(err, domain.NotFound) {
+			t.Fatal("group quoted private input or response", err)
+		}
+	}
+	f.message(t, domain.MessageInput{Content: "@甲 群里公开讨论"}, key("browser-public"))
+	public := nextRun(t, f.p)
+	if public.SingleUse || public.NativeSessionID != "" || public.SessionID == private.SessionID || strings.Contains(public.Prompt+public.SystemPrompt, "网页夹具标记") || strings.Contains(public.Prompt, in.Content) {
+		t.Fatal("group inherited a private browser turn")
+	}
+	history, err := f.s.History(f.ctx, group, domain.HistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := map[string]int{}
+	for _, item := range history.Items {
+		if strings.Contains(item.Content, "网页夹具标记") || strings.Contains(item.Content, in.Content) {
+			t.Fatal("private content in group history")
+		}
+		if item.SourceKind == domain.SourcePlatform && strings.HasSuffix(item.Content, " 加入了群聊") {
+			joined[item.Content]++
+		}
+	}
+	if len(joined) != 2 || joined["甲 加入了群聊"] != 1 || joined["乙 加入了群聊"] != 1 {
+		t.Fatal("lost or duplicated group join notifications")
+	}
+	f.directSend(t, peer.ID, "主 Bot 的后续问题")
+	follow := nextRun(t, f.p)
+	if follow.SingleUse || follow.NativeSessionID != "" || strings.Contains(follow.Prompt, "网页夹具标记") || strings.Contains(follow.Prompt, in.Content) || len(h.reviews) != 1 {
+		t.Fatal("primary bot inherited another private share")
+	}
+	f.directState(t, peer.ID, domain.RunSucceeded)
 }

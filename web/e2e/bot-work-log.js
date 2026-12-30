@@ -10,6 +10,8 @@ async page => {
     const bots = button("Bot");
     if (await bots.getAttribute("aria-pressed") !== "true") await bots.click();
     await button("管理 校对员").press("Enter");
+    const primary = page.getByRole("menuitem", { name: "主 Bot", exact: true });
+    if (!await primary.isDisabled() || !await menu.isEnabled()) throw Error("主 Bot 的工作日志入口不可用或可以重复设为主 Bot");
     await menu.press("Enter");
     await page.getByRole("heading", { name: "校对员的工作日志" }).waitFor();
     await channel.waitFor();

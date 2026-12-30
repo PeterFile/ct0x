@@ -1,7 +1,10 @@
 async page => {
   page.setDefaultTimeout(15000);
   let memoryRequests = 0;
+  let inGroup = false;
+  let groupRequests = 0;
   page.on("request", request => {
+    if (inGroup && /\/(browser-device|browser-messages)$/.test(new URL(request.url()).pathname)) groupRequests++;
     if (/\/memory\/(preview|actions)$/.test(new URL(request.url()).pathname)) memoryRequests++;
   });
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
@@ -31,7 +34,9 @@ async page => {
   for (const name of ["甲", "乙"]) {
     const sidebar = page.locator("#project-list");
     await button("Bot", page.getByRole("group", { name: "会话导航" })).click();
-    await button(name, sidebar).click();
+    const bot = button(name, sidebar);
+    if (name === "乙" && !(await bot.getAttribute("aria-description"))?.includes("主 Bot")) throw Error("主 Bot 标识丢失");
+    await bot.click();
     await page.getByRole("heading", { name: name + "的私聊", exact: true }).waitFor();
     if (name === "乙") await size(390);
     const composer = page.getByRole("textbox", { name: "消息", exact: true });
@@ -49,6 +54,24 @@ async page => {
     if (memoryRequests || await page.getByRole("region", { name: "私聊记忆" }).count()) throw Error("网页分享触发了记忆指令");
     if (await page.getByText(/网页夹具标记/).count()) throw Error("选区原文泄露");
     if (name === "乙" && await page.getByText(/甲的请求/).count()) throw Error("跨私聊显示了消息");
+    if (name === "甲") {
+      await button("会话", page.getByRole("group", { name: "会话导航" })).click();
+      await button("选区隔离群", sidebar).click();
+      await page.getByRole("heading", { name: "选区隔离群", exact: true }).first().waitFor();
+      inGroup = true;
+      const timeline = page.getByRole("region", { name: "消息时间线" });
+      const notices = timeline.getByRole("article").filter({ hasText: "加入了群聊" });
+      await notices.nth(1).waitFor();
+      for (const width of [390, 1440]) {
+        await size(width);
+        await capture("group-boundary-" + width, composer);
+        if (await button("分享网页").count() || groupRequests) throw Error("群聊借用了个人浏览器");
+        if (await notices.count() !== 2 || await notices.filter({ hasText: "甲 加入了群聊" }).count() !== 1 ||
+            await notices.filter({ hasText: "乙 加入了群聊" }).count() !== 1) throw Error("缺失或重复群聊平台消息");
+        if (await timeline.getByText(/甲的请求|本轮网页选区|网页夹具标记/).count() || await composer.inputValue()) throw Error("群聊混入私聊选区或草稿");
+      }
+      inGroup = false;
+    }
   }
   await size(1440);
   await settings();

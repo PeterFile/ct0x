@@ -149,6 +149,7 @@ it("任务卡同时显示创建日期、可检索的编号和真实负责人，�
   expect(row.querySelector(".avatar-art")).toBeVisible();
   const other = screen.getByRole("button", { name: "未分配 进行中" });
   expect(other.querySelector(".avatar-art")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "筛选任务" }));
   const search = screen.getByRole("searchbox", { name: "筛选任务" });
   fireEvent.change(search, { target: { value: "#01234567" } });
   expect(row).toBeVisible();
@@ -194,7 +195,10 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("已结束").closest("details")).toHaveTextContent("废弃旧接口");
   expect(list.queryByText("待开始")).toBeNull();
 
+  expect(list.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "筛选任务" }));
   const search = list.getByRole("searchbox", { name: "筛选任务" });
+  expect(search).toHaveFocus();
   const reads = request.mock.calls.length;
   expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
   const running = list.getByText("进行中", { selector: "summary" });
@@ -374,6 +378,7 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect(list.queryByRole("button", { name: "任务操作 核对" })).toBeNull();
   expect(list.queryByText("频道待办")).toBeNull();
   expect(list.queryByText("管理员验收导出")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "筛选任务" }));
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "管理员验收" } });
   expect(list.getByText("导出")).toBeVisible();
   expect(list.queryByText("归档")).toBeNull();
@@ -412,7 +417,8 @@ it("暂停请求与失败进入待处理，长列表可展开全部结束记录"
   expect(screen.queryByText("进行中")).toBeNull();
   expect(screen.queryByText("完结4")).toBeNull();
   fireEvent.click(screen.getByText("已结束"));
-  const search = screen.getByRole("searchbox");
+  fireEvent.click(screen.getByRole("button", { name: "筛选任务" }));
+  const search = screen.getByRole("searchbox", { name: "筛选任务" });
   fireEvent.change(search, { target: { value: "完结" } });
   expect(screen.getByText("完结4")).toBeVisible();
   fireEvent.change(search, { target: { value: "" } });
@@ -644,6 +650,63 @@ it("详情容器在异步底栏挂载收缩后保持锚定底部，用户主动�
   }
 });
 
+it.each([false, true])("问题从其他入口处理后保留原阅读方式，事先上滚 %s", async reading => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = {
+    ...scope, id: "export", title: "整理导出列", status: "running", revision: 2,
+    activity: [{ kind: "failed", actor: "m1", run: "r1", at: "2026-12-22T09:10:00Z", body: "首次执行失败" }],
+  };
+  const question: Decision = {
+    ...scope, id: "order", task_id: task.id, task_revision: task.revision, kind: "clarification", relay: "task_owner",
+    author_member_id: "m1", source_message_id: "origin", version: 1, status: "open",
+    question: { text: "要保留哪一列？" }, created_at: "2026-12-22T09:12:00Z",
+  };
+  const request = vi.fn(async (path: string) => path.endsWith("/tasks/export") ? task : { items: [] });
+  const panel = (questions: Decision[]) => <OperationsPanel section="tasks" focusedTask={task.id} scope={scope}
+    revision={0} members={[]} request={request as ApiRequest} taskDecisions={questions} />;
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(940);
+  const client = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(420);
+  try {
+    const { rerender } = render(panel([]));
+    const timeline = await screen.findByRole("region", { name: "任务活动" });
+    const body = timeline.closest(".task-body") as HTMLDivElement;
+    expect(body.scrollTop).toBe(940);
+    if (reading) {
+      body.scrollTop = 115;
+      fireEvent.scroll(body);
+      expect(screen.getByRole("button", { name: "最新活动" })).toBeVisible();
+    }
+    rerender(panel([question]));
+    expect(await screen.findByText("要保留哪一列？")).toBeVisible();
+    expect(body.scrollTop).toBe(reading ? 115 : 0);
+    fireEvent.scroll(body);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+    if (!reading) {
+      const answer = screen.getByRole("textbox", { name: "答复" });
+      answer.focus();
+      fireEvent.change(answer, { target: { value: "保留订单号" } });
+      body.scrollTop = 35;
+      fireEvent.scroll(body);
+      rerender(panel([{ ...question, id: "date", question: { text: "是否补上日期列？" } }, question]));
+      expect(answer).toHaveFocus();
+      expect(answer).toHaveValue("保留订单号");
+      expect(body.scrollTop).toBe(35);
+    }
+    height.mockReturnValue(1230);
+    rerender(panel([]));
+    expect(screen.queryByText("要保留哪一列？")).toBeNull();
+    if (reading) {
+      expect(body.scrollTop).toBe(115);
+      fireEvent.click(screen.getByRole("button", { name: "最新活动" }));
+    }
+    expect(body.scrollTop).toBe(1230);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+  } finally {
+    height.mockRestore();
+    client.mockRestore();
+  }
+});
+
 it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法组合期间忽略 Escape", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const task = { ...scope, id: "t1", title: "修复导出排序", status: "running", revision: 1 };
@@ -665,6 +728,7 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
       onChat={onChat}
     />,
   );
+  fireEvent.click(await screen.findByRole("button", { name: "筛选任务" }));
   const search = await screen.findByRole("searchbox", { name: "筛选任务" });
   expect(await screen.findByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
 
@@ -684,6 +748,8 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
   expect(onChat).not.toHaveBeenCalled();
 
   fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.queryByRole("searchbox", { name: "筛选任务" })).toBeNull();
+  expect(screen.getByRole("button", { name: "筛选任务" })).toHaveFocus();
   expect(onChat).not.toHaveBeenCalled();
 });
 

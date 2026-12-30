@@ -40,6 +40,7 @@ import { CreateTaskForm } from "./CreateTaskForm";
 import { TaskDependencies } from "./TaskDependencies";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
 
+const TeachSkill = deferredDialog(() => t("示教为技能"), () => import("./TeachSkill"));
 const TaskWorktrees = deferredDialog(() => t("任务工作树"), () => import("./TaskWorktrees"));
 
 export const runStates = {
@@ -126,7 +127,19 @@ export function Tasks({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && pendingDraft ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  const openFilter = useRef<HTMLButtonElement>(null);
+  const [filtering, setFiltering] = useState(false);
   const composing = useRef(false);
+
+  useLayoutEffect(() => {
+    if (filtering) search.current?.focus({ preventScroll: true });
+  }, [filtering]);
+
+  function closeFilter() {
+    setKeyword("");
+    setFiltering(false);
+    openFilter.current?.focus({ preventScroll: true });
+  }
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
@@ -270,9 +283,10 @@ export function Tasks({ context, write }: ViewProps) {
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
 
-  return <><RecordView listLabel={t("任务列表")} detailLabel={selected ? t("任务详情") : t("新建任务")} createLabel={context.readOnly ? undefined : t("新建任务")} showCreateLabel={!!empty}
-    createStatus={pendingDraft ? t("未保存") : undefined} selected={selected} onSelect={setSelected} toolbar={
-      <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
+  return <><RecordView listLabel={t("任务列表")} detailLabel={selected ? t("任务详情") : t("新建任务")} createLabel={context.readOnly ? undefined : t("新建任务")}
+    createStatus={pendingDraft ? t("未保存") : undefined} selected={selected} onSelect={setSelected} toolbar={<>
+      {!filtering && <h3 className="channel-tasks-title">{t("任务")}</h3>}
+      {filtering && <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
         ref={search} type="search" aria-label={t("筛选任务")} aria-description={t("本页任务与待办")} placeholder={t("筛选本页任务与待办")} value={keyword}
         onValueChange={setKeyword}
         onCompositionStart={() => { composing.current = true; }}
@@ -283,13 +297,19 @@ export function Tasks({ context, write }: ViewProps) {
           event.preventDefault();
           event.stopPropagation();
           if (keyword) setKeyword("");
+          else closeFilter();
         }}
         trailing={keyword && <>
           <span className="task-filter-scope" aria-hidden="true">{t("本页")}</span>
           <Button type="button" variant="icon" aria-label={t("清空筛选")}
             onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
-        </>} />
-    } list={<>
+        </>} />}
+      <Button type="button" ref={openFilter} variant="icon" aria-expanded={filtering}
+        aria-label={filtering ? t("关闭任务筛选") : t("筛选任务")} data-tip={filtering ? t("关闭") : t("筛选")}
+        onClick={() => filtering ? closeFilter() : setFiltering(true)}>
+        <Icon name={filtering ? "close" : "search"} size={15} />
+      </Button>
+    </>} list={<>
       {context.readOnly && <p className="muted">{t("已归档，任务只读。")}</p>}
       {initialLoading ? <Data data={undefined} label={t("任务与待办")} skeleton="rows">{null}</Data> : <>
         <Data data={todos.data} error={todos.error} label={t("待办")} retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
@@ -376,7 +396,8 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
 
   function onScroll() {
     const panel = body.current;
-    if (question || timelineCount === 0 || !panel) {
+    if (question) return;
+    if (timelineCount === 0 || !panel) {
       setBehind(false);
       return;
     }
@@ -396,11 +417,7 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
     const panel = body.current;
     if (!panel) return;
     if (question) {
-      stickToBottom.current = false;
-      if (!editing(panel)) {
-        panel.scrollTop = 0;
-        setBehind(false);
-      }
+      if (stickToBottom.current && !editing(panel)) panel.scrollTop = 0;
       return;
     }
     if (timelineCount === 0) {
@@ -459,11 +476,13 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
   const [history, setHistory] = useState(false);
-  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees">();
+  const teachRun = task.status === "completed" && task.completed_attempt_id && !context.readOnly ?
+    task.activity?.filter(row => row.kind === "delivery").at(-1)?.run : undefined;
+  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees" | "teach">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!canStop && dialog === "stop") setDialog(undefined);
-  }, [canStop, dialog]);
+    if ((!canStop && dialog === "stop") || (!teachRun && dialog === "teach")) setDialog(undefined);
+  }, [canStop, dialog, teachRun]);
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
@@ -488,6 +507,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   const moreActions: TaskMoreActions = {
     changes: { onSelect: () => setHistory(true) },
     worktrees: { onSelect: () => setDialog("worktrees") },
+    teach: teachRun && !refreshing ? { onSelect: () => setDialog("teach") } : undefined,
     ...(context.onDiscussTask ? {
       quote: {
         label: quoteLabel(context),
@@ -526,6 +546,8 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
         refreshing={refreshing} reload={reload} />}
     </div>
+    {dialog === "teach" && teachRun && <TeachSkill key={teachRun} task={task} runId={teachRun} context={context} write={write}
+      refreshing={refreshing} trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     {dialog === "worktrees" && <TaskWorktrees key={dialogKey} task={task} path={path} context={context} write={write} refreshing={refreshing}
       trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     <StopTaskDialog open={dialog === "stop" && canStop} task={task} path={path} write={write} refreshing={refreshing}

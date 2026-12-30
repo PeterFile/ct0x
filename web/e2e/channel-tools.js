@@ -72,16 +72,20 @@ async page => {
   await sidebar.press("Enter");
   const tabs = page.getByRole("navigation", { name: "频道侧栏" });
   await tabs.waitFor();
-  for (const label of ["项目变更", "项目经验", "项目技能"]) {
+  for (const label of ["详情", "资料库", "成员"]) {
     await tabs.getByRole("button", { name: label, exact: true }).waitFor();
   }
-  await tabs.getByRole("button", { name: "项目经验", exact: true }).click();
+  await tabs.getByRole("button", { name: "资料库", exact: true }).click();
+  await button("项目技能").click();
+  await button("项目经验").waitFor();
   await button("返回聊天").click();
   await focus(sidebar);
   if (await draft.inputValue() !== "标题与菜单切换") throw Error("频道稿丢失");
   await resize(1440);
   await button("频道侧栏").click();
-  await tabs.getByRole("button", { name: "项目变更", exact: true }).waitFor();
+  await button("更多频道操作").click();
+  await page.getByRole("menuitem", { name: "项目变更", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   await button("关闭详情").click();
   await draft.fill(original);
   return widths;

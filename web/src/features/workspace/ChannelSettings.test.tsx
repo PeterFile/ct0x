@@ -9,7 +9,7 @@ const path = "/api/v1/projects/p1/channels/c1";
 function setup(waitForSave?: Promise<void>) {
   const writes: unknown[] = [];
   const members: { id: string; name: string }[] = [];
-  const props = { channel, path, parentArchived: false, onOpenMembers: vi.fn(), onMutation: vi.fn(), onManage: vi.fn() };
+  const props = { channel, path, parentArchived: false, onOpenMembers: vi.fn(), onMutation: vi.fn() };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url.includes("/members")) return Response.json({ items: members.map(member => ({
       ...member, project_id: "p1", channel_id: "c1", status: "active",
@@ -51,9 +51,9 @@ it("侧栏原地编辑频道，名单更新保留草稿，只提交修改过的�
   const { props, members, writes } = setup();
   const { rerender } = render(<ChannelSettings {...props} />);
   const name = screen.getByRole("textbox", { name: "名称" });
-  const save = screen.getByRole("button", { name: "保存" });
-  expect(save).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
   fireEvent.change(name, { target: { value: "  " } });
+  const save = screen.getByRole("button", { name: "保存" });
   fireEvent.click(save);
   expect(name).toHaveAccessibleDescription("请输入名称。");
   expect(name).toHaveFocus();
@@ -76,9 +76,7 @@ it("侧栏原地编辑频道，名单更新保留草稿，只提交修改过的�
   expect(name).toHaveValue("上线");
   expect(screen.getByRole("status")).toHaveTextContent("已保存");
   expect(screen.queryByText(/改选前/)).toBeNull();
-  expect(save).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "归档与删除" }));
-  expect(props.onManage).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
   expect(writes).toHaveLength(1);
 });
 
@@ -143,4 +141,64 @@ it("重新打开设置后继续修改，旧保存回执不会清空新草稿", a
   rerender(<ChannelSettings {...props} channel={{ ...channel, name: "首次发布" }} drafts={drafts} />);
   expect(name()).toHaveValue("再次发布");
   expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+});
+
+it("群聊可以把人工指定的接话人改回自动选择", async () => {
+  const { props, members, writes } = setup();
+  members.push({ id: "m1", name: "小禾" });
+  render(<ChannelSettings {...props} channel={{ ...channel, bot_group: true, default_chat_member_id: "m1" }} />);
+  expect(await screen.findByRole("option", { name: "自动选择" })).toBeEnabled();
+  const select = screen.getByRole("combobox", { name: "默认接话人" });
+  expect(select).toHaveValue("m1");
+  fireEvent.change(select, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(writes).toEqual([[path, "PATCH", { default_chat_member_id: "" }]]));
+});
+
+it("频道名称和简介响应回车，接受输入法候选时不提交，取消只放弃本频道草稿", async () => {
+  const { props, writes } = setup();
+  render(<ChannelSettings {...props} />);
+  const name = screen.getByRole("textbox", { name: "名称" });
+  const description = screen.getByRole("textbox", { name: "简介" });
+  fireEvent.change(name, { target: { value: "  预算总结  " } });
+  fireEvent.compositionStart(name);
+  fireEvent.keyDown(name, { key: "Enter" });
+  fireEvent.compositionEnd(name);
+  fireEvent.keyDown(name, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(name, { key: "Enter", keyCode: 229 });
+  expect(writes).toEqual([]);
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() => expect(props.onMutation).toHaveBeenCalledOnce());
+  expect(name).toHaveValue("预算总结");
+  fireEvent.change(description, { target: { value: "核对时间" } });
+  fireEvent.keyDown(description, { key: "Escape" });
+  expect(description).toHaveValue("原简介");
+  fireEvent.change(description, { target: { value: "核对审批范围" } });
+  fireEvent.keyDown(description, { key: "Enter" });
+  await waitFor(() => expect(props.onMutation).toHaveBeenCalledTimes(2));
+  expect(writes).toEqual([[path, "PATCH", { name: "预算总结" }], [path, "PATCH", { description: "核对审批范围" }]]);
+});
+
+it("回车提交失败保留文本和错误，重试成功才采用新名称", async () => {
+  const { props } = setup();
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("/members")) return Response.json({ items: [] });
+    if (url.endsWith("/policy")) return Response.json({});
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    if (writes.length === 1) return Response.json({ error: { message: "名称已占用" } }, { status: 409 });
+    return Response.json({ ...channel, ...body });
+  });
+  render(<ChannelSettings {...props} />);
+  const name = screen.getByRole("textbox", { name: "名称" });
+  fireEvent.change(name, { target: { value: "计划" } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("名称已占用");
+  expect(name).toHaveValue("计划");
+  expect(props.onMutation).not.toHaveBeenCalled();
+  fireEvent.change(name, { target: { value: "月度计划" } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() => expect(props.onMutation).toHaveBeenCalledOnce());
+  expect(writes).toEqual([{ name: "计划" }, { name: "月度计划" }]);
 });

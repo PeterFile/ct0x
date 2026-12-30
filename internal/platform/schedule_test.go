@@ -36,7 +36,7 @@ func (f fixture) runSchedule(t *testing.T, p domain.Schedule, k string) domain.S
 
 func (f fixture) waitSchedule(t *testing.T, id domain.ID, n int, state domain.ScheduleRunState) domain.ScheduleRun {
 	t.Helper()
-	var page domain.Page[domain.ScheduleRun]
+	var page domain.ScheduleRunPage
 	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var err error
 		page, err = f.s.ScheduleRuns(f.ctx, id, domain.PageQuery{})
@@ -321,27 +321,49 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		f := newDirectFixture(t, true, nil)
 		bot := f.documentBot(t, "周期检查")
 		target := domain.ScheduleTarget{Kind: "memory", BotID: bot, AllowDuplicateRemoval: true}
-		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1})
+		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5})
 		synctest.Wait()
 		if err := f.s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(5*time.Minute + time.Second)
+		time.Sleep(25*time.Minute + time.Second)
 		f = restartDirectFixture(t, f)
 		synctest.Wait()
 		run := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded)
-		if run.Missed != 4 || !run.ScheduledAt.Equal(p.NextAt.Add(4*time.Minute)) {
+		if run.Missed != 4 || !run.ScheduledAt.Equal(p.NextAt.Add(20*time.Minute)) {
 			t.Fatal(run)
 		}
 		f = restartDirectFixture(t, f)
 		synctest.Wait()
 		doc := f.readDocument(t, bot, domain.MemoryDocument)
-		if err := os.WriteFile(doc.Path, []byte("未登记\n\n未登记"), 0600); err != nil {
-			t.Fatal(err)
+		advance := func(edit int) {
+			t.Helper()
+			const lead = 10 * time.Second
+			before, err := f.s.ScheduleRuns(f.ctx, p.ID, domain.PageQuery{})
+			if err != nil || len(before.Items) == 0 {
+				t.Fatal(before, err)
+			}
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(5*time.Minute - lead)
+			f = restartDirectFixture(t, f)
+			synctest.Wait()
+			page, err := f.s.ScheduleRuns(f.ctx, p.ID, domain.PageQuery{})
+			if err != nil || len(page.Items) != len(before.Items) || page.Items[0].ID != before.Items[0].ID {
+				t.Fatal("计划提前运行或丢失历史", before, page, err)
+			}
+			if edit != 0 {
+				line := fmt.Sprintf("未登记 %d", edit)
+				if err := os.WriteFile(doc.Path, []byte(line+"\n\n"+line), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.Sleep(lead)
+			synctest.Wait()
 		}
 		for i := 1; i <= 3; i++ {
-			time.Sleep(time.Minute)
-			synctest.Wait()
+			advance(i)
 			state, err := f.s.Schedule(f.ctx, p.ID)
 			if err != nil || state.ConsecutiveFailures != i {
 				t.Fatal(state, err)
@@ -358,8 +380,8 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		if _, err := f.s.RunSchedule(f.ctx, p.ID, p.Version, key("before-resume")); !errors.Is(err, domain.Conflict) {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Minute)
-		synctest.Wait()
+		advance(4)
+		advance(5)
 		f.waitSchedule(t, p.ID, 5, domain.ScheduleFailed)
 		server := libraryAPI(t, f)
 		const failed = "/api/v1/schedule-failures"
@@ -385,8 +407,7 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		if err != nil || resumed.ConsecutiveFailures != 0 || resumed.NextAt == nil || !resumed.NextAt.After(time.Now()) {
 			t.Fatal(resumed, err)
 		}
-		time.Sleep(time.Minute)
-		synctest.Wait()
+		advance(0)
 		if done := f.waitSchedule(t, p.ID, 6, domain.ScheduleSucceeded); done.RemovedCount != 1 {
 			t.Fatal(done)
 		}

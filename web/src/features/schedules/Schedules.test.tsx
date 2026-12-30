@@ -50,7 +50,7 @@ function mount(handle: (path: string, init: RequestInit, params: URLSearchParams
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const { pathname, searchParams } = new URL(url, "http://localhost");
     if (pathname === "/api/v1/bots") return readBots();
-    if (init.method === "POST") {
+    if (init.method === "POST" || init.method === "PUT") {
       attempts.push({ path: pathname, body: JSON.parse(String(init.body)), key: new Headers(init.headers).get("Idempotency-Key") });
     }
     return handle(pathname, init, searchParams);
@@ -270,7 +270,7 @@ it("单次与固定间隔只提交所选规则，拒绝错配的创建回执", a
   expect(attempts.at(-1)?.body).toEqual({ kind: "once", at: new Date(at).toISOString() });
   field("重复方式", "interval");
   field("间隔分钟数", "0");
-  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "1");
+  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "5");
   field("间隔分钟数", "90");
   field("首次执行时间", "");
   click("创建计划");
@@ -280,6 +280,105 @@ it("单次与固定间隔只提交所选规则，拒绝错配的创建回执", a
     rule: { kind: "interval", interval_minutes: 90 },
   });
   expect(pendingWrites()).toHaveLength(0);
+});
+
+it("事件触发器只展示接入计划，保留时间规则和待创建的消息", async () => {
+  const { attempts } = mount(path => path.endsWith("/preview") ? Response.json({ times: [stamp] }) : page([]));
+  await screen.findByText("暂无定时工作");
+  click("新建计划");
+  field("执行 Bot", "lin");
+  field("计划名称", "整理项目");
+  field("私聊消息", "核对今天的进度");
+  fireEvent.click(screen.getByText("事件触发器"));
+  const triggers = within(screen.getByRole("region", { name: "事件触发器" }));
+  expect(triggers.getByText(/未接入.*8 个触发器/)).toBeVisible();
+  expect(triggers.getByText(/Gmail.*Slack.*GitHub.*Linear/)).toBeVisible();
+  expect(triggers.getByText(/发件人.*认证/)).toBeVisible();
+  expect(triggers.getByText(/Bearer.*JSON/)).toBeVisible();
+  expect(triggers.getByText(/15 分钟.*5 个网页/)).toBeVisible();
+  expect(triggers.getByText(/只读轮询.*改回定时.*重新连接/)).toBeVisible();
+  expect(triggers.getByText(/X Chat.*暂不支持.*团队 Bot.*Slack.*求助/)).toBeVisible();
+  expect(triggers.queryByRole("textbox")).toBeNull();
+  expect(triggers.queryByRole("button")).toBeNull();
+  expect(triggers.queryByRole("link")).toBeNull();
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("核对今天的进度");
+  expect(screen.getByLabelText("重复方式")).toHaveValue("daily");
+  expect(attempts.filter(item => !item.path.endsWith("/preview"))).toEqual([]);
+});
+
+it("编辑已暂停的整点计划时，预览和保存沿用原始起点，允许明确改期", async () => {
+  const anchor = "2026-12-01T09:00:00.000Z";
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:20:00.000Z"));
+  try {
+    const rule = { kind: "interval" as const, interval_minutes: 60, at: anchor };
+    const paused: Schedule = { ...plan, state: "paused", next_at: undefined, rule };
+    const { attempts } = mount((path, init) => {
+      if (path.endsWith("/preview")) return Response.json({ times: ["2026-12-01T11:00:00.000Z"] });
+      if (init.method === "GET") return page(path === base ? [paused] : []);
+      return Response.json({ ...paused, title: "整点核对", version: paused.version + 1 });
+    });
+    fireEvent.click(await findButton(plan.title));
+    await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+    click("编辑计划");
+    field("计划名称", "整点核对");
+    await screen.findByText("预计执行时间");
+    expect(attempts.at(-1)?.body).toEqual({ ...rule, schedule_id: plan.id, version: plan.version });
+    field("下次执行时间", "2026-12-02T11:50");
+    await waitFor(() => expect(attempts.at(-1)?.body).toMatchObject({ at: new Date("2026-12-02T11:50").toISOString() }));
+    field("下次执行时间", "");
+    await waitFor(() => expect(attempts.at(-1)?.body).toMatchObject({ at: anchor }));
+    click("保存修改");
+    await waitFor(() => expect(attempts.at(-1)?.path).toBe(base + "/" + plan.id));
+    expect(attempts.at(-1)?.body).toMatchObject({ version: plan.version, rule });
+    expect(pendingWrites()).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("编辑暂停中的计划锁定目标，回执不符时只重试原始版本和幂等键，不在本地写入正文", async () => {
+  const originalPlan: Schedule = { ...plan, state: "paused", next_at: undefined };
+  let saved = originalPlan;
+  let edits = 0;
+  const { attempts } = mount((path, init) => {
+    if (path.endsWith("/preview")) return Response.json({ times: [stamp] });
+    if (init.method === "GET") return page(path === base ? [saved] : []);
+    if (init.method !== "PUT") return failure("不能创建新计划");
+    const input = JSON.parse(String(init.body));
+    saved = { ...originalPlan, version: 2, title: input.title, rule: input.rule,
+      target: { kind: "direct_chat", bot_id: "lin", direct_chat_id: "weekly", content: input.content } };
+    if (++edits === 1) return Response.json({ ...saved, target: { ...saved.target, bot_id: "xia" } });
+    return Response.json(saved);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  click("编辑计划");
+  expect(screen.getByLabelText("计划名称")).toHaveValue(plan.title);
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("核对星河项目的每列总数");
+  expect(screen.getByLabelText("重复方式")).toHaveValue("monthly");
+  expect(screen.getByLabelText("时区")).toHaveValue("Asia/Shanghai");
+  expect(screen.getByLabelText("执行 Bot")).toBeDisabled();
+  expect(screen.getByLabelText("已有私聊")).toBeDisabled();
+  expect(screen.getByLabelText("执行内容")).toBeDisabled();
+  field("计划名称", "每日复核");
+  field("私聊消息", "调整后的私密消息");
+  field("重复方式", "daily");
+  click("保存修改");
+  await findButton("重新核对提交");
+  expect(screen.getByLabelText("私聊消息")).toBeDisabled();
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes") ?? "").not.toContain("调整后的私密消息");
+  click("重新核对提交");
+  expect(await findButton("每日复核")).toHaveAttribute("aria-expanded", "true");
+  await waitFor(() => expect(button("恢复")).toBeEnabled());
+  const changes = attempts.filter(item => item.path === base + "/" + plan.id);
+  expect(changes).toHaveLength(2);
+  expect(changes[0]).toEqual(changes[1]);
+  expect(changes[0].key).toBeTruthy();
+  expect(changes[0].body).toEqual({
+    title: "每日复核", version: 1, content: "调整后的私密消息",
+    rule: { kind: "daily", time: "12:00", timezone: "Asia/Shanghai" },
+  });
 });
 
 it("手动执行遇到丢失回执，阻止重新发起，待确认列表沿用原键", async () => {
@@ -337,6 +436,34 @@ it("计划刷新失败保留选择和历史，分页校验所属计划及回复�
   expect(screen.queryByRole("button", { name: "查看回复" })).toBeNull();
   click("上一页");
   await findButton("查看回复");
+});
+
+it("最近 20 次都被跳过时仍能核对原始未结回执，不能编辑或重发", async () => {
+  const active = { ...run, state: "unknown", turn_id: "original" };
+  const skipped = Array.from({ length: 20 }, (_, i) => ({
+    ...run, id: "skip-" + i, state: "skipped", direct_chat_id: undefined, message_id: undefined,
+  }));
+  let receipt = active;
+  const { openSource, attempts } = mount(path => {
+    if (path === base) return page([{ ...plan, active_run_id: active.id }]);
+    if (path === failures) return page([]);
+    return Response.json({ items: skipped, active_run: receipt });
+  });
+  fireEvent.click(await findButton(plan.title));
+  const pending = within(await screen.findByRole("region", { name: "未结束的运行" }));
+  fireEvent.click(pending.getByRole("button", { name: "查看私聊" }));
+  expect(openSource).toHaveBeenCalledWith({ direct_chat_id: "weekly", message_id: "reply" });
+  expect(button("立即执行")).toBeDisabled();
+  expect(button("编辑计划")).toBeDisabled();
+  click("立即执行");
+  click("显示更多");
+  expect(screen.getAllByText("已跳过")).toHaveLength(20);
+  expect(screen.getAllByRole("button", { name: "查看私聊" })).toHaveLength(1);
+  expect(attempts).toHaveLength(0);
+  receipt = { ...active, id: "unrelated" };
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("记录与当前计划不符。");
+  expect(screen.queryByRole("button", { name: "查看私聊" })).toBeNull();
 });
 
 it("未确认运行只允许定位原私聊，切换状态后才能再次执行", async () => {
@@ -784,5 +911,35 @@ it("频道创建回执逐项核对权限，计划结果只允许匹配的子区�
   expect(scheduleSource(fresh, delivered)).toBeUndefined();
   expect(scheduleSource(fresh, { ...delivered, channel_result: { ...result, task_id: "fresh" } })).toEqual({
     ...scope, subarea_id: "fresh", message_id: "sent",
+  });
+});
+
+it("绑定 Bot 的频道收件人适用同一间隔，修改只提交消息和规则", async () => {
+  let saved = { ...channelPlan, executor_bot_id: "lin" };
+  const { attempts } = mount((path, init) => {
+    if (path === base) return page([saved]);
+    if (path.endsWith("/members")) return page([member, { ...reviewer, bot_id: "lin" }]);
+    if (init.method === "PUT") {
+      const input = JSON.parse(String(init.body));
+      saved = { ...saved, rule: input.rule, version: 2, target: { ...scope, kind: "channel", member_id: reviewer.id, content: input.content } };
+      return Response.json(saved);
+    }
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  click("编辑计划");
+  await screen.findByText(/只发送给「白露」/);
+  expect(screen.getByLabelText("执行项目")).toBeDisabled();
+  expect(screen.getByLabelText("收件人")).toBeDisabled();
+  expect(screen.getByLabelText("频道消息")).toHaveValue("核查总数");
+  field("重复方式", "interval");
+  field("间隔分钟数", "1");
+  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "5");
+  field("频道消息", "复核本月汇总");
+  click("保存修改");
+  await screen.findByText("最近 20 条");
+  expect(attempts.find(item => item.path === base + "/" + plan.id)?.body).toEqual({
+    title: plan.title, version: 1, content: "复核本月汇总", rule: { kind: "interval", interval_minutes: 5 },
   });
 });

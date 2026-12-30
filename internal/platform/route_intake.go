@@ -204,6 +204,11 @@ func (s *Service) routeUserMessage(ctx context.Context, intent domain.DispatchIn
 			eval.Failure, finish = "模型路由多次中断，已重新核对可用成员", true
 			return nil
 		}
+		if intent.Attempts > 0 {
+			if err := snapshot.checkBotCards(tx, source.Scope); err != nil {
+				return err
+			}
+		}
 		request, err = snapshot.modelRequest(source.Content)
 		if err != nil {
 			return err
@@ -359,7 +364,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	if !explicit && len(targets) != 0 && unavailable {
 		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil, unavailableOutcomes...)
 	}
-	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
+	if !explicit && len(members) == 0 && !setup.channel.BotGroup && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
 		if err := s.restoreChatAdministrator(tx, events, &setup); err != nil {
 			return false, err
 		}

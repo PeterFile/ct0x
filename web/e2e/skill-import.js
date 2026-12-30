@@ -66,6 +66,7 @@ async page => {
     await resize(width);
     if (projectID) {
       await button("频道侧栏").click();
+      await button("资料库").click();
       await button("项目技能").click();
     } else {
       if (width === 390) await button("展开侧栏").click();
