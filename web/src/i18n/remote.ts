@@ -90,6 +90,7 @@ const errors = {
   "请求与原写入不一致，请重试原请求。": "The request does not match the original write. Retry the original request.",
   "同步请求与原工作树不符，请先核对原请求。": "The sync request does not match the original worktree. Check the original request first.",
   "私聊答复的范围或内容无效，请核对原请求。": "Invalid direct chat answer scope or content. Check the original request.",
+  "无法核实原始组队指令，请在私聊中直接说明你的要求。": "Could not verify the original team request. Describe what you need directly in the chat.",
   "私聊请求的范围或内容无效，请核对原请求。": "Invalid direct chat request scope or content. Check the original request.",
   "缺少原目标分支，请在任务工作树中重新读取变更并核对原合回。": "The original target branch is missing. Reload changes in the task worktree and check the original merge.",
   "写入待确认，请先核对结果。": "A write is pending confirmation. Check the result first.",
