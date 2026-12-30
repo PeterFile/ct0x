@@ -1,6 +1,7 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "任务产物": "Task artifacts",
   "收起全文": "Collapse full text",
   "展开全文": "Show full text",
   "正在核对成员…": "Checking members…",
@@ -517,6 +518,8 @@ export const t = translator({
   "未保存": "Unsaved",
   "筛选任务": "Filter tasks",
   "关闭任务筛选": "Close task filter",
+  "关闭": "Close",
+  "筛选": "Filter",
   "本页任务与待办": "Tasks and to-dos on this page",
   "筛选本页任务与待办": "Filter tasks and to-dos on this page",
   "本页": "This page",

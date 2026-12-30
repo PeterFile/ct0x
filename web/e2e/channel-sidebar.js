@@ -110,6 +110,14 @@ async page => {
   await page.getByRole("menuitem", { name: "项目变更", exact: true }).press("Enter");
   const changes = details.getByRole("region", { name: "实时变更列表", exact: true });
   await changes.getByText("暂无文件变更", { exact: true }).waitFor();
+  const projectArtifacts = button("项目产物", changes);
+  await projectArtifacts.press("Enter");
+  const artifacts = page.getByRole("dialog", { name: "项目产物", exact: true });
+  await artifacts.getByText("暂无产物", { exact: true }).waitFor();
+  await page.screenshot({ path: "project-artifacts.png" });
+  await button("关闭产物", artifacts).click();
+  await artifacts.waitFor({ state: "detached" });
+  if (!await projectArtifacts.evaluate(node => node === document.activeElement)) throw Error("关闭产物后未回到项目变更入口");
   if (await details.getByRole("button", { name: /^(终端|会话|项目变更)$/ }).count()) throw Error("仍有独立的会话、终端或变更按钮");
   await button("资料库", details).click();
   await button("项目技能", details).click();

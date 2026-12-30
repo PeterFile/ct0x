@@ -37,7 +37,7 @@ func artifactExtension(name string) string { return strings.ToLower(path.Ext(nam
 
 func artifactEntry(name string) bool {
 	switch artifactExtension(name) {
-	case ".html", ".htm", ".md", ".markdown":
+	case ".html", ".htm", ".md", ".markdown", ".mdown", ".mkd", ".mdx":
 		return true
 	}
 	return false
@@ -133,7 +133,7 @@ func artifactDependencies(entry, from string, body []byte) []string {
 		module(body)
 	case ".css":
 		style(body)
-	case ".md", ".markdown":
+	case ".md", ".markdown", ".mdown", ".mkd", ".mdx":
 		markdownResources(body, func(name string) { add(entry, name, resourceImage) })
 	case ".htm", ".html":
 		z := html.NewTokenizer(bytes.NewReader(body))

@@ -52,6 +52,9 @@ func TestArtifactLoadedResources(t *testing.T) {
             .bad{background:url("orders.json")}
             @font-face{src:url(./text.woff2)}
         `, []string{"assets/palette.css", "a.png", "assets/text.woff2"}},
+		{"docs/guide.mkd", "docs/guide.mkd", "![图示](photo.jpg)", []string{"docs/photo.jpg"}},
+		{"guide.MDOWN", "guide.MDOWN", "![图示](photo.jpg)", []string{"photo.jpg"}},
+		{"guide.mdx", "guide.mdx", "![图示](photo.jpg)", []string{"photo.jpg"}},
 		{"guide.md", "guide.md", "![展示](visible.png)\n\n```md\n![示例](demo.png)\n```\n~~~js\n![示例](demo2.png)\n~~~\n\n    ![缩进](no.png)\n\n`![代码](inline.png)`\n\n<!-- ![注释](note.png) -->\n\\![转义](escaped.png)\n![真实](chart.jpg)", []string{"visible.png", "chart.jpg"}},
 		{"private/.env.local", "private/.env.local", `<img src="photo.jpg">`, nil},
 		{"data.json", "app.js", `fetch("secret.json")`, nil},

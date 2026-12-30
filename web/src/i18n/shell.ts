@@ -23,6 +23,7 @@ export const t = translator({
   "资料库": "Library",
   "查看成员": "View members",
   "资料分类": "Library filters",
+  "更多": "More",
   "更多频道操作": "More channel actions",
   "归档与删除": "Archive and delete",
   "恢复与删除": "Restore and delete",

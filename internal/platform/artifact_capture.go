@@ -46,13 +46,34 @@ type artifactFile struct {
 	source []byte
 }
 
-func (s *Service) beginArtifacts(ctx context.Context, t domain.Turn) (*artifactCapture, context.CancelFunc) {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(10 * time.Second)
+func (a *artifactCapture) captureLocal(parent context.Context, job run) domain.RunChanges {
+	var cancel context.CancelFunc
+	a.ctx, cancel = context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	var changes domain.RunChanges
+	if job.projectBefore != nil {
+		files, partial, observed, err := job.projectBefore.CaptureChanges(a.ctx, job.preexisting)
+		if err != nil {
+			slog.Warn("未能核对项目运行后的文件变化", "turn_id", job.turn.ID)
+		} else {
+			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
+			a.files(job, nil, observed, "native", "observed")
+		}
 	}
-	ctx, cancel := context.WithDeadline(ctx, deadline.Add(-2*time.Second))
-	return &artifactCapture{service: s, ctx: ctx, turn: t, remaining: 1 << 30}, cancel
+
+	if job.taskBefore != nil {
+		a.captureTask(job)
+	}
+	return changes
+}
+
+func (a *artifactCapture) captureTask(job run) {
+	_, _, files, err := job.taskBefore.CaptureChanges(a.ctx, nil)
+	if err != nil {
+		slog.Warn("未能核对任务产物目录终态", "turn_id", job.turn.ID)
+	} else {
+		a.files(job, nil, files, "task", "isolated")
+	}
 }
 
 func (s *Service) observeTaskArtifacts(ctx context.Context, job run, space *domain.TaskArtifactSpace) *workspacefs.ProjectSnapshot {

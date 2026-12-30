@@ -303,7 +303,7 @@ export function Tasks({ context, write }: ViewProps) {
             onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
         </>} />}
       <Button type="button" ref={openFilter} variant="icon" aria-expanded={filtering}
-        aria-label={filtering ? t("关闭任务筛选") : t("筛选任务")} data-tip={filtering ? t("关闭任务筛选") : t("筛选任务")}
+        aria-label={filtering ? t("关闭任务筛选") : t("筛选任务")} data-tip={filtering ? t("关闭") : t("筛选")}
         onClick={() => filtering ? closeFilter() : setFiltering(true)}>
         <Icon name={filtering ? "close" : "search"} size={15} />
       </Button>

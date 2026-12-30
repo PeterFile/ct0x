@@ -48,7 +48,7 @@ export function ChannelProfile({ panel, people, anchor, pending, pendingLabel, o
 
   return <div className="channel-profile" data-panel={panel}>
     <DropdownMenu portal align="end" width={190} menuLabel={t("更多频道操作")}
-      trigger={<Button type="button" variant="icon" aria-label={t("更多频道操作")} data-tip={t("更多频道操作")}><Icon name="more" size={17} /></Button>}
+      trigger={<Button type="button" variant="icon" aria-label={t("更多频道操作")} data-tip={t("更多")}><Icon name="more" size={17} /></Button>}
       groups={[{ items: (Object.keys(tools) as (keyof typeof tools)[]).map(id => ({
         id, label: t(tools[id]), icon: <Icon name={id} size={16} />, onSelect: () => onSelect(id),
       })) }, { items: [{ id: "settings", label: parentArchived ? t("删除频道") : channel.archived_at ? t("恢复与删除") : t("归档与删除"),
