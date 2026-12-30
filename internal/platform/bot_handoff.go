@@ -152,8 +152,8 @@ func setContactRule(tx domain.Transaction, events *[]domain.Event, c domain.Dire
 }
 
 func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat,
-	in domain.DirectMessageInput, source domain.Message) (bool, error) {
-	if !in.LocalInput || remote.DeviceID(ctx) != "" || c.Branch != nil || c.Handoff || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 {
+	origin domain.DirectInputOrigin, in domain.DirectMessageInput, source domain.Message) (bool, error) {
+	if origin != domain.DirectLocalInput || c.Branch != nil || c.Handoff || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 {
 		return false, nil
 	}
 	text := strings.TrimSpace(source.Content)

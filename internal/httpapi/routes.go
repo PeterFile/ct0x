@@ -728,6 +728,15 @@ func restRoutes(s domain.Service) []Route {
 			in.LocalInput = localPromptRequest(q.r)
 			return s.SendDirectMessage(q.ctx, q.id("chat"), in, m)
 		})),
+		localAccountRoute(read(directChatPath+"/team-plans/{message}", "", func(q request) (domain.DirectTeamPlan, error) {
+			return s.DirectTeamPlan(q.ctx, q.id("chat"), q.id("message"))
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/team-plans/{message}", "", http.StatusOK, func(q request, in domain.DirectTeamDecision, m domain.Mutation) (domain.DirectTeamPlan, error) {
+			if !localPromptRequest(q.r) {
+				return domain.DirectTeamPlan{}, domain.Forbidden
+			}
+			return s.DecideDirectTeam(q.ctx, q.id("chat"), q.id("message"), in, m)
+		})),
 		localAccountRoute(change(http.MethodPost, directChatPath+"/read", "", http.StatusOK, func(q request, in domain.DirectReadInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.ReadDirectChat(q.ctx, q.id("chat"), in, m)
 		})),

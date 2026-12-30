@@ -1,5 +1,5 @@
 import { t } from "../../i18n/schedules";
-import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, channelPath, query, readJournal, request } from "../../api/client";
 import { validId } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
@@ -19,6 +19,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { Data } from "../../ui/ReadState";
+import { Switch } from "../../ui/Switch";
 import { Tabs } from "../../ui/Tabs";
 import { pushView, readView, viewLink, viewParams } from "../../viewLink";
 import { recipientNames } from "../chat/mentions";
@@ -86,15 +87,16 @@ function linkScheduleUrl(tab: ScheduleTab, scheduleId: string | undefined, editi
   else pushView(params);
 }
 
-function targetMeta(plan: Schedule, choices: ScheduleChoices, bot?: Bot, hasBots?: boolean) {
+export function targetMeta(plan: Schedule, choices: ScheduleChoices, botName?: string) {
   const { target } = plan;
-  if (target.kind === "memory") return [bot?.name ?? (hasBots ? t("原 Bot 暂不可用") : "Bot"), t("整理记忆")];
+  const names = botName ? [botName] : [];
+  if (target.kind === "memory") return [...names, t("整理记忆")];
   const project = target.project_id ? choices.projects?.find(item => item.id === target.project_id)?.name ?? t("原项目暂不可用") : undefined;
-  if (target.kind === "inspection") return [bot?.name ?? (hasBots ? t("原 Bot 暂不可用") : "Bot"), t("只读巡检"), project].filter(Boolean) as string[];
-  if (target.kind === "new_direct_chat") return [bot?.name ?? (hasBots ? t("原 Bot 暂不可用") : "Bot"), t("每次新开私聊"), project].filter(Boolean) as string[];
+  if (target.kind === "inspection") return [...names, t("只读巡检"), project].filter(Boolean) as string[];
+  if (target.kind === "new_direct_chat") return [...names, t("每次新开私聊"), project].filter(Boolean) as string[];
   if (target.kind === "direct_chat") {
-    const chat = choices.chats?.find(item => item.id === target.direct_chat_id);
-    return [bot?.name ?? (hasBots ? t("原 Bot 暂不可用") : "Bot"), chat ? chat.title : t("原私聊暂不可用"), project].filter(Boolean) as string[];
+    const chat = choices.chats?.find(item => item.id === target.direct_chat_id && item.bot_id === target.bot_id);
+    return [...names, chat ? chat.title : t("原私聊暂不可用"), project].filter(Boolean) as string[];
   }
   const label = t(channelTargets.find(item => item.value === target.kind)?.label ?? "频道计划");
   return [label, project].filter(Boolean) as string[];
@@ -122,6 +124,23 @@ function ChannelSummary({ target, revision, onRetry }: {
     {taskId && <span>{area ? area.title : t("原任务子区暂不可用")}</span>}
     <span>{t("{0}{1}", target.kind === "channel" ? t("收件人") : t("负责人"), member ? t("「{0}」", member.recipient) + (member.active ? "" : t("（已退出）")) : t("暂不可用"))}</span>
   </p>;
+}
+
+export function useScheduleRefresh(active: boolean, paused: boolean, refresh: () => void) {
+  useEffect(() => {
+    if (paused) return;
+    function check() {
+      if (!document.hidden) refresh();
+    }
+    const timer = window.setTimeout(check, active ? 2500 : 30000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [active, paused, refresh]);
 }
 
 export function Schedules({
@@ -199,20 +218,7 @@ export function Schedules({
     return () => window.removeEventListener("popstate", sync, true);
   }, [editing, editedPlan, failureState, exit]);
 
-  useEffect(() => {
-    if (editing || reportView || loading) return;
-    function check() {
-      if (!document.hidden) refresh();
-    }
-    const timer = window.setTimeout(check, active ? 2500 : 30000);
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [active, editing, reportView, loading]);
+  useScheduleRefresh(!!active, !!editing || !!reportView || loading, refresh);
 
   useLayoutEffect(() => {
     if (editing || reportView || !pendingFocus.current) return;
@@ -348,7 +354,7 @@ export function Schedules({
             {plans.data?.map(plan => {
               const expanded = activeId === plan.id;
               const bot = bots.data?.find(item => item.id === plan.target.bot_id);
-              const meta = targetMeta(plan, choices, bot, !!bots.data);
+              const meta = targetMeta(plan, choices, bot?.name ?? (bots.data ? t("原 Bot 暂不可用") : "Bot"));
               const rule = ruleSummary(plan.rule);
               const zone = ruleTimezone(plan.rule);
               const stateLabel = t(states[plan.state]) + (plan.active_run_id && !expanded ? t("，有进行中的工作") : "");
@@ -375,7 +381,7 @@ export function Schedules({
                     </time>}
                   </span>
                 </button>
-                {expanded && <Details key={plan.id} plan={plan} bot={bot} targetRevision={revision + botRefresh}
+                {expanded && <ScheduleDetails key={plan.id} plan={plan} bot={bot} targetRevision={revision + botRefresh}
                   disabled={!!plans.error || loading} revision={revision}
                   refresh={() => { pendingFocus.current = "plan"; refresh(); }}
                   refreshTarget={() => { refresh(); refreshBots(); }}
@@ -393,7 +399,8 @@ export function Schedules({
   </>;
 }
 
-function Details({ plan, bot, targetRevision, disabled, revision, refresh, refreshTarget, openSource, openMemory, onOpenReport, edit }: {
+export function ScheduleDetails({ plan, bot, targetRevision, disabled, revision, refresh, refreshTarget, openSource, openMemory, onOpenReport, edit, compact }: {
+  compact?: { expanded: boolean; summary: (control: ReactNode) => ReactNode };
   plan: Schedule;
   bot?: Bot;
   targetRevision: number;
@@ -401,7 +408,7 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   revision: number;
   refresh: () => void;
   refreshTarget: () => void;
-  edit: () => void;
+  edit: (trigger: HTMLButtonElement) => void;
   openSource: (source: BranchSource) => void;
   openMemory: (bot: Pick<Bot, "id" | "name">) => void;
   onOpenReport: (report: InspectionReference, trigger: HTMLButtonElement) => void;
@@ -416,7 +423,8 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   const cancel = useRef<HTMLButtonElement>(null);
   const write = useWrite(request, refresh);
   const routine = !!(plan.executor_bot_id || plan.target.bot_id);
-  const page = useQuery<ScheduleRunPage>(query(path + "/runs", { limit: routine ? 20 : 15, before: cursors.at(-1) }), revision);
+  const expanded = compact?.expanded ?? true;
+  const page = useQuery<ScheduleRunPage>(expanded ? query(path + "/runs", { limit: routine ? 20 : 15, before: cursors.at(-1) }) : "", revision);
   const loading = !("revision" in page) || page.revision !== revision;
   const items = page.data?.items ?? [];
   const extra = page.data?.active_run;
@@ -433,7 +441,7 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   const journal = readJournal();
   const unconfirmed = !journal || journal.some(entry => entry.path.startsWith(path + "/"));
   const locked = disabled || write.busy || unconfirmed;
-  const confirming = confirm === plan.version;
+  const confirming = expanded && confirm === plan.version;
   const visibleRuns = showAllRuns ? items : items.slice(0, collapsedRuns);
 
   useLayoutEffect(() => {
@@ -498,12 +506,20 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
         {channel ? run.channel_result?.reply_message_id ? t("查看回复") : t("查看原消息") :
           run.state === "succeeded" ? t("查看回复") : t("查看私聊")}
       </Button>}
-      {report && <Button variant="link" onClick={event => onOpenReport(report, event.currentTarget)}>{t("查看巡检结果")}</Button>}
+      {report && <Button variant="link" onClick={event => onOpenReport(report, event.currentTarget)}>
+        {compact ? t("到定时工作查看巡检结果") : t("查看巡检结果")}</Button>}
       {plan.target.kind === "memory" && bot && <Button variant="link" onClick={() => openMemory(bot)}>{t("管理记忆")}</Button>}
     </div>;
   }
 
-  return <section className="schedule-detail ws-stack" aria-label={t("计划详情")} onKeyDown={event => {
+  const active = plan.state === "active";
+  const summary = compact?.summary(<Switch checked={active} aria-label={plan.title}
+    aria-description={t(states[plan.state])}
+    disabled={locked || confirming || !active && (!canResume || inspection.blocked || inProgress || !!error)}
+    onCheckedChange={on => void change(on ? "resume" : "pause")} />);
+  if (!expanded) return <>{summary}{write.feedback}</>;
+
+  return <>{summary}<section className="schedule-detail ws-stack" aria-label={t("计划详情")} onKeyDown={event => {
     if (confirming && event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       cancelDisable();
@@ -530,12 +546,12 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
       {canRun && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || inProgress || !!error || loading}
         title={t("试跑会实际执行一次，不改变原计划时间")}
         onClick={() => void run()}><Icon name="resume" size={14} />{t("立即执行")}</Button>}
-      {plan.state === "active" && <Button size="sm" variant="secondary" disabled={locked}
+      {!compact && active && <Button size="sm" variant="secondary" disabled={locked}
         onClick={() => void change("pause")}><Icon name="pause" size={14} />{t("暂停")}</Button>}
-      {canResume && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || inProgress}
+      {!compact && canResume && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || inProgress}
         onClick={() => void change("resume")}>{t("恢复")}</Button>}
       {routine && plan.state !== "completed" && !inspection.blocked &&
-        <Button size="sm" variant="secondary" disabled={locked || inProgress || !!error || loading} onClick={edit}>{t("编辑计划")}</Button>}
+        <Button size="sm" variant="secondary" disabled={locked || inProgress || !!error || loading} onClick={event => edit(event.currentTarget)}>{t("编辑计划")}</Button>}
       <Button size="sm" variant="ghost" className="schedule-stop" ref={stop} disabled={locked} onClick={() => setConfirm(plan.version)}>{t("停用")}</Button>
     </div>)}
     {unconfirmed && !write.busy && <AlertBanner size="sm" variant="warning" title={t("操作尚未确认，请先到「写入待确认」核对原请求。")} />}
@@ -554,5 +570,5 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
     {(!!cursors.length || !!next) && <CursorPagination aria-label={t("执行历史分页")}
       previous={{ disabled: !cursors.length, onClick: () => { setCursors(cursors.slice(0, -1)); setShowAllRuns(false); } }}
       next={{ disabled: loading || !!error || !next || cursors.includes(next), onClick: () => { if (next) { setCursors([...cursors, next]); setShowAllRuns(false); } } }} />}
-  </section>;
+  </section></>;
 }

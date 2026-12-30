@@ -56,19 +56,24 @@ function TriggerPreview() {
   </Disclosure>;
 }
 
-export function ScheduleEditor({ choices, initialInspection, plan, close, created }: {
+export function ScheduleEditor({ choices, initialInspection, plan, close, created, direct, blocked }: {
+  direct?: DirectChat;
+  blocked?: boolean;
   initialInspection?: InspectionGrant;
   plan?: Schedule;
   choices: ScheduleChoices; close: () => void; created: (plan: Schedule) => void;
 }) {
   const directMessageTip = t("执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。");
   const original = plan?.target;
+  const initialBot = original?.bot_id ?? direct?.bot_id ?? "";
+  const initialChat = original?.kind === "direct_chat" ? original.direct_chat_id : direct?.id ?? "";
+  const fixed = !!(plan || direct);
   const heading = plan ? t("编辑计划") : t("新建计划");
   const [title, setTitle] = useState(plan?.title ?? "");
-  const [kind, setKind] = useState<ScheduleTarget["kind"]>(original?.kind ?? (initialInspection ? "inspection" : "new_direct_chat"));
+  const [kind, setKind] = useState<ScheduleTarget["kind"]>(original?.kind ?? (direct ? "direct_chat" : initialInspection ? "inspection" : "new_direct_chat"));
   const inspection = useInspectionTarget(kind === "inspection" && !original, choices, initialInspection);
-  const [botId, setBotId] = useState(original?.bot_id ?? "");
-  const [chatId, setChatId] = useState(original?.kind === "direct_chat" ? original.direct_chat_id : "");
+  const [botId, setBotId] = useState(initialBot);
+  const [chatId, setChatId] = useState(initialChat);
   const [projectId, setProjectId] = useState(original && "project_id" in original ? original.project_id ?? "" : "");
   const [messages, setMessages] = useState<Record<string, string>>({});
   const initialContent = original && "content" in original ? original.content : "";
@@ -95,7 +100,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
   const locked = busy || !!pending || !!discard;
   const dirty = !!(pending || authorized || draft !== initial || channel.dirty || (plan
     ? title !== plan.title || content !== initialContent
-    : title || botId || chatId || projectId || Object.values(messages).some(Boolean) || inspection.dirty));
+    : title || botId !== initialBot || chatId !== initialChat || projectId || Object.values(messages).some(Boolean) || inspection.dirty));
   const { bots, chats, projects } = choices;
   const bot = bots?.find(item => item.id === botId);
   const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only && !item.handoff);
@@ -135,7 +140,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
   useSettingsExit(leave);
 
   async function submit() {
-    if (sending.current || discard) return;
+    if (sending.current || discard || blocked) return;
     let write = pending;
     if (!write) {
       if (!valid || !target) return;
@@ -214,7 +219,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
       <div className="schedule-fields">
         <Input size="sm" label={t("计划名称")} ref={titleInput} value={title} onValueChange={setTitle}
           error={Array.from(title.trim()).length > 120 && t("计划名称请控制在 120 字以内。")} />
-        <label>{t("执行内容")}<Select value={kind} disabled={!!plan} options={targets.map(({ value, label }) => ({ value, label: t(label) }))} onChange={event => {
+        <label>{t("执行内容")}<Select value={kind} disabled={fixed} options={targets.map(({ value, label }) => ({ value, label: t(label) }))} onChange={event => {
           const next = targets.find(item => item.value === event.target.value);
           if (next) setKind(next.value);
           authorize(false);
@@ -222,12 +227,12 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
       </div>
       {channel.fields ?? inspection.fields ?? <>
         <div className="schedule-fields">
-          <label className={kind === "memory" ? "schedule-full" : ""}>{t("执行 Bot")}<Select value={botId} disabled={!!plan} options={botOptions} onChange={event => {
+          <label className={kind === "memory" ? "schedule-full" : ""}>{t("执行 Bot")}<Select value={botId} disabled={fixed} options={botOptions} onChange={event => {
             setBotId(event.target.value);
             setChatId("");
             authorize(false);
           }} /></label>
-          {kind === "direct_chat" && <label>{t("已有私聊")}<Select value={chatId} disabled={!bot || !!plan} options={chatOptions}
+          {kind === "direct_chat" && <label>{t("已有私聊")}<Select value={chatId} disabled={!bot || fixed} options={chatOptions}
             onChange={event => setChatId(event.target.value)} /></label>}
           {needsProject && <label>{t("关联项目")}<Select value={projectId} disabled={!!plan} options={projectOptions}
             onChange={event => setProjectId(event.target.value)} /></label>}
@@ -257,7 +262,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
     <TriggerPreview />
     {error && <AlertBanner size="sm" variant="danger" title={error} />}
     <div className="button-row schedule-save">
-      <Button variant="primary" size="sm" disabled={busy || !!discard || (!valid && !pending)} onClick={() => void submit()}>
+      <Button variant="primary" size="sm" disabled={blocked || busy || !!discard || (!valid && !pending)} onClick={() => void submit()}>
         {busy ? busyText : pending ? t("重新核对提交") : submitText}
       </Button>
     </div>

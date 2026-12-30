@@ -497,6 +497,8 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  has_team_plan?: boolean;
+  handoff_request?: boolean;
   direct_chat_id?: ID;
   inherited_author?: string;
   subarea_id?: ID;

@@ -1,3 +1,4 @@
+import { createElement, Fragment, type ReactElement } from "react";
 import { t } from "../../i18n/chat";
 import type { Decision, MessageRoute } from "../../api/types";
 import { ownerPrompt } from "../inbox/OwnerChoices";
@@ -59,8 +60,12 @@ const steerLabels = {
   unknown: "等待确认",
 } as const;
 
-function join(...parts: (string | undefined)[]) {
-  return [...new Set(parts.filter(Boolean))].join(" ");
+type Label = string | ReactElement;
+
+function join(...parts: (Label | undefined)[]) {
+  const labels = [...new Set(parts.filter(Boolean))];
+  if (labels.every(label => typeof label === "string")) return labels.join(" ");
+  return createElement(Fragment, null, ...labels.flatMap((label, index) => index ? [" ", label] : [label]));
 }
 
 function rejectedSteer(route: MessageRoute) {
@@ -87,7 +92,7 @@ export function routeDelivery(route: MessageRoute) {
   return { queue: undefined, outcomes: ownerOnly ? undefined : outcomes };
 }
 
-export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {
+export function routeText(route: MessageRoute, names: Label | undefined, hasDecision: boolean, recovery: boolean, action?: string) {
   const detail = route.detail?.trim() ?? "";
   if (route.steer_state === "rejected") return { text: join(rejectedSteer(route), detail) };
   const input = route.work_input_state && { queued: t("补充已排队"), received: t("负责人已收到"), processed: t("负责人已处理") }[route.work_input_state];

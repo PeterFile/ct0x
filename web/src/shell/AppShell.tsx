@@ -271,7 +271,7 @@ export function AppShell({
       {subareaVisible && <PaneDivider pane="subarea" />}
       {subareaVisible && subarea}
       {contextVisible && !narrow && <PaneDivider pane="context" />}
-      <aside id="channel-context" className="im-context" aria-label={t("频道详情")} tabIndex={-1} hidden={!contextVisible}>
+      <aside id="channel-context" className="im-context" aria-label={contextId === "direct" ? t("Bot 详情") : t("频道详情")} tabIndex={-1} hidden={!contextVisible}>
         {status !== "live" && narrow && contextVisible && <p className="connection-warning" role="status">{t(connection[status])}</p>}
         {!projectsVisible && narrow && contextVisible && alerts}
         <Activity mode={(pageId || botHome) && contextId === "terminal" ? "hidden" : "visible"}>

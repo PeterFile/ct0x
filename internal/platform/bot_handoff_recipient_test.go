@@ -21,10 +21,18 @@ func TestBotHandoffRecipientNames(t *testing.T) {
 	f.documentBot(t, "小圆")
 	f.documentBot(t, "小圆发消息：校对")
 	var task strings.Builder
-	for i := range 66 {
-		name := fmt.Sprintf("公开名册中的校对同事编号%03d", i)
-		f.documentBot(t, name)
-		task.WriteString(name + " ")
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for i := range 66 {
+			name := fmt.Sprintf("公开名册中的校对同事编号%03d", i)
+			if err := tx.SaveBot(domain.Bot{ID: domain.ID(fmt.Sprintf("%032x", i+1)), WorkspaceID: origin.WorkspaceID,
+				Name: name, CreatedAt: origin.CreatedAt, UpdatedAt: origin.UpdatedAt}); err != nil {
+				return err
+			}
+			task.WriteString(name + " ")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	request := "@Yuan Chen 检查 " + task.String()
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
@@ -195,4 +203,79 @@ func TestBotHandoffRecipientBrowser(t *testing.T) {
 		t.Fatal("页面未等待确认或绑定了错误收件人", err)
 	}
 	t.Logf("source_chat_id=%s short_id=%s long_id=%s request_id=%s", origin.ID, short, long, a.Handoffs[0].ID)
+}
+
+func TestBotHandoffRecipientActions(t *testing.T) {
+	f, origin := teamFixture(t, teamResponse)
+	peer := f.documentBot(t, "Yuan Chen")
+	const command = "帮我创建两个 Bot，一个做市场调研，一个负责文案"
+	const request = "@Yuan Chen: " + command
+	in := localHandoff(t, f, origin.ID, request, "delegate")
+	first := nextRun(t, f.p)
+	if !in.HandoffRequest || !first.SingleUse || first.OpenQuestion != nil || first.NativeSessionID != "" ||
+		!strings.Contains(first.Prompt, command) || strings.Contains(first.Prompt+first.SystemPrompt, "workspace_bots") || strings.Contains(first.Prompt, "dr eggbot") {
+		t.Fatal("收件轮误用了建队权限、会话或名册")
+	}
+	delivery := handoffReceiver(t, f, peer)
+	f.directState(t, delivery.ID, domain.RunSucceeded)
+	teamBotCount(t, f, 2)
+	history, err := f.s.DirectHistory(f.ctx, origin.ID, domain.HistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found, reported bool
+	for _, m := range history.Items {
+		if m.HasTeamPlan {
+			t.Fatal("把交接内容当成了团队方案")
+		}
+		if m.ID == in.ID {
+			found = m.HandoffRequest
+		}
+		if m.ReplyToMessageID == in.ID {
+			reported = m.SenderID == peer && m.Content == teamResponse
+		}
+	}
+	if !found || !reported {
+		t.Fatal("原申请或回报未绑定原始身份")
+	}
+	ordinary := f.directSend(t, origin.ID, request)
+	if req := nextRun(t, f.p); req.SingleUse || ordinary.HandoffRequest {
+		t.Fatal("未核实来源获得了交接或建队权限")
+	}
+	f.directState(t, origin.ID, domain.RunSucceeded)
+	teamBotCount(t, f, 2)
+	trusted := sendTeamRequest(t, f, origin.ID, command)
+	if req := nextRun(t, f.p); trusted.HandoffRequest || !req.SingleUse || req.OpenQuestion != nil || !strings.Contains(req.Prompt, "dr eggbot") || strings.Contains(req.Prompt, "handoff_reports") {
+		t.Fatal("本机明确的建队请求被交接回报干扰")
+	}
+	f.directState(t, origin.ID, domain.RunSucceeded)
+	teamBotCount(t, f, 4)
+}
+
+func TestBotHandoffRecipientAuthorBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_HANDOFF_E2E") != "1" {
+		t.Skip("设置 AW_RUN_HANDOFF_E2E=1 核对改名后的回报入口")
+	}
+	f, origin := teamFixture(t, "名单已核对，暂缺一项")
+	peer := f.documentBot(t, "小圆")
+	in := localHandoff(t, f, origin.ID, "@小圆：核对名单", "send")
+	if req := nextRun(t, f.p); !req.SingleUse {
+		t.Fatal("未建立独立交接")
+	}
+	delivery := handoffReceiver(t, f, peer)
+	f.directState(t, delivery.ID, domain.RunSucceeded)
+	if _, err := f.s.SaveBot(f.ctx, peer, domain.BotInput{Name: "小月", Role: "原收件人校对名单", ProviderID: "test",
+		Avatar: domain.BotAvatar{Shape: "leaf", Tint: "cyan"}}, key("rename")); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "小圆", Role: "后来使用旧名", ProviderID: "test",
+		Avatar: domain.BotAvatar{Shape: "cloud", Tint: "blue"}}, key("reuse-old-name"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runChatBrowser(t, f.s, os.Getenv("AW_HANDOFF_EVIDENCE"), "bot-handoff-author")
+	if chats, err := f.s.DirectChats(f.ctx, domain.PageQuery{}); err != nil || len(chats.Items) != 2 || len(f.p.runs) != 0 {
+		t.Fatal("查看已改名收件人时发生重投或创建了新私聊", err)
+	}
+	t.Logf("source_chat_id=%s original_id=%s replacement_id=%s request_id=%s", origin.ID, peer, other.ID, in.ID)
 }
