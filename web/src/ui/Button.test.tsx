@@ -1,8 +1,19 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MotionConfig } from "motion/react";
 import { createRef } from "react";
-import { expect, it, vi } from "vitest";
-import { Button } from "./Button";
+import { expect, expectTypeOf, it, vi } from "vitest";
+import { Button, type ButtonProps } from "./Button";
+
+it("纯图标按钮需要名称或标签引用", () => {
+  expectTypeOf<{ variant: "icon" }>().not.toExtend<ButtonProps>();
+  render(<>
+    <span id="previous">上一条</span>
+    <Button variant="icon" aria-labelledby="previous"><svg aria-hidden /></Button>
+    <Button variant="icon" aria-label="下一条"><svg aria-hidden /></Button>
+  </>);
+  expect(screen.getByRole("button", { name: "上一条" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "下一条" })).toBeVisible();
+});
 
 it("按钮默认不提交表单，图标按钮保留可访问名称和原生焦点", () => {
   const submit = vi.fn(event => event.preventDefault());

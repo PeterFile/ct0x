@@ -59,6 +59,7 @@ const errors = {
   "请在本机工作台与主 Bot 的原私聊中查询。": "Search in your original direct chat with the primary Bot on this device.",
   "请向当前主 Bot 查询工作区名册。": "Ask the current primary Bot to search the workspace directory.",
   "请一次查询一位 Bot 的完整名称。": "Search for one Bot at a time using its full name.",
+  "跟进回执与原请求不符，请在「写入待确认」核对。": "The check-in receipt does not match the request. Check Writes pending confirmation.",
   "主 Bot 回执与原请求不符，请在「写入待确认」核对。": "The primary Bot receipt does not match the request. Check Writes pending confirmation.",
   "主会话回执与原请求不符，请在「写入待确认」核对。": "The primary chat receipt does not match the request. Check Writes pending confirmation.",
   "置顶回执与原请求不符，请在「写入待确认」核对。": "The pin receipt does not match the request. Check Writes pending confirmation.",

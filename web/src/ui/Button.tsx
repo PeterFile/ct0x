@@ -8,15 +8,18 @@ export type ButtonShape = "pill" | "rounded";
 
 type NativeButton = Omit<ComponentProps<"button">, "onAnimationStart" | "onAnimationEnd" | "onDrag" | "onDragStart" | "onDragEnd">;
 
-export interface ButtonProps extends NativeButton {
-  variant?: ButtonVariant;
+export type ButtonProps = NativeButton & {
   size?: ButtonSize;
   shape?: ButtonShape;
   loading?: boolean;
   leadingIcon?: ReactNode;
   trailingIcon?: ReactNode;
   shortcut?: string[];
-}
+} & (
+  | { variant?: Exclude<ButtonVariant, "icon"> }
+  | { variant: ButtonVariant; "aria-label": string }
+  | { variant: ButtonVariant; "aria-labelledby": string }
+);
 
 const SIZES: Record<ButtonSize, { box: string; round: string; icon: string; key: string; end: string }> = {
   xs: { box: "h-7 gap-1 px-2.5 text-[12px] leading-4", round: "rounded-ui-sm", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-ui-xs", end: "-mr-[5px]" },

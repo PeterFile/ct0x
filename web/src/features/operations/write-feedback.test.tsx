@@ -55,3 +55,16 @@ it("请求待确认时保留错误与核对说明，下一次写入以新回执�
   expect(screen.getByRole("status")).toHaveTextContent("已保存");
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it("收到明确拒绝时显示失败原因，不提示核对或自动重复提交", async () => {
+  const request = vi.fn().mockRejectedValue({ status: 403, problem: { message: "当前成员无权修改。" } });
+  const refresh = vi.fn();
+  render(<Editor request={request} refresh={refresh} />);
+  fireEvent.click(screen.getByRole("button", { name: "提交" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("当前成员无权修改。");
+  expect(alert).not.toHaveTextContent("待确认");
+  expect(screen.queryByText("已保存")).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+  expect(refresh).not.toHaveBeenCalled();
+});

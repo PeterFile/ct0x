@@ -947,6 +947,108 @@ it("带内联问题卡或决断回执的用户消息不渲染为气泡，且不�
   expect(groupedAfterRow).toHaveAttribute("data-grouped", "true");
 });
 
+it("Bot 作者重入后区分新旧成员，连续消息、引用、按钮和英文读屏不复述私有角色", async () => {
+  const bot = { id: "files", name: "文件检索员", avatar: { shape: "star", tint: "blue" } };
+  const active = { ...member, id: "new-member", name: bot.name, bot_id: bot.id, role: "私有角色" };
+  const former = { ...active, id: "old-member", status: "left" as const };
+  const members = [active, former];
+  const first = { ...message, sender_id: former.id };
+  const second = { ...first, id: "second", sequence: 2, content: "已经确认" };
+  const reply = { ...message, id: "reply", sequence: 3, sender_id: active.id, content: "我来记录",
+    reply_to_message_id: first.id, quote_excerpt: first.content };
+  const frozen = { ...first, id: "frozen", sequence: 4, inherited_author: "旧分支作者" };
+  vi.stubGlobal("fetch", vi.fn(async () => page(frozen, reply, second, first)));
+  const open = vi.fn();
+  const view = () => <MemberIdentities members={members}><BotLinks members={members} bots={[bot]} onOpen={open}>
+    <Chat {...chat(members).props} botGroup />
+  </BotLinks></MemberIdentities>;
+  const mounted = render(view());
+  const [old, grouped, current, inherited] = await screen.findAllByRole("article");
+  expect(old.querySelector(".message-author")?.textContent).toBe("文件检索员（已退出）");
+  expect(current.querySelector(".message-author")?.textContent).toBe(bot.name);
+  expect(grouped).toHaveAttribute("data-grouped", "true");
+  expect(grouped.querySelector(".sr-only")).toHaveTextContent("文件检索员（已退出） 成员 old-member");
+  expect(inherited.querySelector(".message-author")).toHaveTextContent("旧分支作者");
+  expect(inherited.querySelector(".message-heading button")).toBeNull();
+  const quote = within(current).getByRole("button", { name: first.content });
+  expect(quote).toHaveAccessibleDescription("跳转到文件检索员（已退出）的原消息");
+  expect(quote).toHaveTextContent("@文件检索员（已退出）");
+  for (const [row, record, name] of [[old, former, "文件检索员（已退出）"], [current, active, bot.name]] as const) {
+    const link = within(row).getByRole("button", { name: "查看 Bot " + name });
+    const avatar = within(row).getByRole("button", { name: "成员头像 " + name });
+    expect(link).toHaveAccessibleDescription("成员 " + record.id);
+    expect(avatar).toHaveAccessibleDescription("成员 " + record.id);
+    expect(avatar).toHaveProperty("disabled", record.status === "left");
+    fireEvent.click(link);
+  }
+  expect(open.mock.calls).toEqual([[bot.id], [bot.id]]);
+  for (const row of [old, grouped, current, inherited]) expect(row.innerHTML).not.toContain("私有角色");
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    mounted.rerender(view());
+    expect(within(old).getByRole("button", { name: "View Bot 文件检索员 (left)" })).toHaveAccessibleDescription("Member old-member");
+    expect(grouped.querySelector(".sr-only")).toHaveTextContent("文件检索员 (left) Member old-member");
+    expect(within(current).getByRole("button", { name: "Member avatar for 文件检索员" })).toHaveAccessibleDescription("Member new-member");
+    for (const row of [old, grouped, current]) expect(row.innerHTML).not.toContain("私有角色");
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+});
+
+it("Bot 作者按原 ID 消歧，避开已占用的短号、完整编号和曾用名，名单重排不改点击目标", async () => {
+  const entries = [
+    ["first-1abcdef", "林青", "林青 1abcdef", "旧主管"], ["second-2abcdef", "林青", "林青 2abcdef", "林青"],
+    ["third", "林青 abcdef", "林青 abcdef", "林青 abcdef"], ["code", "林青", "林青 · code", "林青"],
+    ["fourth", "林青 code", "林青 code", "林青 code"],
+  ];
+  const members = entries.map(([id, name]) => ({ ...member, id, name, role: "内部配置", bot_id: "bot-" + id }));
+  const bots = members.map((item, i) => ({ id: item.bot_id, name: entries[i][3], avatar: { shape: "star", tint: "blue" } }));
+  const messages = members.map((item, i) => ({ ...message, id: "message-" + i, sender_id: item.id, sequence: i + 1 }));
+  vi.stubGlobal("fetch", vi.fn(async () => page(...messages.slice().reverse())));
+  const open = vi.fn();
+  const view = (list: Member[]) => <MemberIdentities members={list}><BotLinks members={list} bots={bots} onOpen={open}>
+    {chat(list)}
+  </BotLinks></MemberIdentities>;
+  const mounted = render(view(members));
+  const rows = await screen.findAllByRole("article");
+  for (const list of [members, members.slice().reverse()]) {
+    mounted.rerender(view(list));
+    expect(rows.map(row => row.querySelector(".message-author")?.textContent)).toEqual(entries.map(entry => entry[2]));
+    rows.forEach((row, i) => {
+      const [id, name, visible, current] = entries[i];
+      const link = within(row).getByRole("button", { name: "查看 Bot " + (name === current ? visible : visible + "（" + current + "）") });
+      expect(link).toHaveAccessibleDescription("成员 " + id);
+      expect(row.innerHTML).not.toContain("内部配置");
+      fireEvent.click(link);
+    });
+  }
+  expect(open.mock.calls).toEqual([...bots, ...bots].map(item => [item.id]));
+});
+
+it("Bot 作者缺少工作区目录时沿用本频道资料和原收件 ID，头像与快捷菜单不带角色", async () => {
+  const author = { ...member, id: whale.id, bot_id: "missing", role: "内部配置" };
+  const writes = captureMessage();
+  const members = [author];
+  render(<MemberIdentities members={members}><BotLinks members={members} onOpen={vi.fn()}>{chat(members)}</BotLinks></MemberIdentities>);
+  const row = await screen.findByRole("article");
+  const link = within(row).getByRole("button", { name: "查看成员 林青" });
+  expect(link).toHaveAccessibleDescription("成员 whale");
+  fireEvent.click(link);
+  const menu = screen.getByRole("menu", { name: "林青" });
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(link).toHaveFocus();
+  const avatar = within(row).getByRole("button", { name: "成员头像 林青" });
+  fireEvent.contextMenu(avatar);
+  const actions = screen.getByRole("menu", { name: "林青 快捷操作" });
+  fireEvent.click(within(actions).getByRole("menuitem", { name: "提及" }));
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "请核对" } });
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content: "请核对", recipient_member_ids: [author.id] });
+});
+
 it("同名同职责且短标识相撞时，姓名、头像和通知均指向各自的身份", async () => {
   const creator = { ...member, id: "creator-suffix", role: "开发" };
   const created = { ...member, id: "created-suffix", role: "开发", creator_id: creator.id };
@@ -1421,6 +1523,25 @@ it("仅有工具失败的重放不遮挡其他正式消息，核对未返回时�
   expect(screen.getByText("还有一条")).toBeVisible();
   expect(screen.getByText("失败")).toBeVisible();
   expect(screen.getAllByRole("button", { name: "回复" })).toHaveLength(2);
+});
+
+it("Bot 作者在待核对片段中仍按原成员显示，展开摘要不泄露角色", async () => {
+  const owner = { ...member, bot_id: "bot", role: "内部配置" };
+  const former = { ...owner, id: "old", status: "left" as const };
+  const frame = { ...scope, turn_id: "recheck", member_id: owner.id, sequence: 1, replace: true, state: "running", text: "已核查" };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/agent-runs/recheck")) throw new Error("offline");
+    return page({ ...message, content: "已核查，完成。" });
+  }));
+  render(<Chat {...chat([owner, former]).props} activity={live} activityFresh />);
+  const header = (await screen.findByText(/待核对片段/)).closest("summary")!;
+  expect(header).toHaveTextContent(/^林青 待核对片段$/);
+  expect(header).toHaveAccessibleDescription("成员 a");
+  expect(header.outerHTML).not.toContain("内部配置");
+  fireEvent.click(header);
+  expect(screen.getByText(frame.text)).toBeVisible();
+  expect(screen.getByRole("button", { name: "重新核对回复" })).toBeEnabled();
 });
 
 it("正式消息先到但原轮核对失败时，重合片段可展开，正文只在时间线显示一次", async () => {
