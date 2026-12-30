@@ -54,15 +54,17 @@ const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_i
 
 const channelAdministrator = `COALESCE(
  (SELECT m.id FROM channel_members m WHERE m.id=c.default_chat_member_id` + administratorEligibility + `),
- (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id` + administratorEligibility + `),'')`
+ (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id
+ AND NOT EXISTS(SELECT 1 FROM bot_groups WHERE channel_id=c.id)` + administratorEligibility + `),'')`
 
-const channelList = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
+const channelList = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `,
+ EXISTS(SELECT 1 FROM bot_groups WHERE channel_id=c.id)
  FROM channel_labels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy
 
 const channelSelect = channelList + ` WHERE c.project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
-	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)
+	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID, &c.BotGroup)
 	if c.Name == c.LookupName {
 		c.LookupName = ""
 	}
@@ -173,6 +175,9 @@ func (r repository) Member(s domain.Scope, id domain.ID) (domain.Member, error) 
 }
 
 func (r repository) SaveMember(m domain.Member) error {
+	if err := r.checkGroupMember(m); err != nil {
+		return err
+	}
 	err := r.change(`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, thinking_level,
 		lifecycle, creator_id, owner_id, status, join_kind, preset_template_id, skills_json, tools_json,
 		task_id, origin_message_id, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
