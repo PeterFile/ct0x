@@ -101,9 +101,13 @@ func (a directAction) allowsSpecialist(bot domain.PlannedBot) bool {
 	return stem == subject || strings.HasSuffix(subject, " "+stem) || specialistNoun.MatchString(stem) && strings.HasSuffix(subject, stem)
 }
 
+func reportedBotRequest(text string) bool {
+	return domain.ReportedBotRequest(text)
+}
+
 func canSuggestBot(content string) bool {
 	return len(content) <= 2048 && !strings.ContainsAny(content, "「」“”\"<>\x60?？") &&
-		repeatedWork.MatchString(content) && !teamUnclear.MatchString(content)
+		repeatedWork.MatchString(content) && !teamUnclear.MatchString(content) && !reportedBotRequest(content)
 }
 
 func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in domain.DirectMessageInput) string {
@@ -120,6 +124,9 @@ func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in doma
 
 func requestedTeam(text string) directAction {
 	text = strings.TrimSpace(text)
+	if reportedBotRequest(text) {
+		return directAction{}
+	}
 	if teamPlanner.MatchString(text) {
 		return directAction{kind: planTeam}
 	}

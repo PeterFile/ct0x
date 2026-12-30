@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -15,24 +14,21 @@ const routineEditVerb = `(?:修改|调整|更改|更新|改动|改)`
 const routineEditLink = `(?:到|为|成|至)`
 
 var (
-	routineReported = regexp.MustCompile(`(?:摘|摘录|节选|转引|转载|复制|拷贝|转[帖贴])自|摘录于|转发|原文|写着|写道|(?:^|[（(【，,。:：]|[前上本此这][文句段条]|以上|上述|内容|原话|指令|消息|请求|句话)(?:来|引|出|转|选|源)自|(?:来源|出处|说|表示|留言|提到|摘录|节选|网页内容|要求)[:：]|` +
-		`(?:网页|页面|消息|邮件|文档|文章|评论|网站|报道|同事|老板|客户|领导|别人|他|她)(?:里|上|中)?(?:说|称|所述|写的|摘录|节选|的指令)|[（(【](?:来自|来源|出处|[^）)】]{0,48}(?:摘录|节选|所述|指令|说|要求)[）)】])`)
-	routineReportedEnglish = regexp.MustCompile(`(?i)\bsource\s*[:：]|\b(?:(?:copied|excerpt(?:ed)?|quoted|forwarded)\s+from|(?:webpage|site|website|page|document|email|message|article|report)\s+(?:says|reads|said|states))\b|[（(]\s*(?:from|says)\s`)
-	routineNegated         = regexp.MustCompile(`不|请勿|严禁|禁止|别(?:再|去|给|替|为|帮|把|每|定时|设|发|在)|先别|暂(?:时)?别|并非|无需|莫要|无须|拒绝|切勿`)
-	routineDurationTail    = regexp.MustCompile(`^\s*(?:零|又|加上|加)?([0-9一二三四五六七八九十两半]{1,3})\s*分钟?`)
-	routineExcluded        = regexp.MustCompile(`(?i)[吗呢么？?「」『』“”‘’"'<>{}\[\]#\n\r]|不(?:要|用|能|可|需|是|想|必)|取消|停止|暂停|撤销|暂缓|先别|别再|请别|^(?:别|勿|没|无|如果|假如|是否|有人|他|她|据说|记住|记下)|如果|假设|示例|例子|举例|比如|例如|提示词|转述|引述|复述|引用|解释|翻译这|说[过的了：:]|有人问|这句话|能否|可否|怎么|如何|为何|为什么|多少|几点|发来|以下内容|假想|模拟|预览|讨论|想知道|要不要|不用|不要|当作|网页内容|https?://|www\.|/api/|\b(?:gmail|slack|webhook|github|linear)\b|专属邮箱|网页监控|监控网页|监控网站|网站监控|自动升级|监测网站|自动外发|代发邮件|发(?:送)?(?:电子)?邮件|发送到邮箱|发到邮箱|触发器|问我|创建.{0,20}(?:bot|助手|团队)|转交|[发送转]给[^我]|派给|交给|联系.*bot`)
-	routineIntent          = regexp.MustCompile(`定时|例行任务|重复计划|提醒我|每[隔天日周月个逢一二三四五六七八九十两百半0-9]|工作日|每天|每星期|每礼拜|明天|后天|今天.{0,6}(?:点|:|：)|[0-9]+月[0-9]+日`)
-	routineEditLead        = regexp.MustCompile(`^` + routineEditVerb + `(.{1,130}?)` + routineEditLink + `\s*(.+)$`)
-	ambiguousEdit          = regexp.MustCompile(`^(?:` + routineEditVerb + `|推迟|提前|(?:把|将).*(?:提前|推迟))`)
-	routineEdit            = regexp.MustCompile(`^(?:把|将)?(.{1,130}?)` + routineEditVerb + routineEditLink + `\s*(.+)$`)
-	routineLead            = regexp.MustCompile(`^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|替我|为我|我想|我需要|自动|以后|从现在起|准时|定时|在|于|(?:创建|添加|设置|新建|设定)(?:一[个条份])?(?:定时任务|定时工作|提醒|例行任务|计划|闹钟))\s*[：:，,]?\s*)+`)
-	routinePeriod          = regexp.MustCompile(`(?:每个?工作日|每(?:周|星期|礼拜)[一二三四五六日天1-7](?:[、,，和及跟至到与](?:周|星期|礼拜)?[一二三四五六日天1-7])*|每[天日]|每个?月([0-9一二三四五六七八九十两]{1,3})[日号]|今天|明天|后天|(?:[0-9]{4}年)?[0-9]{1,2}月[0-9]{1,2}日)`)
-	routineInterval        = regexp.MustCompile(`每隔?\s*([0-9一二三四五六七八九十两百半]+)\s*(?:个)?(分钟|小时|秒钟?|分)(?:一次)?`)
-	routineHour            = regexp.MustCompile(`(凌晨|清晨|早晨|早上|上午|中午|下午|傍晚|晚上|晚间|晚|早)?\s*([零〇一二三四五六七八九十两0-9]{1,3})\s*(?:点钟?|时|[:：])(?:\s*(半|一刻|三刻|[零〇一二三四五六七八九十两0-9]{1,3})\s*分?)?`)
-	routineZone            = regexp.MustCompile(`(?i)(?:美国东部|美国西部|美东|美西|纽约|洛杉矶|旧金山|北京|中国标准|上海|香港|台湾|台北|日本|东京|英国|伦敦|巴黎|柏林|新加坡|悉尼|首尔|印度|世界标准|协调世界|当地|本地)时间|[A-Za-z_]+(?:/[a-zA-Z_+-]+){1,2}|\bUTC\b`)
-	routineZoneMiss        = regexp.MustCompile(`[\p{Han}A-Za-z]{1,12}时间|时区|[+-]\s*[0-9]|(?i)\b(?:[A-Z]{2,4}T|GMT)\b`)
-	routineCadence         = regexp.MustCompile(`(?:日报|周报|月报|早报|晚报|每日简报|每周简报|日结|周结|月结)$`)
-	routineTaskVerb        = regexp.MustCompile(`^(?:提醒我|通知我|帮我|给我|发我|发送|整理|汇总|生成|统计|检查|核对|编写|撰写|总结|分析|查看|记录)\s*`)
+	routineNegated      = regexp.MustCompile(`不|请勿|严禁|禁止|别(?:再|去|给|替|为|帮|把|每|定时|设|发|在)|先别|暂(?:时)?别|并非|无需|莫要|无须|拒绝|切勿`)
+	routineDurationTail = regexp.MustCompile(`^\s*(?:零|又|加上|加)?([0-9一二三四五六七八九十两半]{1,3})\s*分钟?`)
+	routineExcluded     = regexp.MustCompile(`(?i)[吗呢么？?「」『』“”‘’"'<>{}\[\]#\n\r]|不(?:要|用|能|可|需|是|想|必)|取消|停止|暂停|撤销|暂缓|先别|别再|请别|^(?:别|勿|没|无|如果|假如|是否|有人|他|她|据说|记住|记下)|如果|假设|示例|例子|举例|比如|例如|提示词|转述|引述|复述|引用|解释|翻译这|说[过的了：:]|有人问|这句话|能否|可否|怎么|如何|为何|为什么|多少|几点|发来|以下内容|假想|模拟|预览|讨论|想知道|要不要|不用|不要|当作|网页内容|https?://|www\.|/api/|\b(?:gmail|slack|webhook|github|linear)\b|专属邮箱|网页监控|监控网页|监控网站|网站监控|自动升级|监测网站|自动外发|代发邮件|发(?:送)?(?:电子)?邮件|发送到邮箱|发到邮箱|触发器|问我|创建.{0,20}(?:bot|助手|团队)|转交|[发送转]给[^我]|派给|交给|联系.*bot`)
+	routineIntent       = regexp.MustCompile(`定时|例行任务|重复计划|提醒我|每[隔天日周月个逢一二三四五六七八九十两百半0-9]|工作日|每天|每星期|每礼拜|明天|后天|今天.{0,6}(?:点|:|：)|[0-9]+月[0-9]+日`)
+	routineEditLead     = regexp.MustCompile(`^` + routineEditVerb + `(.{1,130}?)` + routineEditLink + `\s*(.+)$`)
+	ambiguousEdit       = regexp.MustCompile(`^(?:` + routineEditVerb + `|推迟|提前|(?:把|将).*(?:提前|推迟))`)
+	routineEdit         = regexp.MustCompile(`^(?:把|将)?(.{1,130}?)` + routineEditVerb + routineEditLink + `\s*(.+)$`)
+	routineLead         = regexp.MustCompile(`^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|替我|为我|我想|我需要|自动|以后|从现在起|准时|定时|在|于|(?:创建|添加|设置|新建|设定)(?:一[个条份])?(?:定时任务|定时工作|提醒|例行任务|计划|闹钟))\s*[：:，,]?\s*)+`)
+	routinePeriod       = regexp.MustCompile(`(?:每个?工作日|每(?:周|星期|礼拜)[一二三四五六日天1-7](?:[、,，和及跟至到与](?:周|星期|礼拜)?[一二三四五六日天1-7])*|每[天日]|每个?月([0-9一二三四五六七八九十两]{1,3})[日号]|今天|明天|后天|(?:[0-9]{4}年)?[0-9]{1,2}月[0-9]{1,2}日)`)
+	routineInterval     = regexp.MustCompile(`每隔?\s*([0-9一二三四五六七八九十两百半]+)\s*(?:个)?(分钟|小时|秒钟?|分)(?:一次)?`)
+	routineHour         = regexp.MustCompile(`(凌晨|清晨|早晨|早上|上午|中午|下午|傍晚|晚上|晚间|晚|早)?\s*([零〇一二三四五六七八九十两0-9]{1,3})\s*(?:点钟?|时|[:：])(?:\s*(半|一刻|三刻|[零〇一二三四五六七八九十两0-9]{1,3})\s*分?)?`)
+	routineZone         = regexp.MustCompile(`(?i)(?:美国东部|美国西部|美东|美西|纽约|洛杉矶|旧金山|北京|中国标准|上海|香港|台湾|台北|日本|东京|英国|伦敦|巴黎|柏林|新加坡|悉尼|首尔|印度|世界标准|协调世界|当地|本地)时间|[A-Za-z_]+(?:/[a-zA-Z_+-]+){1,2}|\bUTC\b`)
+	routineZoneMiss     = regexp.MustCompile(`[\p{Han}A-Za-z]{1,12}时间|时区|[+-]\s*[0-9]|(?i)\b(?:[A-Z]{2,4}T|GMT)\b`)
+	routineCadence      = regexp.MustCompile(`(?:日报|周报|月报|早报|晚报|每日简报|每周简报|日结|周结|月结)$`)
+	routineTaskVerb     = regexp.MustCompile(`^(?:提醒我|通知我|帮我|给我|发我|发送|整理|汇总|生成|统计|检查|核对|编写|撰写|总结|分析|查看|记录)\s*`)
 )
 var routineZones = map[string]string{
 	"美国东部": "America/New_York", "美东": "America/New_York", "纽约": "America/New_York", "美国西部": "America/Los_Angeles", "洛杉矶": "America/Los_Angeles", "旧金山": "America/Los_Angeles", "美西": "America/Los_Angeles",
@@ -148,19 +144,8 @@ func routineDays(period string) []int {
 	return days
 }
 
-func reportedRoutine(text string) bool {
-	text = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, text)
-	words := strings.Fields(text)
-	return routineReported.MatchString(strings.Join(words, "")) || routineReportedEnglish.MatchString(strings.Join(words, " "))
-}
-
 func routineEligible(text string) bool {
-	return len(text) <= 2048 && !strings.ContainsRune(text, 96) && !routineExcluded.MatchString(text) && !reportedRoutine(text) && !routineNegated.MatchString(text) && publicBotText(text) == text
+	return len(text) <= 2048 && !strings.ContainsRune(text, 96) && !routineExcluded.MatchString(text) && !reportedBotRequest(text) && !routineNegated.MatchString(text) && publicBotText(text) == text
 }
 
 func routineTrim(s string) string {

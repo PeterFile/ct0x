@@ -227,10 +227,29 @@ func (s *Service) reviewRoutine(r domain.Reader, c domain.DirectChat, p domain.D
 	if source.SourceKind != domain.SourceUser || source.SenderID != c.OwnerID || source.ReplyToMessageID != "" || source.InheritedAuthor != "" || !routineEligible(source.Content) {
 		return domain.Forbidden
 	}
+	files, err := r.DirectMessageFiles(c.ID, p.SourceID)
+	if err != nil {
+		return err
+	}
+	if len(files) != 0 || p.Suggested && p.SourceTurnID == "" {
+		return domain.Forbidden
+	}
 	if p.SourceTurnID != "" {
 		t, err := r.DirectTurn(p.SourceTurnID)
 		if err != nil || t.Origin != domain.DirectLocalInput || t.MessageID != p.SourceID || t.ChatID != c.ID || t.State != domain.RunSucceeded || t.ReplyMessageID != p.MessageID || t.ContextThrough != source.Sequence {
 			return domain.Forbidden
+		}
+		if t.Receipt == nil || t.Receipt.Provider == nil || t.Receipt.Provider.Outcome != domain.ModelResponse || t.Receipt.Interruption != "" || t.Receipt.WriteEvidence == domain.WriteInputNotSent || !p.Suggested && (len(t.Receipt.Tools) != 0 || t.Receipt.ToolsCropped) {
+			return domain.Forbidden
+		}
+		if p.Suggested {
+			valid, err := r.RepeatedDirectTask(t, t.UpdatedAt.AddDate(0, 0, -30))
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return domain.Forbidden
+			}
 		}
 	}
 	target, err := s.newDirectTarget(r, c.DirectChatInput)
