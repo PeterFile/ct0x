@@ -3097,3 +3097,42 @@ it("群聊恢复 @everyone 任务旧草稿时保留引用和原文，不提示�
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].body).toEqual({ content, references });
 });
+
+it("群聊满七分钟和跨日分段，逐条菜单保留完整时间和原发言人", async () => {
+  const first = { ...message, created_at: "2026-12-02T23:45:00" };
+  const second = { ...message, id: "m2", sequence: 2, sender_id: whale.id, content: "我来核对", created_at: "2026-12-02T23:51:59" };
+  const joined: Message = { ...message, id: "m3", sequence: 3, source_kind: "platform", content: "林青 加入了群聊", created_at: "2026-12-02T23:58:59" };
+  const mine: Message = { ...message, id: "m4", sequence: 4, source_kind: "local_user_chat", sender_id: "me", content: "继续", created_at: "2026-12-03T00:01:00" };
+  const quoted = { ...second, id: "m5", sequence: 5, reply_to_message_id: first.id, quote_excerpt: first.content, created_at: "2026-12-03T00:01:01" };
+  const messages = [first, second, joined, mine, quoted];
+  vi.stubGlobal("fetch", vi.fn(async () => page(...messages)));
+  render(<Chat {...chat([member, whale]).props} botGroup />);
+  const rows = await screen.findAllByRole("article");
+  expect(rows).toHaveLength(messages.length);
+  expect(screen.getAllByRole("separator").map(node => node.querySelector("time")?.dateTime)).toEqual(
+    [first.created_at, joined.created_at, mine.created_at]);
+  expect(screen.queryByRole("button", { name: /^发送于 / })).toBeNull();
+  for (const [index, row] of rows.entries()) {
+    const stamp = "发送于 " + new Date(messages[index].created_at).toLocaleString("zh-CN");
+    expect(row).toHaveAccessibleDescription(stamp);
+    fireEvent.click(within(row).getByRole("button", { name: "消息操作" }));
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(within(menu).getByText(stamp)).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "回复" })).toBeEnabled();
+    fireEvent.keyDown(menu, { key: "Escape" });
+  }
+  for (const [row, author] of [[rows[0], "林青"], [rows[1], "蓝鲸"], [rows[4], "蓝鲸"]] as const) {
+    expect(within(row).getByRole("button", { name: "成员头像 " + author })).toBeVisible();
+    expect(within(row).getByText(author)).toBeVisible();
+  }
+  expect(within(rows[4]).getByRole("button", { name: first.content })).toHaveAccessibleDescription("跳转到林青的原消息");
+});
+
+it("群聊的任务子区仍逐条显示时间", async () => {
+  const taskMessage = { ...message, task_id: "task", subarea_id: "task" };
+  vi.stubGlobal("fetch", vi.fn(async () => page(taskMessage)));
+  render(<Chat {...chat([member]).props} botGroup subareaId="task" />);
+  const row = await screen.findByRole("article");
+  expect(within(row).getByRole("button", { name: /^发送于 / })).toBeVisible();
+  expect(screen.getByRole("separator")).toHaveTextContent("2026年12月2日");
+});

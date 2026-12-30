@@ -55,17 +55,18 @@ async function settings(command?: Command, signal?: AbortSignal) {
   return response;
 }
 
-function ConfirmDevice({ device, disabled, decide }: {
+function ConfirmDevice({ device, disabled, pendingScope, decide }: {
+  pendingScope: boolean;
   device: Device; disabled: boolean; decide: (action: "approve" | "approve_workspace" | "reject") => void;
 }) {
   const [matched, setMatched] = useState(false);
-  const blocked = disabled || !matched || !/^[a-f0-9]{64}$/.test(device.id);
+  const blocked = disabled || pendingScope || !matched || !/^[a-f0-9]{64}$/.test(device.id);
   return <div className="ws-stack">
     <h2>{t("确认配对 ·")} <bdi>{device.name}</bdi></h2>
     <p>{t("请核对另一台设备上显示的名称和完整公钥指纹。同名设备也可能来自他人。")}</p>
     <code dir="ltr">{device.id}</code>
     <p>{t("只读设备可查看会话和运行状态。允许操作工作区后，设备还可发送消息、上传附件、查看变更、管理任务和批准单次命令。任务和消息可能使用主机的模型额度。获准操作工作区的设备还能查看终端输出。主机另行开启远程控制后，接管终端的设备可以在主机上执行命令。")}</p>
-    <label className="remote-access-match"><input type="checkbox" checked={matched} disabled={disabled}
+    <label className="remote-access-match"><input type="checkbox" checked={matched} disabled={disabled || pendingScope}
       onChange={event => setMatched(event.currentTarget.checked)} />{t("两端名称和指纹一致")}</label>
     <div className="button-row">
       <Button variant="secondary" disabled={disabled} onClick={() => decide("reject")}>{t("拒绝")}</Button>
@@ -242,7 +243,7 @@ function PublicConnection(props: PublicProps) {
   </>;
 }
 
-export function RemoteAccess() {
+export function RemoteAccess({ teamWorkspace = false }: { teamWorkspace?: boolean | null }) {
   const [status, setStatus] = useState<Status>();
   const [selected, setSelected] = useState("");
   const [invitation, setInvitation] = useState<Invitation>();
@@ -330,6 +331,9 @@ export function RemoteAccess() {
     <PageHeader className="page-heading" title={<h1><Icon name="remote" size={22} />{t("远程访问")}</h1>}
       actions={<Button size="sm" variant="ghost" leadingIcon={<Icon name="refresh" size={14} />}
         disabled={busy} onClick={refresh}>{t("刷新")}</Button>} />
+    {teamWorkspace && <AlertBanner variant="warning" title={t("这是团队专用主机")} announce={false}>
+      {t("获准设备按权限共享整个工作区，包括全部 Bot、频道和私聊记录。可操作设备还能管理任务和处理单次审批。请勿在此保存个人资料。")}
+    </AlertBanner>}
     {failure && <AlertBanner variant="danger" title={failure} />}
     <Data data={status} error={readError} label={t("远程访问")} retry={refresh}>
       {status && <>
@@ -367,7 +371,8 @@ export function RemoteAccess() {
         </div>
         {status.enabled && <section className="remote-access-pair ws-stack" aria-label={t("设备配对")}>
           {active && active !== expired ? <>
-            {pending ? <ConfirmDevice key={active + pending.id} device={pending} disabled={locked || !!waiting}
+            {pending && teamWorkspace === null && <p>{t("尚未确认工作区的共享范围，暂不能批准配对。")}</p>}
+            {pending ? <ConfirmDevice key={active + pending.id} device={pending} disabled={locked || !!waiting} pendingScope={teamWorkspace === null}
               decide={action => change({ action, id: pending.id, invitation_id: active })} /> :
               <div className="remote-access-code">
                 {invitation?.invitation_id === active && <img src={invitation.qr} alt={t("设备配对二维码")} />}

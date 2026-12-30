@@ -493,3 +493,22 @@ it("等待网络恢复时禁止发起配对，但主机可以关闭远程访问"
   await screen.findByRole("combobox");
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "disable" });
 });
+
+it("团队主机在批准配对前明确整个工作区的共享范围，仍需单独确认", async () => {
+  const send = vi.fn(async () => Response.json({ ...enabled, ...invitation, pending: device }));
+  vi.stubGlobal("fetch", send);
+  const view = render(<RemoteAccess teamWorkspace={null} />);
+  await screen.findByText(device.id);
+  expect(screen.getByText(/尚未确认工作区的共享范围/)).toBeVisible();
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  expect(button("拒绝")).toBeEnabled();
+  expect(button("允许操作工作区")).toBeDisabled();
+  view.rerender(<RemoteAccess teamWorkspace />);
+  expect(screen.getByText("这是团队专用主机")).toBeVisible();
+  expect(screen.getByText(/共享整个工作区/)).toHaveTextContent("全部 Bot、频道和私聊记录");
+  expect(button("允许只读访问")).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(button("允许只读访问")).toBeEnabled();
+  expect(button("允许操作工作区")).toBeEnabled();
+  expect(send).toHaveBeenCalledTimes(1);
+});

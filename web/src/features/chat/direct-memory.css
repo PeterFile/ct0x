@@ -1,0 +1,13 @@
+.direct-memory .direct-memory-heading,
+.direct-memory label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.direct-memory .direct-memory-heading { justify-content: space-between; }
+.direct-memory :is(p, summary, label) { white-space: pre-wrap; }
+.direct-memory fieldset { min-width: 0; padding: 0; border: 0; }
+.direct-memory label { min-height: 36px; cursor: pointer; }
+.direct-memory .button-row { justify-content: flex-end; }
+.direct-memory :is(details, summary) { overflow-wrap: anywhere; }
+.direct-memory details > p { margin-block: var(--space-2); }

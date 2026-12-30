@@ -24,6 +24,7 @@ export type RunState =
   | "failed_reconciled" | "aborted_after_crash";
 
 export interface Workspace {
+  team_host_id?: ID;
   id: ID;
   name: string;
 }
@@ -171,6 +172,7 @@ export type ConversationItem = {
 );
 
 export interface BotConversation {
+  team_host_id?: ID;
   id: ID;
   name: string;
   avatar: BotAvatar;
@@ -180,6 +182,7 @@ export interface BotConversation {
 }
 
 export interface ConversationIndex {
+  team_host_id?: ID;
   items: ConversationItem[];
   bots: BotConversation[];
 }
@@ -206,6 +209,7 @@ export interface BranchWorktree extends BranchWorktreeInput {
 }
 
 export interface BranchInput {
+  team_host_id?: ID;
   source: BranchSource;
   bot_id: ID;
   title?: string;
@@ -223,6 +227,7 @@ export interface ChatBranch {
 }
 
 export interface DirectChat extends DirectChatInput {
+  team_host_id?: ID;
   id: ID;
   branch?: ChatBranch;
   bot_name: string;
@@ -241,6 +246,8 @@ export interface DirectActivity {
   turn_id?: ID;
   message_id?: ID;
   state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
+  phase?: import("./liveActivity").LiveRunActivity["phase"];
+  tool?: import("./liveActivity").LiveTool;
   text?: string;
   reason?: string;
 }

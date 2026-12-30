@@ -105,7 +105,7 @@ func (p *directPacket) addInherited(r domain.Reader, chat domain.ID, fits func(a
 	return nil
 }
 
-func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, next sessionContinuation) (string, error) {
+func (plan *directPlan) directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, next sessionContinuation) (string, error) {
 	msg, err := r.DirectMessage(j.chat.ID, j.turn.MessageID)
 	if err != nil {
 		return "", err
@@ -128,8 +128,9 @@ func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, nex
 		return true
 	}
 	for _, ref := range prepared.references {
-		if fits(ref) {
-			p.References = append(p.References, ref)
+		if fits(ref.BotReference) {
+			p.References = append(p.References, ref.BotReference)
+			plan.references = append(plan.references, ref.key())
 		}
 	}
 	for _, id := range prepared.skillIDs {
@@ -175,10 +176,11 @@ func directRef(c domain.DirectChat) botSessionRef {
 }
 
 type directPlan struct {
-	req     domain.RunRequest
-	workKey string
-	next    sessionContinuation
-	docs    checkedBotDocuments
+	references []domain.MemoryReferenceKey
+	req        domain.RunRequest
+	workKey    string
+	next       sessionContinuation
+	docs       checkedBotDocuments
 }
 
 func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
@@ -327,7 +329,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			return err
 		}
 		p.next = next
-		p.req.Prompt, err = directPrompt(r, *j, prepared, next)
+		p.req.Prompt, err = p.directPrompt(r, *j, prepared, next)
 		return err
 	})
 	if err != nil {

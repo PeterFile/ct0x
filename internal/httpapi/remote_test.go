@@ -75,8 +75,12 @@ func TestRemoteSettings(t *testing.T) {
 	}
 }
 
+func (remoteReader) Workspace(context.Context) (domain.Workspace, error) {
+	return domain.Workspace{}, nil
+}
+
 func TestRemoteIdentity(t *testing.T) {
-	handler, err := NewRemoteHandler(apiStub{})
+	handler, err := NewRemoteHandler(remoteReader{})
 	if err != nil {
 		t.Fatal(err)
 	}

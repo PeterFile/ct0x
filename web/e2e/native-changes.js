@@ -5,6 +5,8 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const answer = timeline.getByRole("article").filter({ hasText: "已更新" });
+  const changed = answer.getByRole("region", { name: "变更文件，共 5 个", exact: true });
+  await changed.getByRole("button", { name: /^变更文件 5 / }).click();
   const summary = answer.getByRole("button", { name: /5 个文件有变更.*原目录 运行期间观察到，归属不确定/ });
   await summary.waitFor();
   if (await timeline.getByRole("button", { name: /个文件有变更/ }).count() !== 1 ||

@@ -201,6 +201,13 @@
   --settings-inset-top: 20px;
 }
 
+.discussion-feed[data-direct] {
+  --direct-tint: var(--color-brand);
+  --direct-intensity: 75%;
+  --color-direct-outgoing: color-mix(in srgb, var(--direct-tint) var(--direct-intensity), var(--color-panel));
+  --color-direct-text: #fff;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0ms;

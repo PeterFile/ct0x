@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
 )
 
 func groupBots(t *testing.T, f fixture) []domain.ID {
@@ -341,6 +344,19 @@ func TestBotGroupDirectChatIsolation(t *testing.T) {
 	ids := groupBots(t, f)
 	f = createGroup(t, f, ids[:2])
 	direct := f.directChat(t, ids[0], "", "单独核对")
+	const shared = "日期采用北京时间"
+	f.saveDocument(t, ids[0], f.readDocument(t, ids[0], domain.UserDocument), shared, "user")
+	const secret = "周报的内部代号是红栎"
+	const remember = "请记住并保密：" + secret
+	preview := previewMemory(t, f, direct.ID, remember)
+	if !preview.Private || preview.Content != secret {
+		t.Fatal("私聊保密预览有误")
+	}
+	if _, err := f.s.ApplyDirectMemory(f.ctx, direct.ID, domain.DirectMemoryConfirmation{
+		Content: remember, PreviewID: preview.PreviewID, BaseRevision: preview.BaseRevision,
+	}, key("remember")); err != nil {
+		t.Fatal(err)
+	}
 	private := f.directSend(t, direct.ID, "私聊限定紫藤记录")
 	privateRun := nextRun(t, f.p)
 	f.directState(t, direct.ID, domain.RunSucceeded)
@@ -349,6 +365,10 @@ func TestBotGroupDirectChatIsolation(t *testing.T) {
 	}
 	public := f.message(t, domain.MessageInput{Content: "@研究员 群内青杉计划"}, key("public")).Message
 	groupRun := nextRun(t, f.p)
+	if !strings.Contains(privateRun.Prompt, secret) || !strings.Contains(privateRun.Prompt, shared) ||
+		strings.Contains(groupRun.Prompt+groupRun.SystemPrompt, secret) || !strings.Contains(groupRun.Prompt, shared) {
+		t.Fatal("群聊读取了私聊保密记忆，或没有提供工作区共享资料")
+	}
 	if !strings.Contains(privateRun.Prompt, private.Content) || !strings.Contains(groupRun.Prompt, "群内青杉计划") ||
 		strings.Contains(groupRun.Prompt, private.Content) || privateRun.SessionID == groupRun.SessionID || groupRun.NativeSessionID != "" {
 		t.Fatal("同一个 Bot 在私聊与群聊间共用了私聊输入或执行会话")
@@ -411,5 +431,64 @@ func TestBotGroupAddressStaysInOneGroup(t *testing.T) {
 	local := f.routedMessage(t, domain.MessageInput{Content: "@研究员 只看此群"}, key("local"), fixtureRouteSpec{})
 	if route := local.Message.Route; route == nil || len(route.RecipientMemberIDs) != 1 || slices.Equal(route.RecipientMemberIDs, first.Message.RecipientMemberIDs) {
 		t.Fatalf("同一 Bot 的两个群共用成员身份 %+v", route)
+	}
+}
+
+func TestBotGroupTeamHostIsolation(t *testing.T) {
+	team := func() fixture {
+		t.Helper()
+		dir := t.TempDir()
+		db, err := store.OpenWithOptions(filepath.Join(dir, "workspace.db"), store.OpenOptions{TeamWorkspace: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		s, err := platform.New(platform.Config{DataDir: dir}, db, &testProvider{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return fixture{ctx: t.Context(), s: s, db: db}
+	}
+	host, peer, personal := team(), team(), newFixture(t)
+	if host.s.DefaultExecutionNode() == peer.s.DefaultExecutionNode() {
+		t.Fatal("两个专用团队主机的身份相同")
+	}
+	a, b, c := host.documentBot(t, "助理"), host.documentBot(t, "校对"), host.documentBot(t, "研究员")
+	foreign := []domain.ID{peer.documentBot(t, "助理"), personal.documentBot(t, "校对")}
+	for _, id := range foreign {
+		if _, err := host.s.CreateQuickChannel(host.ctx, domain.QuickChannelInput{
+			BotGroup: true, BotIDs: []domain.ID{a, id},
+		}, key("mix-"+string(id))); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("外部 Bot 可以在本机建群 %v", err)
+		}
+	}
+	host = createGroup(t, host, []domain.ID{a, b})
+	projects, err := host.s.Projects(host.ctx, domain.PageQuery{})
+	if err != nil || len(projects.Items) != 1 || projects.Items[0].NodeID != host.s.DefaultExecutionNode() || projects.Items[0].ID != host.scope.ProjectID {
+		t.Fatalf("建群混用了主机，或拒绝建群后遗留工作区 %v", err)
+	}
+	for _, id := range foreign {
+		if _, err := host.s.SaveMember(host.ctx, host.scope, "", domain.MemberInput{BotID: id}, key("add-"+string(id))); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("外部 Bot 可以加入本机群聊 %v", err)
+		}
+	}
+	host.joinReferenceBot(t, c)
+	members, err := host.s.Members(host.ctx, host.scope, domain.PageQuery{})
+	if err != nil || len(members.Items) != 3 {
+		t.Fatalf("群成员数错误 %v", err)
+	}
+	for _, member := range members.Items {
+		if !slices.Contains([]domain.ID{a, b, c}, member.BotID) {
+			t.Fatal("其他主机上的同名 Bot 出现在当前群聊中")
+		}
 	}
 }

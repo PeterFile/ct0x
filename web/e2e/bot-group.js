@@ -41,8 +41,38 @@ async page => {
   if (team.length !== 3 || team.some(m => !m.bot_id)) throw Error("群聊成员不符");
   const ids = Object.fromEntries(team.map(m => [m.name, m.id]));
   const joined = timeline.getByRole("article").filter({ hasText: "加入了群聊" });
+  const joins = [...team];
   await joined.nth(2).waitFor();
   if (await joined.count() !== 3) throw Error("加入记录重复");
+  const checkTimeline = async () => {
+    const issue = await timeline.evaluate(node => {
+      const dates = node.querySelectorAll('[role="separator"] time');
+      const list = node.getBoundingClientRect();
+      if (!dates.length || node.querySelector("article .message-time")) return "群聊未按时间段显示时间";
+      for (const date of dates) {
+        const box = date.getBoundingClientRect();
+        if (Math.abs(box.left + box.width / 2 - list.left - list.width / 2) >= 1) return "群聊时间没有居中";
+      }
+      for (const row of node.querySelectorAll("article[data-message]")) {
+        if (!row.getAttribute("aria-description")?.startsWith("发送于 ")) return "缺少可访问的完整发送时间";
+      }
+    });
+    if (issue) throw Error(issue);
+  };
+  const checkMenu = async (row, screenshot) => {
+    const stamp = await row.getAttribute("aria-description");
+    if (!stamp?.startsWith("发送于 ")) throw Error("缺少完整发送时间");
+    await row.hover();
+    await row.getByRole("button", { name: "消息操作", exact: true }).click();
+    const actions = by("menu", "消息操作");
+    await actions.getByText(stamp, { exact: true }).waitFor();
+    await actions.getByRole("menuitem", { name: "回复", exact: true }).waitFor();
+    await capture(screenshot, 1440);
+    await page.keyboard.press("Escape");
+    await actions.waitFor({ state: "hidden" });
+  };
+  await checkTimeline();
+  await checkMenu(joined.first(), "group-event-time");
   await button("添加附件或引用文件、任务").click();
   const [artifacts] = await Promise.all([
     page.waitForResponse(r => {
@@ -97,6 +127,7 @@ async page => {
   await button("研究员 研究员").click();
   await send(" 请查找相关论文", ["研究员"]);
   const quote = replies.first();
+  await checkMenu(quote, "group-reply-time");
   await quote.hover();
   await quote.getByRole("button", { name: "回复", exact: true }).click();
   const followup = await send("补充具体来源", []);
@@ -115,6 +146,17 @@ async page => {
   await message.fill("");
   await send("谁能复核计划？", []);
   const before = await received();
+  const authors = await replies.evaluateAll(rows => rows.map(row => ({
+    id: row.dataset.message,
+    name: row.querySelector(".message-author")?.innerText,
+    avatar: row.querySelector(".message-heading button")?.getAttribute("aria-label"),
+  })));
+  for (const item of before) {
+    const author = authors.find(row => row.id === item.id);
+    const member = team.find(m => m.id === item.sender_id);
+    if (!member || author?.name !== member.name || !author.avatar?.includes(member.name)) throw Error("群聊消息与原发言人不一致");
+  }
+  await checkTimeline();
   await capture("group-channel", 1440);
   await page.reload();
   await replies.nth(count - 1).waitFor();
@@ -124,6 +166,7 @@ async page => {
     throw Error("刷新后消息不一致");
   }
   await capture("group-chat-mobile", 390);
+  await checkTimeline();
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("频道成员，共 3 人").click();
   const panel = by("dialog", "频道成员");
@@ -154,6 +197,7 @@ async page => {
     await choices.getByRole("button", { name, exact: true }).click();
     const member = await request(button("加入频道"), "/members");
     if (member.name !== name || !member.bot_id || member.id === ids[name]) throw Error("加入成员身份不符 " + name);
+    joins.push(member);
     await panel.getByRole("heading", { name: "已加入 " + ++size }).waitFor();
   }
   const blocked = "群聊最多容纳 6 个 Bot";
@@ -173,6 +217,20 @@ async page => {
     return response.json();
   }, path);
   await page.reload();
+  await joined.nth(joins.length - 1).waitFor();
+  const notices = await page.evaluate(async path => {
+    const response = await fetch(path + "/messages");
+    if (!response.ok) throw Error("无法读取群聊事件历史");
+    return (await response.json()).items.filter(item => item.source_kind === "platform" && / (加入|退出)了群聊$/.test(item.content));
+  }, path);
+  const expected = joins.map(member => [member.id, member.name + " 加入了群聊"]);
+  expected.push([left.id, left.name + " 退出了群聊"]);
+  if (notices.length !== expected.length) throw Error("群聊事件数量发生变化");
+  for (const [sender, content] of expected) {
+    const notice = notices.find(item => item.sender_id === sender && item.content === content);
+    if (!notice) throw Error("群聊事件的成员身份或历史名称错误 " + content);
+    await timeline.locator('article[data-message="' + notice.id + '"]').getByText(content, { exact: true }).waitFor();
+  }
   await message.fill("@ever");
   await page.getByRole("button", { name: /^everyone/ }).click();
   if (await message.inputValue() !== "#everyone" || await page.getByText("将发送给群内全部 Bot").count()) {
