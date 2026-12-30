@@ -217,7 +217,7 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 	}
 	revision := routeIdentity([]any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()})
 	next := prepared.continuation(revision)
-	if plan.action.kind == suggestTeam {
+	if plan.action.kind == suggestTeam || plan.action.routine.Action == "suggest" {
 		next.revision = routeIdentity([]any{next.revision, prepared.botRevision})
 	}
 	return prepared, next, nil
@@ -347,8 +347,15 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 		if err != nil {
 			return err
 		}
+		if action.kind == planRoutine {
+			work, key, err := s.directWork(j.turn.ID, true)
+			if err != nil {
+				return err
+			}
+			p.req.CWD, p.req.Boundary.ProjectWorkDir, p.workKey = work, work, key
+		}
+		p.action = action
 		if action.kind != "" {
-			p.action = action
 			p.req.SystemPrompt += action.instructions()
 			p.req.SingleUse = true
 		}
@@ -358,7 +365,11 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 		}
 		p.next = next
 		if action.planning() {
-			p.req.Prompt, err = (directPacket{Role: "dr eggbot", Messages: []domain.Message{msg}}).encode()
+			role := "dr eggbot"
+			if action.kind == planRoutine {
+				role = "schedule reviewer"
+			}
+			p.req.Prompt, err = (directPacket{Role: role, Messages: []domain.Message{msg}}).encode()
 			return err
 		}
 		p.req.Prompt, err = p.directPrompt(r, *j, msg, prepared, next)
@@ -397,8 +408,16 @@ func (s *Service) checkDirectWork(r domain.Reader, j directJob, p directPlan) er
 			return branchCheckoutChanged
 		}
 	} else {
-		work, key, err := s.directWork(j.chat.ID, false)
-		if err != nil || work != p.req.CWD || key != p.workKey {
+		directory := j.chat.ID
+		if p.action.kind == planRoutine {
+			directory = j.turn.ID
+			in, err := r.DirectRoutineInput(j.turn.ID)
+			if err != nil || in != p.action.routine || len(j.files) != 0 || j.chat.Branch != nil {
+				return domain.PreconditionFailed
+			}
+		}
+		work, key, err := s.directWork(directory, false)
+		if err != nil || work != p.req.CWD || key != p.workKey || p.req.Boundary.ProjectWorkDir != work {
 			return domain.PreconditionFailed
 		}
 	}

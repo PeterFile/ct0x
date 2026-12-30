@@ -291,6 +291,15 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 	if err != nil {
 		return out, err
 	}
+	routine, handled, err := s.routineRequest(ctx, tx, c, admission, msg, in, origin)
+	if err != nil {
+		return out, err
+	}
+	if handled {
+		emit(events, domain.EventDirectChat, domain.Scope{}, id)
+		out.Message = msg
+		return out, nil
+	}
 	packet := directInput(admission.bot, admission.project, msg, files)
 	if _, err := packet.base(tx, c, 0); err != nil {
 		return out, err
@@ -298,7 +307,18 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 	if err := tx.EnqueueDirectTurn(turn, msg); err != nil {
 		return out, err
 	}
-	if err := tx.RecordDirectInput(turn, origin, directTaskKey(c, origin, in)); err != nil {
+	taskKey := directTaskKey(c, origin, in)
+	if routine.Action != "" {
+		taskKey = ""
+	} else if taskKey != "" && routineCadence.MatchString(routineTrim(in.Content)) && validRoutineZone(in.Timezone) {
+		routine.Timezone = in.Timezone
+	}
+	if routine.Timezone != "" {
+		if err := tx.RecordDirectRoutineInput(turn, routine); err != nil {
+			return out, err
+		}
+	}
+	if err := tx.RecordDirectInput(turn, origin, taskKey); err != nil {
 		return out, err
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, id)

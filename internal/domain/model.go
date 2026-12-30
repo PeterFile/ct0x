@@ -369,6 +369,8 @@ type ReplySteps struct {
 }
 
 type Message struct {
+	HasRoutine      bool               `json:"has_routine,omitempty"`
+	RoutineNotice   bool               `json:"routine_notice,omitempty"`
 	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
 	InheritedAuthor string             `json:"inherited_author,omitempty"`
 	DirectChatID    ID                 `json:"direct_chat_id,omitempty"`

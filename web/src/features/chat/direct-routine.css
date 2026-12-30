@@ -1,0 +1,53 @@
+.direct-routine {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 420px);
+  margin-top: 8px;
+  padding: 16px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  text-align: start;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.direct-routine-heading,
+.direct-routine-actions,
+.direct-routine-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.direct-routine-heading strong {
+  flex: 1;
+  color: var(--color-heading);
+  font-weight: 550;
+}
+.direct-routine-heading > svg { color: var(--color-link); }
+.direct-routine-heading span, .direct-routine small, .direct-routine dt {
+  color: var(--color-muted);
+  font-size: var(--text-compact);
+}
+.direct-routine p, .direct-routine dl, .direct-routine dd { margin: 0; }
+.direct-routine dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: baseline;
+}
+.direct-routine small { display: block; }
+.direct-routine-actions { flex-wrap: wrap; }
+.direct-routine-notice { justify-content: center; }
+.direct-routine-notice svg { flex: none; }
+.direct-routine-notice span { overflow-wrap: anywhere; }
+.discussion-feed[data-direct] .message[data-system]:has(.direct-routine) > .message-body {
+  width: min(100%, 420px);
+  max-width: 100%;
+}
+@media (max-width: 44rem) {
+  .direct-routine { padding: 12px; }
+  .direct-routine dl { gap: 8px; }
+  .direct-routine-actions button { min-height: 44px; }
+}

@@ -27,12 +27,14 @@ func directInputOrigin(ctx context.Context, in domain.DirectMessageInput) domain
 type directActionKind string
 
 const (
+	planRoutine directActionKind = "plan_routine"
 	createTeam  directActionKind = "create_team"
 	planTeam    directActionKind = "plan_team"
 	suggestTeam directActionKind = "suggest_team"
 )
 
 type directAction struct {
+	routine       domain.DirectRoutineInput
 	kind          directActionKind
 	count         int
 	names         []string
@@ -41,7 +43,7 @@ type directAction struct {
 }
 
 func (a directAction) planning() bool {
-	return a.kind == createTeam || a.kind == planTeam
+	return a.kind == createTeam || a.kind == planTeam || a.kind == planRoutine
 }
 
 const teamPrefix = `(?i)^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|你来|我需要你|替我|现在|直接|自动|按需|为我|马上|立即|please)\s*)*`
@@ -105,7 +107,7 @@ func canSuggestBot(content string) bool {
 }
 
 func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in domain.DirectMessageInput) string {
-	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) {
+	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) || !routineEligible(in.Content) || requestedTeam(in.Content).kind != "" {
 		return ""
 	}
 	task := strings.ToLower(strings.Join(strings.Fields(in.Content), " "))
@@ -171,20 +173,19 @@ func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (dir
 		return directAction{}, nil
 	}
 	action := requestedTeam(msg.Content)
-	if action.kind == "" && !canSuggestBot(msg.Content) || publicBotText(msg.Content) != msg.Content {
+	if publicBotText(msg.Content) != msg.Content {
 		return directAction{}, nil
 	}
 	if action.kind != "" {
 		return action, nil
 	}
-	repeated, err := r.RepeatedDirectTask(j.turn, now().AddDate(0, 0, -30))
-	if err != nil || !repeated {
-		return directAction{}, err
-	}
-	return directAction{kind: suggestTeam, task: msg.Content}, nil
+	return routineAction(r, j, msg)
 }
 
 func (action directAction) instructions() string {
+	if action.kind == planRoutine {
+		return routinePrompt(action.routine)
+	}
 	const format = ` Return ONLY a single JSON object in this exact form: {"reply":"short answer","proposal":{"kind":"create_team","bots":[{"name":"short unique Bot name","role":"one-line job description"}]}}. If no proposal is appropriate, use {"reply":"answer or question","proposal":null}. The proposal may only include names and responsibilities, never credentials, private memories, tools, account settings or permissions. Do not claim creation, activation, scheduling or dispatch. The platform validates the proposal. Use the user's language.`
 	if action.kind == suggestTeam {
 		return " This user has repeated the same work. Do the requested work first with your usual capabilities, include the full answer in reply, then propose one specialist Bot to take it on if useful. Your proposal needs explicit review." + format

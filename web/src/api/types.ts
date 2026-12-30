@@ -477,6 +477,8 @@ export interface ReplySteps {
 
 export interface Message extends Scope {
   has_team_plan?: boolean;
+  has_routine?: boolean;
+  routine_notice?: boolean;
   direct_chat_id?: ID;
   inherited_author?: string;
   subarea_id?: ID;
@@ -1529,7 +1531,7 @@ export type REST = {
   "POST /api/v1/direct-chats": Command<DirectChatInput, DirectChat>;
   "POST /api/v1/direct-chats/branches": Command<BranchInput, DirectChat>;
   "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
-  "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
+  "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id"> & { timezone?: string }, MessageResult>;
   "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
   "GET /api/v1/direct-chats/{chat}/decisions": Paged<Decision>;
   "POST /api/v1/direct-chats/{chat}/reconcile": Command<{ turn_id: ID }, DirectReconciliation>;

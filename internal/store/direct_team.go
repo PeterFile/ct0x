@@ -35,12 +35,19 @@ func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) 
 	return readOne(r, func(row scanner) (match bool, err error) {
 		err = row.Scan(&match)
 		return
-	}, `SELECT count(*)=2 AND count(reply_id)=0 FROM (
-		SELECT p.reply_id FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
-		LEFT JOIN direct_team_plans p ON p.turn_id=t.id
-		WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(SELECT task_key FROM direct_input_origins WHERE turn_id=?)
-		AND t.chat_id=? AND t.state='succeeded' AND t.input_sequence<? AND t.created_at>=? LIMIT 3
-	)`, turn.ID, turn.ChatID, turn.ContextThrough, stamp(since))
+	}, `WITH matching AS (
+    SELECT t.id,t.created_at,t.receipt_json
+    FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
+    WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(
+        SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=? AND i.origin='local')
+    AND t.chat_id=? AND t.state='succeeded' AND t.input_sequence<?
+    )
+    SELECT NOT EXISTS(SELECT 1 FROM matching m WHERE EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.turn_id=m.id)
+        OR EXISTS(SELECT 1 FROM direct_routines p WHERE p.turn_id=m.id))
+    AND (SELECT count(*)=2 FROM (SELECT id FROM matching WHERE created_at>=?
+        AND receipt_json->>'$.provider.outcome'='model_response'
+        AND COALESCE(receipt_json->>'$.interruption','')=''
+        AND COALESCE(receipt_json->>'$.write_evidence','')<>'input_not_sent' LIMIT 3))`, turn.ID, turn.ChatID, turn.ContextThrough, stamp(since))
 }
 
 func (r repository) BotNameInUse(name string) (bool, error) {
