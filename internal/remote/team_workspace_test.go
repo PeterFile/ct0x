@@ -64,6 +64,11 @@ func teamHost(t *testing.T, team bool) (*platform.Service, http.Handler) {
 
 func teamCall(t *testing.T, device *http.Client, route, body string, want int) string {
 	t.Helper()
+	return teamCallWithKey(t, device, route, body, "open-on-this-device", want)
+}
+
+func teamCallWithKey(t *testing.T, device *http.Client, route, body, key string, want int) string {
+	t.Helper()
 	method := "GET"
 	if body != "" {
 		method = "POST"
@@ -74,7 +79,9 @@ func teamCall(t *testing.T, device *http.Client, route, body string, want int) s
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "open-on-this-device")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
 	}
 	res, err := device.Do(req)
 	if err != nil {
@@ -150,7 +157,11 @@ func TestTeamWorkspacePairing(t *testing.T) {
 				teamCall(t, writer, route, `{"team_host_id":"other"}`, 403)
 				teamCall(t, writer, route, `{"team_workspace":true,"node_id":"forged"}`, 400)
 			}
-			teamCall(t, writer, "bot-groups", "{}", 404)
+			if team {
+				teamCall(t, writer, "bot-groups", "{}", 403)
+			} else {
+				teamCall(t, writer, "bot-groups", "{}", 404)
+			}
 			teamCall(t, writer, "quick-channels", "{}", 404)
 			teamCall(t, writer, "me/accounts", "", 404)
 			teamCall(t, writer, receipt, valid, 404)

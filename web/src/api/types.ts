@@ -174,6 +174,7 @@ export type ConversationItem = {
 );
 
 export interface BotConversation {
+  public_role?: string;
   primary?: boolean;
   team_host_id?: ID;
   id: ID;
@@ -389,6 +390,7 @@ export interface RunTarget {
 }
 
 export type MessageInput = {
+  team_host_id?: ID;
   subarea_id?: ID;
   references?: MessageReference[];
   attachment_ids?: ID[];
