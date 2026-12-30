@@ -29,16 +29,18 @@ func TestDirectLookupDoesNotStartTurn(t *testing.T) {
 	}
 }
 
+const lookupPrivateRole = "不公开的内部任务"
+
 func saveLookupBot(t *testing.T, f fixture, id domain.ID, name, role, request string) domain.ID {
 	t.Helper()
-	bot, err := f.s.SaveBot(f.ctx, id, domain.BotInput{Name: name, Role: "不公开的内部任务", ProviderID: "test", PublicRole: &role}, key(request))
+	bot, err := f.s.SaveBot(f.ctx, id, domain.BotInput{Name: name, Role: lookupPrivateRole, ProviderID: "test", PublicRole: &role}, key(request))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return bot.ID
 }
 
-func askLookup(t *testing.T, f fixture, chat domain.ID, text string) domain.DirectLookup {
+func askLookup(t *testing.T, f fixture, chat domain.ID, text, name string) domain.DirectLookup {
 	t.Helper()
 	out, err := f.s.SendDirectMessage(f.ctx, chat, domain.DirectMessageInput{Content: text, LocalInput: true}, key(text))
 	if err != nil || out.Message.Content != text || !out.Message.HasBotLookup || out.Message.SenderID != domain.LocalUser ||
@@ -51,7 +53,8 @@ func askLookup(t *testing.T, f fixture, chat domain.ID, text string) domain.Dire
 	}
 	message := page.Items[0]
 	if !message.HasBotLookup || message.SourceKind != domain.SourcePlatform || message.SenderID != domain.Platform ||
-		message.DirectChatID != chat || message.HasTeamPlan || message.ReplySteps != nil || strings.Contains(message.Content, "不公开的内部任务") {
+		message.DirectChatID != chat || message.HasTeamPlan || message.ReplySteps != nil ||
+		strings.Count(message.Content, lookupPrivateRole) != strings.Count(text, lookupPrivateRole) {
 		t.Fatal("不是独立的平台查询结果")
 	}
 	if _, err := f.s.DirectLookup(f.ctx, chat, out.Message.ID); !errors.Is(err, domain.NotFound) {
@@ -59,8 +62,22 @@ func askLookup(t *testing.T, f fixture, chat domain.ID, text string) domain.Dire
 	}
 	result, err := f.s.DirectLookup(f.ctx, chat, message.ID)
 	if err != nil || result.ChatID != chat || result.MessageID != message.ID ||
-		result.PublicRole != "" && strings.Contains(message.Content, result.PublicRole) {
+		strings.Contains(result.PublicRole, lookupPrivateRole) || result.PublicRole != "" && strings.Contains(message.Content, result.PublicRole) {
 		t.Fatal("查询范围有误或公开职责进入了历史正文", err)
+	}
+	var expected string
+	switch result.State {
+	case domain.LookupFound:
+		expected = "查询时在当前工作区找到了「" + name + "」。"
+	case domain.LookupMissing:
+		expected = "查询时在当前工作区没有找到「" + name + "」。"
+	case domain.LookupAmbiguous:
+		expected = "有多位 Bot 的名称与「" + name + "」仅大小写不同，请按完整名称和大小写重新查询。"
+	default:
+		t.Fatalf("查询返回了意外的状态 %q", result.State)
+	}
+	if result.Name != name || message.Content != expected {
+		t.Fatal("查询没有按本次提问给出确切结果，或附带了其他内容")
 	}
 	return result
 }
@@ -85,11 +102,11 @@ func TestDirectLookupPublicBindingAndRestart(t *testing.T) {
 	f, chat := teamFixture(t, "不应执行")
 	peer := saveLookupBot(t, f, "", "小圆", "核对资料", "first")
 	const question = "你可以找到小圆吗？"
-	item := askLookup(t, f, chat.ID, question)
+	item := askLookup(t, f, chat.ID, question, "小圆")
 	if item.State != domain.LookupFound || item.Name != "小圆" || item.BotID != peer || item.PublicRole != "核对资料" {
 		t.Fatal("姓名和原始 ID 未绑定到当前公开职责")
 	}
-	missing := askLookup(t, f, chat.ID, "我能找到小月吗")
+	missing := askLookup(t, f, chat.ID, "我能找到小月吗", "小月")
 	if missing.State != domain.LookupMissing || missing.BotID != "" || missing.PublicRole != "" {
 		t.Fatal("不存在的 Bot 不应提供资料")
 	}
@@ -180,26 +197,27 @@ func TestDirectLookupCompleteWorkspaceAndCase(t *testing.T) {
 	lower := saveLookupBot(t, f, "", "qa Lead", "流程核对", "lower")
 	saveLookupBot(t, f, "", "小圆助理", "助理", "longer")
 	peace := saveLookupBot(t, f, "", "和平", "核查", "peace")
-	if result := askLookup(t, f, chat.ID, "我能找到和平吗"); result.BotID != peace {
+	if result := askLookup(t, f, chat.ID, "我能找到和平吗", "和平"); result.BotID != peace {
 		t.Fatal("完整姓名被按连词拆分")
 	}
 	saveLookupBot(t, f, peace, "原同事", "核查", "peace-renamed")
 	for _, tt := range []struct {
 		text  string
+		name  string
 		state domain.DirectLookupState
 		id    domain.ID
 	}{
-		{"你能找到和平吗", domain.LookupMissing, ""},
-		{"能找到同事099吗", domain.LookupFound, "peer-099"},
-		{"能找到总管吗", domain.LookupFound, chat.BotID},
-		{"能找到 QA Lead 吗", domain.LookupFound, upper},
-		{"你能找到 @qa Lead 吗？", domain.LookupFound, lower},
-		{"我能找到 qa lead 吗", domain.LookupAmbiguous, ""},
-		{"能找到小圆吗", domain.LookupMissing, ""},
-		{"能找到外部审批人吗", domain.LookupMissing, ""},
-		{"能找到不公开的内部任务吗", domain.LookupMissing, ""},
+		{"你能找到和平吗", "和平", domain.LookupMissing, ""},
+		{"能找到同事099吗", "同事099", domain.LookupFound, "peer-099"},
+		{"能找到总管吗", "总管", domain.LookupFound, chat.BotID},
+		{"能找到 QA Lead 吗", "QA Lead", domain.LookupFound, upper},
+		{"你能找到 @qa Lead 吗？", "qa Lead", domain.LookupFound, lower},
+		{"我能找到 qa lead 吗", "qa lead", domain.LookupAmbiguous, ""},
+		{"能找到小圆吗", "小圆", domain.LookupMissing, ""},
+		{"能找到外部审批人吗", "外部审批人", domain.LookupMissing, ""},
+		{"能找到不公开的内部任务吗", "不公开的内部任务", domain.LookupMissing, ""},
 	} {
-		item := askLookup(t, f, chat.ID, tt.text)
+		item := askLookup(t, f, chat.ID, tt.text, tt.name)
 		if item.State != tt.state || item.BotID != tt.id || item.PublicRole == "其他工作区内容" ||
 			tt.id == "" && item.PublicRole != "" {
 			t.Fatalf("%q 匹配了错误的身份 %s %s", tt.text, item.State, item.BotID)
@@ -211,7 +229,7 @@ func TestDirectLookupCompleteWorkspaceAndCase(t *testing.T) {
 func TestDirectLookupOwnerAndUnknownOutcome(t *testing.T) {
 	f, chat := teamFixture(t, "不应执行")
 	saveLookupBot(t, f, "", "小圆", "核查任务", "owner-peer")
-	item := askLookup(t, f, chat.ID, "我能找到小圆吗")
+	item := askLookup(t, f, chat.ID, "我能找到小圆吗", "小圆")
 	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw")
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +267,7 @@ func TestDirectLookupRetiredProjectStaysHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := f.directChat(t, root.BotID, project.ID, "项目里的查询")
-	item := askLookup(t, f, chat.ID, "能找到小圆吗")
+	item := askLookup(t, f, chat.ID, "能找到小圆吗", "小圆")
 	if item.PublicRole != "公开的工作内容" {
 		t.Fatal("没有按原成员读取公开职责")
 	}
@@ -285,7 +303,7 @@ func TestDirectLookupProjectRootAndOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := f.directChat(t, root.BotID, project.ID, "原项目私聊")
-	answer := askLookup(t, f, chat.ID, "我能找到小圆吗")
+	answer := askLookup(t, f, chat.ID, "我能找到小圆吗", "小圆")
 	if err := os.Rename(dir, dir+".original"); err != nil {
 		t.Fatal(err)
 	}
