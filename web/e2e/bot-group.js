@@ -281,7 +281,12 @@ async page => {
   for (const [sender, content] of expected) {
     const notice = notices.find(item => item.sender_id === sender && item.content === content);
     if (!notice) throw Error("群聊事件的成员身份或历史名称错误 " + content);
-    await timeline.locator('article[data-message="' + notice.id + '"]').getByText(content, { exact: true }).waitFor();
+    const event = timeline.locator('article[data-message="' + notice.id + '"]');
+    await event.getByText(content, { exact: true }).waitFor();
+    const member = joins.find(item => item.id === sender);
+    const link = event.getByRole("button", { name: "查看 Bot " + member.name, exact: true });
+    await link.locator("svg.avatar-art").waitFor();
+    if (await link.textContent() !== member.name) throw Error("群聊通知未保留原成员名称");
   }
   await message.fill("@ever");
   await page.getByRole("button", { name: /^everyone/ }).click();
@@ -313,6 +318,9 @@ async page => {
   await page.keyboard.press("Escape");
   await lesson.waitFor({ state: "hidden" });
   await button("Bot").click();
+  const primary = button("研究员");
+  await primary.locator(".tree-primary-star").waitFor();
+  if (!(await primary.getAttribute("aria-description"))?.startsWith("主 Bot")) throw Error("主 Bot 标记丢失");
   await button("管理 研究员").press("Enter");
   await by("menuitem", "工作日志").click();
   await by("heading", "研究员的工作日志").waitFor();
@@ -333,5 +341,13 @@ async page => {
   await page.getByText("文件检索员 joined the group", { exact: true }).nth(1).waitFor();
   await page.getByText("谁能复核计划？", { exact: true }).first().waitFor();
   await capture("group-language", 1440);
+  const exit = notices.find(item => item.sender_id === left.id && item.content === left.name + " 退出了群聊");
+  const exitRow = by("region", "Message timeline").locator('article[data-message="' + exit.id + '"]');
+  await exitRow.getByRole("button", { name: "View Bot " + left.name, exact: true }).click();
+  const profile = by("region", "Bot workspace");
+  const name = await profile.getByRole("textbox", { name: "Name", exact: true }).inputValue();
+  if (name !== left.name || new URLSearchParams(new URL(page.url()).hash.slice(4)).get("bot") !== left.bot_id) {
+    throw Error("重新入群后，旧退出通知打开了错误的 Bot");
+  }
   return "bot-group-e2e passed";
 }

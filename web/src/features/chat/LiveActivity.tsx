@@ -20,6 +20,7 @@ import { StreamingMessage } from "./StreamingMessage";
 import type { PreviewReference } from "./MessageContent";
 import { toolAction } from "../toolAction";
 import { recipientNames } from "./mentions";
+import { BotLink } from "./BotLink";
 import { useDecisionExpiry } from "../inbox/Inbox";
 import { duration } from "../trace/trace";
 import { OpenTrace } from "../trace/OpenTrace";
@@ -309,7 +310,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
-        {identity}
+        <BotLink member={record} plain>{identity}</BotLink>
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <Button type="button" variant="ghost" size="xs" aria-label={stopLabel} aria-description={target}
@@ -346,6 +347,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
   function renderRun({ run, first, text, tools, receipt }: Segment) {
     const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? t("成员");
+    const identity = text ? <MemberName id={run.member_id} tinted>{member}</MemberName> : member;
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     const result = receipt && liveReceipt(run, receipt.reason);
     const generating = fresh && !run.closed && run.state === "running" && typeof stops.get(run.turn_id) !== "string"
@@ -356,10 +358,11 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
       <div>
         <header>
           <span className="message-heading">
-            {text && (run.closed ? <Avatar id={run.member_id} size={32} /> :
-              <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />)}
+            {text && !run.closed && <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />}
             <span className="message-author">
-              <MemberName id={run.member_id} tinted>{member}</MemberName>
+              <BotLink member={record} plain={!!text}>
+                {text && run.closed ? <span className="live-sender"><Avatar id={run.member_id} size={32} />{identity}</span> : identity}
+              </BotLink>
               {text && administratorId === run.member_id && <AdminMark />}
               {text && generating && <small className="live-generating">{t("生成中")}</small>}
               {failed > 0 && <span className="live-failures">{t("{0} 项失败", failed)}</span>}

@@ -32,6 +32,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
+import { BotLink, BotText } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -208,42 +209,26 @@ function questionMarks(list: HTMLElement, messages: Message[], locate: (id: stri
 function MemberNoticeText({ content, created, creator }: {
   content: string; created?: Member; creator?: Member;
 }) {
-  const prefix = "创建了临时成员「";
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  const memberName = (member: Member, text: string, key: string) =>
-    <MemberName key={key} id={member.id}>{text}</MemberName>;
-  const group = content.match(/^(.+) (加入了群聊|退出了群聊)$/su);
-  if (group) return <>{t(group[2] === "加入了群聊" ? "{0} 加入了群聊" : "{0} 退出了群聊", group[1])}</>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}{t("」已加入频道")}
+    {t("新建的管理员「")}<BotLink member={created}>{administrator[1]}</BotLink>{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
-  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}{t("已加入频道")}</>;
-  if (creator?.name && content.startsWith(creator.name + prefix)) {
-    parts.push(memberName(creator, creator.name, "creator"));
-    cursor = creator.name.length;
+  for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
+    if (content.length <= event.length || !content.endsWith(event)) continue;
+    const name = content.slice(0, -event.length);
+    return <><BotLink member={created}>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
   }
-  if (created?.name) {
-    const marker = `${prefix}${created.name}」`;
-    const markerIdx = content.indexOf(marker, cursor);
-    if (markerIdx >= 0) {
-      const nameStart = markerIdx + prefix.length;
-      parts.push(content.slice(cursor, markerIdx) + t(prefix), memberName(created, created.name, "created"));
-      cursor = nameStart + created.name.length;
-    }
-  }
-  if (cursor === 0) return <>{content}</>;
-  const suffix = content.slice(cursor);
-  const role = created?.role && `」（角色：${created.role}）`;
+  const temporary = content.match(/^(.+?)创建了临时成员「(.+?)」(.*)$/su);
+  if (!temporary) return <BotText text={content} />;
+  const [, author, name, suffix] = temporary;
   const joined = "，已加入频道";
-  if (role && created.role && (suffix === role || suffix === role + joined)) {
-    return <>{parts}{t("」")}{suffix === role + joined && t(joined)}</>;
-  }
-  if (suffix === "」" || suffix === "」" + joined) return <>{parts}{t("」")}{suffix.length > 1 && t(joined)}</>;
-  if (cursor < content.length) parts.push(suffix);
-  return <>{parts}</>;
+  const details = suffix.endsWith(joined) ? suffix.slice(0, -joined.length) : suffix;
+  const role = created?.role && `（角色：${created.role}）`;
+  return <>
+    <BotLink member={creator}>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created}>{name}</BotLink>{t("」")}
+    {details && details !== role ? suffix : suffix.endsWith(joined) && t(joined)}
+  </>;
 }
 
 export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "selectionEnd" | "selectionDirection" | "scrollTop">;
@@ -1373,6 +1358,8 @@ export function Chat({
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
+              groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&
+                message.source_kind === "local_user_chat" && message.content.trimStart().startsWith("@")}
               references={message.references} members={memberById} tasks={tasksById}
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
@@ -1489,11 +1476,13 @@ export function Chat({
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
                         {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
-                          sender && names.get(sender.id)?.shared ? <span className="shared-sender">
-                          {sender.name && (sender.role?.length ?? 0) > 36 ?
-                            <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
-                            <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
-                        </span> : <MemberName id={sender?.id ?? (direct && message.source_kind === "member" ? message.sender_id : undefined)} tinted>{label(message)}</MemberName>}
+                          <BotLink member={sender} plain>
+                            {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
+                              {sender.name && (sender.role?.length ?? 0) > 36 ?
+                                <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
+                                <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
+                            </span> : <MemberName id={sender?.id} tinted>{label(message)}</MemberName>}
+                          </BotLink>}
                         {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
                       </span>
                     </span>
@@ -1503,7 +1492,7 @@ export function Chat({
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
-                        <StatusMark state={notice.result} />{notice.text}
+                        <StatusMark state={notice.result} /><BotText text={notice.text} />
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
                         onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}
@@ -1561,6 +1550,7 @@ export function Chat({
           done={() => {
             if (!("original" in memory)) return;
             clearSentDraft(messagesPath, { content: memory.original });
+            onDirectChange?.();
             if (!alive.current) return;
             setMemory({ action: "saved", operation: memory.action, chat_id: direct.id, bot_id: direct.bot_id });
             textarea.current?.focus();
@@ -1915,7 +1905,10 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const route = message.route;
   if (!route) return null;
 
-  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || t("成员")).join(t("、"));
+  const names = route.recipient_member_ids?.length ? <>{route.recipient_member_ids.map((id, index) =>
+    <Fragment key={id}>
+      {index > 0 && t("、")}<BotLink memberId={id}>{memberNames.get(id)?.recipient || t("成员")}</BotLink>
+    </Fragment>)}</> : undefined;
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const { outcomes, queue } = routeDelivery(route);
