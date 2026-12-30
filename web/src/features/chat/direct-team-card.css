@@ -1,0 +1,47 @@
+.direct-team {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 592px);
+  margin-block-start: 8px;
+  padding: 16px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-card);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.direct-team-heading,
+.direct-team-name,
+.direct-team-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.direct-team-heading { justify-content: space-between; }
+.direct-team-heading span,
+.direct-team small {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.direct-team ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.direct-team .direct-team-name {
+  font-weight: 550;
+  color: var(--color-heading);
+  white-space: normal;
+  text-align: start;
+}
+.direct-team button.direct-team-name { color: var(--color-link); }
+.direct-team p {
+  margin: 0;
+  color: var(--color-secondary);
+}
+.direct-team li p { margin-inline-start: 32px; }
+.direct-team-actions { flex-wrap: wrap; }

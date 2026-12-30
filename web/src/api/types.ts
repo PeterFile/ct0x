@@ -452,6 +452,7 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  has_team_plan?: boolean;
   direct_chat_id?: ID;
   inherited_author?: string;
   subarea_id?: ID;

@@ -79,67 +79,71 @@ func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput,
 		key = "workspace"
 	}
 	saved, err := mutate(ctx, s, "save_bot", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Bot, error) {
-		var bot domain.Bot
-		if id == "" {
-			w, err := tx.Workspace()
-			if err != nil {
-				return bot, err
-			}
-			if in.TemplateProfileID != "" {
-				if err := copyBotTemplate(tx, &in); err != nil {
-					return bot, err
-				}
-			}
-			bot = domain.Bot{ID: newID(), WorkspaceID: w.ID, TemplateProfileID: in.TemplateProfileID, CreatedAt: now()}
-			bot.Avatar = domain.BotAvatar{Shape: "blob", Tint: "blue"}
-		} else {
-			var err error
-			bot, err = tx.Bot(id)
-			if err != nil {
-				return bot, err
-			}
-			if in.TemplateProfileID != "" && in.TemplateProfileID != bot.TemplateProfileID {
-				return bot, domain.Invalid
-			}
-		}
-		if in.Avatar != (domain.BotAvatar{}) {
-			bot.Avatar = in.Avatar
-		}
-		if !validBotAvatar(bot.Avatar) || !validMemberTools(in.Tools) || strings.TrimSpace(in.Name) == "" ||
-			strings.TrimSpace(in.Role) == "" || strings.TrimSpace(in.ProviderID) == "" {
-			return bot, domain.Invalid
-		}
-		bot.Name, bot.Role = strings.TrimSpace(in.Name), strings.TrimSpace(in.Role)
-		bot.BotModel = domain.BotModel{ProviderID: in.ProviderID}
-		if in.Model != nil {
-			bot.Model = *in.Model
-		}
-		if in.ThinkingLevel != nil {
-			bot.ThinkingLevel = *in.ThinkingLevel
-		}
-		if in.Skills != nil {
-			bot.Skills = in.Skills
-		}
-		if in.Tools != nil {
-			bot.Tools = in.Tools
-		}
-		bot.UpdatedAt = now()
-		if err := tx.SaveBot(bot); err != nil {
-			if errors.Is(err, domain.Conflict) {
-				return bot, domain.Problem{Code: domain.Conflict, Message: "工作区已有同名 Bot，请换一个名称"}
-			}
-			return bot, err
-		}
-		emit(events, domain.EventBot, domain.Scope{}, bot.ID)
-		if id != "" {
-			return bot, s.refreshBotMembers(tx, events, domain.Scope{}, bot)
-		}
-		return bot, nil
+		return s.saveBot(tx, events, id, in)
 	})
 	if err == nil && id == "" {
 		s.ensureBotDocuments(ctx, []domain.Bot{saved}, true)
 	}
 	return saved, err
+}
+
+func (s *Service) saveBot(tx domain.Transaction, events *[]domain.Event, id domain.ID, in domain.BotInput) (domain.Bot, error) {
+	var bot domain.Bot
+	if id == "" {
+		w, err := tx.Workspace()
+		if err != nil {
+			return bot, err
+		}
+		if in.TemplateProfileID != "" {
+			if err := copyBotTemplate(tx, &in); err != nil {
+				return bot, err
+			}
+		}
+		bot = domain.Bot{ID: newID(), WorkspaceID: w.ID, TemplateProfileID: in.TemplateProfileID, CreatedAt: now()}
+		bot.Avatar = domain.BotAvatar{Shape: "blob", Tint: "blue"}
+	} else {
+		var err error
+		bot, err = tx.Bot(id)
+		if err != nil {
+			return bot, err
+		}
+		if in.TemplateProfileID != "" && in.TemplateProfileID != bot.TemplateProfileID {
+			return bot, domain.Invalid
+		}
+	}
+	if in.Avatar != (domain.BotAvatar{}) {
+		bot.Avatar = in.Avatar
+	}
+	if !validBotAvatar(bot.Avatar) || !validMemberTools(in.Tools) || strings.TrimSpace(in.Name) == "" ||
+		strings.TrimSpace(in.Role) == "" || strings.TrimSpace(in.ProviderID) == "" {
+		return bot, domain.Invalid
+	}
+	bot.Name, bot.Role = strings.TrimSpace(in.Name), strings.TrimSpace(in.Role)
+	bot.BotModel = domain.BotModel{ProviderID: in.ProviderID}
+	if in.Model != nil {
+		bot.Model = *in.Model
+	}
+	if in.ThinkingLevel != nil {
+		bot.ThinkingLevel = *in.ThinkingLevel
+	}
+	if in.Skills != nil {
+		bot.Skills = in.Skills
+	}
+	if in.Tools != nil {
+		bot.Tools = in.Tools
+	}
+	bot.UpdatedAt = now()
+	if err := tx.SaveBot(bot); err != nil {
+		if errors.Is(err, domain.Conflict) {
+			return bot, domain.Problem{Code: domain.Conflict, Message: "工作区已有同名 Bot，请换一个名称"}
+		}
+		return bot, err
+	}
+	emit(events, domain.EventBot, domain.Scope{}, bot.ID)
+	if id != "" {
+		return bot, s.refreshBotMembers(tx, events, domain.Scope{}, bot)
+	}
+	return bot, nil
 }
 
 func resolveBotDefaults(bot domain.Bot, overrides *domain.BotOverrides) domain.BotDefaults {

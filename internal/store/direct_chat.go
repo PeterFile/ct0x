@@ -160,14 +160,15 @@ func (r repository) MarkDirectRead(id domain.ID, sequence int64) error {
 }
 
 const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.sequence,m.sender_id,m.source_kind,
-	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,'')
+	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,''),
+	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id)
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
 	LEFT JOIN direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.Content, when(&m.CreatedAt),
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor)
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor, &m.HasTeamPlan)
 	return
 }
 
@@ -274,14 +275,15 @@ func (r repository) DirectQueue() ([]domain.ID, error) {
 
 const directTurnSelect = `SELECT t.id,t.chat_id,m.id,t.input_sequence,COALESCE(c.project_id,''),t.state,t.claim_token,
 	t.session_id,t.generation,t.route_json,t.process_json,t.accepted_at,t.accepted_native_id,t.exited_at,
-	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at
+	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,'')
 	FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
+	LEFT JOIN direct_input_origins o ON o.turn_id=t.id
 	JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence`
 
 func scanDirectTurn(row scanner) (t domain.DirectTurn, err error) {
 	err = row.Scan(&t.ID, &t.ChatID, &t.MessageID, &t.ContextThrough, &t.ProjectID, &t.State, &t.ClaimToken, &t.SessionID, &t.Generation,
 		jsonInto(&t.Route), jsonInto(&t.Process), maybeWhen(&t.AcceptedAt), &t.AcceptedNativeID, maybeWhen(&t.ProcessExitedAt),
-		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt))
+		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin)
 	return
 }
 

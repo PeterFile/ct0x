@@ -359,6 +359,7 @@ type ReplySteps struct {
 }
 
 type Message struct {
+	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
 	InheritedAuthor string             `json:"inherited_author,omitempty"`
 	DirectChatID    ID                 `json:"direct_chat_id,omitempty"`
 	References      []MessageReference `json:"references,omitempty"`

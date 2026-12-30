@@ -45,7 +45,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer s.directStreams.Delete(j.turn.ID)
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision) {
+		if (p.action.kind == "" || p.action.kind == suggestTeam) && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				stream.mu.Lock()
@@ -152,6 +152,9 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 		}
 	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
+		if p.action.kind != "" {
+			return nil
+		}
 		if a.ReplaceText {
 			stream.text.Reset()
 		}
@@ -209,7 +212,8 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 	if err != nil || strings.Contains(string(raw), j.turn.ClaimToken) {
 		receipt = domain.ExecutionReceipt{State: domain.RunUnknown}
 	}
-	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+	var created []domain.Bot
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := j.current(tx)
 		if err != nil {
 			return err
@@ -230,14 +234,26 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		if t.State == domain.RunSucceeded {
 			message := quotedMessage(t.Scope, j.chat.BotID, domain.SourceMember, receipt.Text, domain.Message{})
 			message.DirectChatID = t.ChatID
+			var plan *domain.DirectTeamPlan
+			if p.action.kind != "" {
+				plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
+				if err != nil {
+					return err
+				}
+			}
 			if _, err := tx.InsertDirectMessage(message); err != nil {
 				return err
+			}
+			if plan != nil {
+				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
+					return err
+				}
 			}
 			t.ReplyMessageID = message.ID
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
-			if t.State == domain.RunSucceeded && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
+			if t.State == domain.RunSucceeded && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
 					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
 			}
@@ -274,6 +290,10 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		t.Receipt = &receipt
 		return saveDirectOutcome(tx, events, t)
 	})
+	if err == nil && len(created) > 0 {
+		s.ensureBotDocuments(ctx, created, true)
+	}
+	return err
 }
 
 func (s *Service) recoverDirect(ctx context.Context) error {

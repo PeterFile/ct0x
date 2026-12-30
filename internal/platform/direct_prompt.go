@@ -105,11 +105,7 @@ func (p *directPacket) addInherited(r domain.Reader, chat domain.ID, fits func(a
 	return nil
 }
 
-func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, next sessionContinuation) (string, error) {
-	msg, err := r.DirectMessage(j.chat.ID, j.turn.MessageID)
-	if err != nil {
-		return "", err
-	}
+func directPrompt(r domain.Reader, j directJob, msg domain.Message, prepared preparedBotSession, next sessionContinuation) (string, error) {
 	if msg.InheritedAuthor != "" || msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.Sequence != j.turn.ContextThrough {
 		return "", domain.Forbidden
 	}
@@ -176,6 +172,7 @@ func directRef(c domain.DirectChat) botSessionRef {
 
 type directPlan struct {
 	req     domain.RunRequest
+	action  directAction
 	workKey string
 	next    sessionContinuation
 	docs    checkedBotDocuments
@@ -189,6 +186,9 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 		}
 		c := j.chat
 		data.ref, data.bot, data.route, data.status = directRef(c), a.bot, j.route, a.status
+		if plan.req.SingleUse {
+			data.singleUse = j.turn.ID
+		}
 		data.progress = sessionProgress{revision: c.Session.Revision, nativeID: c.Session.NativeID, delivered: c.Session.Delivered}
 		data.nativeNode = s.defaultNode
 		data.skills = func(q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
@@ -322,12 +322,29 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 	}
 	p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
 	err = s.read(ctx, func(r domain.Reader) error {
+		msg, err := r.DirectMessage(j.chat.ID, j.turn.MessageID)
+		if err != nil {
+			return err
+		}
+		action, err := directActionForInput(r, *j, msg)
+		if err != nil {
+			return err
+		}
+		if action.kind != "" {
+			p.action = action
+			p.req.SystemPrompt += action.instructions()
+			p.req.SingleUse = true
+		}
 		prepared, next, err := s.directSession(ctx, r, *j, p)
 		if err != nil {
 			return err
 		}
 		p.next = next
-		p.req.Prompt, err = directPrompt(r, *j, prepared, next)
+		if action.kind == createTeam || action.kind == planTeam {
+			p.req.Prompt, err = (directPacket{Role: "dr eggbot", Messages: []domain.Message{msg}}).encode()
+			return err
+		}
+		p.req.Prompt, err = directPrompt(r, *j, msg, prepared, next)
 		return err
 	})
 	if err != nil {
