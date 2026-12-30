@@ -1,5 +1,6 @@
 import { errorMessage, t } from "../i18n/remote";
 import { isClient, readStored, writeLocal } from "./clientState";
+import { confirmedTeamGroup, teamGroupCommand, teamWriteMatchesHost } from "./teamGroups";
 import { sameCheckin, type CheckinKey } from "./botCheckins";
 import { isPublicationAction } from "./publication";
 import { confirmedScheduleAction, schedulesPath } from "./schedules";
@@ -96,6 +97,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 }
 
 function isPrivateWrite(path: string, method?: string) {
+  if (method === "POST" && (path === api + "/me/browser-device" || /^\/api\/v1\/direct-chats\/[^/]+\/browser-messages$/.test(path))) return true;
   if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/(?:team-plans|routines)\/[^/]+$/.test(path)) return true;
   if (method === "POST" && path === schedulesPath) return true;
   if (method === "PUT" && /^\/api\/v1\/schedules\/[^/]+$/.test(path)) return true;
@@ -473,6 +475,8 @@ function checkMessageReceipt(write: Write, result: unknown) {
   if (!message?.id || !message.sender_id || !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
       channelPath(message) + "/messages" !== write.path || message.subarea_id !== body?.subarea_id ||
       isClient && (message.sender_id !== "user" || message.direct_chat_id || message.reply_to_message_id !== body?.reply_to_message_id) ||
+      body?.team_host_id && ((result as { team_host_id?: string }).team_host_id !== body.team_host_id ||
+        body.recipient_member_ids && JSON.stringify(message.recipient_member_ids) !== JSON.stringify(body.recipient_member_ids)) ||
       typeof message.content !== "string" || typeof body?.content !== "string" || message.content.trim() !== body.content.trim()) {
     throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
   }
@@ -693,6 +697,9 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
         run.state === "failed" || run.state === "exited" : run.provider_id === input?.provider_id && run.state === "starting");
     if (!valid) throw new ApiError(0, { code: "unavailable", message: "终端回执与原操作不符，请核对运行记录。" });
   }
+  if (isClient && method === "POST" && teamGroupCommand(path) && !confirmedTeamGroup(write, value)) {
+    throw new ApiError(0, { code: "unavailable", message: "群聊回执与原请求不符，请核对主机、群聊和成员。" });
+  }
   checkConversationReceipt(write, value);
   checkMessageReceipt(write, value);
   checkTaskCreationReceipt(write, value);
@@ -707,7 +714,7 @@ export function unconfirmedWrites() {
 function remoteCommand({ method, path }: Write) {
   if (method === "PUT") return path === api + "/conversations/pin";
   if (method === "POST" && terminalWrite.test(path)) return !path.endsWith("/reconcile");
-  return method === "POST" && (path === branchesPath || path === api + "/me/inbox/read" ||
+  return method === "POST" && (teamGroupCommand(path) || path === branchesPath || path === api + "/me/inbox/read" ||
     /^\/api\/v1\/(bots\/[\w-]+\/primary-chat|me\/decisions\/[\w-]+\/answer|direct-chats\/[\w-]+\/(messages|read))$/.test(path) ||
     /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/(messages|tasks|tasks\/[\w-]+\/(attempts|pause|resume|cancel))$/.test(path));
 }
@@ -719,6 +726,7 @@ export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHo
   const supported = isClient ? remoteCommand(original) : isTerminalWrite(write);
   if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
+  if (!teamWriteMatchesHost(original, teamHostID)) return;
   if ((path === branchesPath || path.endsWith("/primary-chat")) &&
       (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
   const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));

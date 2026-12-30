@@ -119,6 +119,7 @@ type DirectActivity struct {
 const DirectQueued RunState = "queued"
 
 type DirectTurn struct {
+	BrowserRead *BrowserRead `json:"-"`
 	Turn
 	Origin     DirectInputOrigin
 	ChatID     ID
@@ -130,6 +131,8 @@ type DirectTurn struct {
 type DirectChatService interface {
 	DirectRoutine(context.Context, ID, ID) (DirectRoutine, error)
 	DecideDirectRoutine(context.Context, ID, ID, DirectRoutineDecision, Mutation) (DirectRoutine, error)
+	BrowserDevice(context.Context, BrowserControl) (BrowserState, error)
+	SendBrowserMessage(context.Context, ID, BrowserMessage, Mutation) (MessageResult, error)
 	DirectTeamPlan(context.Context, ID, ID) (DirectTeamPlan, error)
 	DecideDirectTeam(context.Context, ID, ID, DirectTeamDecision, Mutation) (DirectTeamPlan, error)
 	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
@@ -177,6 +180,9 @@ type DirectChatTransaction interface {
 	RecordDirectRoutineInput(ID, DirectRoutineInput) error
 	InsertDirectRoutine(DirectRoutine) error
 	ResolveDirectRoutine(DirectRoutine, ID) error
+	InsertBrowserRead(BrowserRead) error
+	GrantBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
+	ConsumeBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
 	RecordDirectInput(ID, DirectInputOrigin, string) error
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error

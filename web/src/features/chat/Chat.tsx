@@ -1,3 +1,4 @@
+import { BrowserShare } from "../browser/BrowserDevice";
 import { byLocale, getLocale, useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
 import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
@@ -242,6 +243,7 @@ type Props = {
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
+  browserSharing?: boolean;
   questionChecking?: boolean;
   questionError?: string;
   onRefreshQuestions?: () => void;
@@ -295,7 +297,7 @@ type Props = {
 
 export function Chat({
   channelName, botGroup, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
-  experienceShares, onOpenExperience, directCheck, questionChecking, questionError, onRefreshQuestions,
+  experienceShares, onOpenExperience, directCheck, browserSharing, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
@@ -1776,6 +1778,11 @@ export function Chat({
               />
               <div className="composer-toolbar">
                 <div className="composer-file-wrap">
+                  {direct && !botGroup && browserSharing && <BrowserShare key={direct.id} chat={direct} disabled={!!(pending || writing || answering || reviewingMemory || stale)}
+                    onSent={result => {
+                      add([result.message]);
+                      onSent(result);
+                    }} />}
                   {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件")}
                     onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></Button> :
                   <DropdownMenu

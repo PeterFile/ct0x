@@ -236,10 +236,10 @@ func (s *Service) reviewRoutine(r domain.Reader, c domain.DirectChat, p domain.D
 	}
 	if p.SourceTurnID != "" {
 		t, err := r.DirectTurn(p.SourceTurnID)
-		if err != nil || t.Origin != domain.DirectLocalInput || t.MessageID != p.SourceID || t.ChatID != c.ID || t.State != domain.RunSucceeded || t.ReplyMessageID != p.MessageID || t.ContextThrough != source.Sequence {
+		if err != nil || t.MessageID != p.SourceID || t.ContextThrough != source.Sequence || !verifiedDirectProposalTurn(t, c.ID, p.MessageID) {
 			return domain.Forbidden
 		}
-		if t.Receipt == nil || t.Receipt.Provider == nil || t.Receipt.Provider.Outcome != domain.ModelResponse || t.Receipt.Interruption != "" || t.Receipt.WriteEvidence == domain.WriteInputNotSent || !p.Suggested && (len(t.Receipt.Tools) != 0 || t.Receipt.ToolsCropped) {
+		if !p.Suggested && (len(t.Receipt.Tools) != 0 || t.Receipt.ToolsCropped) {
 			return domain.Forbidden
 		}
 		if p.Suggested {

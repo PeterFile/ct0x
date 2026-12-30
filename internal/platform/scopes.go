@@ -375,7 +375,11 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 
 func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.ID, in domain.MemberInput, m domain.Mutation) (domain.Member, error) {
 	in.AccountPolicy = s.checkAccountSelection(ctx, in.AccountPolicy)
-	return mutateScope(ctx, s, "save_member:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
+	return mutateScope(ctx, s, "save_member:"+string(id), domain.LocalUser, scope, m, s.memberChange(scope, id, in))
+}
+
+func (s *Service) memberChange(scope domain.Scope, id domain.ID, in domain.MemberInput) command[domain.Member] {
+	return func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
 		kind := domain.ManualJoin
 		if in.ProfileID != "" {
 			kind = domain.PresetJoin
@@ -392,7 +396,7 @@ func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.
 		}
 		_, err = s.refreshAdministrator(tx, events, scope)
 		return member, err
-	})
+	}
 }
 
 func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.Member, error) {

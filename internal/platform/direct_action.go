@@ -173,8 +173,18 @@ func requestedTeam(text string) directAction {
 	return action
 }
 
+func verifiedDirectProposalTurn(turn domain.DirectTurn, chat, message domain.ID) bool {
+	receipt := turn.Receipt
+	return turn.BrowserRead == nil && turn.Origin == domain.DirectLocalInput && turn.ChatID == chat &&
+		turn.ReplyMessageID == message && turn.State == domain.RunSucceeded && turn.AcceptedAt != nil && !turn.AcceptedAt.IsZero() &&
+		receipt != nil && receipt.State == domain.RunSucceeded && receipt.AcceptedAt != nil && receipt.AcceptedAt.Equal(*turn.AcceptedAt) &&
+		receipt.FinishedAt != nil && !receipt.FinishedAt.Before(*turn.AcceptedAt) && receipt.Provider != nil &&
+		!receipt.Provider.ObservedAt.IsZero() && receipt.Provider.Outcome == domain.ModelResponse &&
+		receipt.Interruption == "" && receipt.WriteEvidence != domain.WriteInputNotSent
+}
+
 func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (directAction, error) {
-	if j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
+	if j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
 		msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.ReplyToMessageID != "" ||
 		msg.InheritedAuthor != "" || msg.Sequence != j.turn.ContextThrough {
 		return directAction{}, nil

@@ -102,6 +102,10 @@ func (c *codexProtocol) callResponse(method string, params any, consume func(cod
 	if err := c.w.send(map[string]any{"id": c.id, "method": method, "params": params}); err != nil {
 		return codexFrame{}, err
 	}
+	return c.readResponse(consume)
+}
+
+func (c *codexProtocol) readResponse(consume func(codexFrame) error) (codexFrame, error) {
 	for {
 		var frame codexFrame
 		if err := c.w.read(&frame); err != nil {

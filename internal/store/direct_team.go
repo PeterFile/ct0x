@@ -32,7 +32,7 @@ func (r repository) RecordDirectInput(id domain.ID, origin domain.DirectInputOri
 }
 
 func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) (bool, error) {
-	if turn.Origin != domain.DirectLocalInput {
+	if turn.BrowserRead != nil || turn.Origin != domain.DirectLocalInput {
 		return false, nil
 	}
 	rows, err := r.tx.QueryContext(r.ctx, `SELECT t.id,m.content,(p.turn_id IS NOT NULL OR a.turn_id IS NOT NULL)
@@ -41,7 +41,9 @@ func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) 
         LEFT JOIN direct_team_plans p ON p.turn_id=t.id
         LEFT JOIN direct_routines a ON a.turn_id=t.id
         WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(
-            SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=?1 AND i.origin='local')
+            SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=?1 AND i.origin='local'
+            AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=i.turn_id))
+        AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=t.id)
         AND t.chat_id=?2 AND m.sender_id=?4 AND m.source_kind='local_user_chat' AND m.reply_to IS NULL
         AND NOT EXISTS(SELECT 1 FROM direct_inherited_messages i WHERE i.chat_id=t.chat_id AND i.message_id=m.id)
         AND NOT EXISTS(SELECT 1 FROM direct_attachments f WHERE f.chat_id=t.chat_id AND f.source_message_id=m.id)
@@ -97,7 +99,8 @@ func (r repository) DirectTeamPlan(chat, message domain.ID) (domain.DirectTeamPl
 			jsonInto(&plan.Model), jsonInto(&plan.Bots))
 		return
 	}, `SELECT turn_id,bot_version,state,expires_at,model_json,bots_json FROM direct_team_plans
-		WHERE chat_id=? AND reply_id=?`, chat, message)
+		WHERE chat_id=? AND reply_id=?
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=direct_team_plans.turn_id)`, chat, message)
 }
 
 func (r repository) InsertDirectTeamPlan(p domain.DirectTeamPlan) error {

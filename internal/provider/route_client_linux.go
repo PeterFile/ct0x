@@ -8,12 +8,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (p *codexDriver) prepareProtectedModel(ctx context.Context) (_ routeLaunch, err error) {
-	host, err := p.messageRouteHost(ctx)
-	if err != nil {
-		return routeLaunch{}, err
-	}
-	if !offlineSandboxAvailable() {
+func prepareProtectedHost(ctx context.Context, host routeHost) (_ routeLaunch, err error) {
+	if host.browserModel != "" || !offlineSandboxAvailable() {
 		return routeLaunch{}, domain.Unavailable
 	}
 	root, err := os.MkdirTemp("/tmp", "aw-route-")

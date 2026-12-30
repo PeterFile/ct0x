@@ -39,7 +39,8 @@ func (r repository) DirectRoutine(chat, message domain.ID) (domain.DirectRoutine
 	return readOne(r, func(row scanner) (p domain.DirectRoutine, err error) {
 		err = row.Scan(jsonInto(&p), when(&p.BotVersion), &p.SourceTurnID)
 		return
-	}, `SELECT plan_json,bot_version,COALESCE(turn_id,'') FROM direct_routines WHERE chat_id=? AND reply_id=?`, chat, message)
+	}, `SELECT plan_json,bot_version,COALESCE(turn_id,'') FROM direct_routines WHERE chat_id=? AND reply_id=?
+        AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=direct_routines.turn_id)`, chat, message)
 }
 
 func (r repository) InsertDirectRoutine(p domain.DirectRoutine) error {

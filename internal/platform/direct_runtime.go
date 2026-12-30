@@ -116,7 +116,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer s.directStreams.Delete(j.turn.ID)
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
+		if j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				stream.mu.Lock()
@@ -127,7 +127,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 				return s.openDirectQuestion(ctx, runCtx, j, p, stream, in)
 			}
 		}
-		receipt, err = j.node.Transport.Run(runCtx, p.req, func(e domain.ProviderEvent) error {
+		onEvent := func(e domain.ProviderEvent) error {
 			stream.mu.Lock()
 			defer stream.mu.Unlock()
 			if stream.closed || runCtx.Err() != nil {
@@ -139,7 +139,12 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 				return err
 			}
 			return nil
-		})
+		}
+		if j.turn.BrowserRead != nil {
+			receipt, err = s.runBrowser(runCtx, j, p, onEvent)
+		} else {
+			receipt, err = j.node.Transport.Run(runCtx, p.req, onEvent)
+		}
 		stream.mu.Lock()
 		if stream.closed && err == nil {
 			err = domain.PreconditionFailed
@@ -169,7 +174,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 }
 
 func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, stream *directStream, e domain.ProviderEvent) error {
-	if e.NativeWorker != nil || e.WorktreeVolumeLease != nil || e.Selection != (domain.ProviderSelection{}) && e.Selection != j.status.Selection() ||
+	if j.turn.BrowserRead != nil && (e.NativeSessionID != "" || e.Activity != nil) || e.NativeWorker != nil || e.WorktreeVolumeLease != nil || e.Selection != (domain.ProviderSelection{}) && e.Selection != j.status.Selection() ||
 		strings.Contains(e.NativeSessionID, j.turn.ClaimToken) {
 		return domain.PreconditionFailed
 	}
@@ -181,7 +186,9 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return err
 		}
 		stream.process = *e.Process
-		p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
+		if j.turn.BrowserRead == nil {
+			p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
+		}
 	} else if stream.process.PID == 0 {
 		return domain.PreconditionFailed
 	}
@@ -247,6 +254,9 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 	if r.State == domain.RunNotStarted && t.AcceptedAt == nil && r.AcceptedAt == nil && r.Usage == nil && r.FirstCallUsage == nil &&
 		r.Accounting == nil && len(r.UsageCalls) == 0 && len(r.Tools) == 0 && !r.ToolsCropped && len(r.Phases) == 0 && !r.PhasesCropped &&
 		(stoppedBeforeLaunch(t.Turn) && (r.Process.PID == 0 || proof.absent && proof.process == r.Process) || ordinaryKernelTerminal(t.Turn, proof, &r)) {
+		if j.turn.BrowserRead != nil {
+			return domain.RunNotStarted, browserReason(runErr)
+		}
 		if p.req.CWD == "" && runErr == branchCheckoutFailed {
 			return domain.RunNotStarted, branchCheckoutFailed.Message
 		}
@@ -267,7 +277,8 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 			strings.TrimSpace(r.Text) == "" || !utf8.ValidString(r.Text) || len(r.Text) > maxChatMessageBytes {
 			return domain.RunUnknown, uncertain
 		}
-		if p.action.kind != "" && (r.Provider.Outcome != domain.ModelResponse || r.Interruption != "" || r.WriteEvidence == domain.WriteInputNotSent ||
+		if p.action.kind != "" && (j.turn.BrowserRead != nil || t.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput ||
+			t.Origin != domain.DirectLocalInput || r.Provider.Outcome != domain.ModelResponse || r.Interruption != "" || r.WriteEvidence == domain.WriteInputNotSent ||
 			p.action.planning() && (len(r.Tools) != 0 || r.ToolsCropped)) {
 			return domain.RunUnknown, uncertain
 		}
@@ -317,12 +328,14 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			message.DirectChatID = t.ChatID
 			var plan *domain.DirectTeamPlan
 			var routine *domain.DirectRoutine
-			if p.action.kind == planRoutine || p.action.routine.Action == "suggest" {
-				routine = s.routineReply(ctx, tx, j, p.action, receipt, &message)
-			} else if p.action.kind != "" {
-				plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
-				if err != nil {
-					return err
+			if j.turn.BrowserRead == nil && t.BrowserRead == nil && j.turn.Origin == domain.DirectLocalInput && t.Origin == domain.DirectLocalInput {
+				if p.action.kind == planRoutine || p.action.routine.Action == "suggest" {
+					routine = s.routineReply(ctx, tx, j, p.action, receipt, &message)
+				} else if p.action.kind != "" {
+					plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
+					if err != nil {
+						return err
+					}
 				}
 			}
 			if _, err := tx.InsertDirectMessage(message); err != nil {
@@ -345,7 +358,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
-			if t.State == domain.RunSucceeded && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
+			if t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
 					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
 			}
@@ -357,7 +370,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				result.Trust = ""
 				if t.AcceptedAt != nil && receipt.BoundaryEnforcement == domain.BoundaryEnforced {
 					result.Trust = domain.TrustedLocal
-					if p.req.OrdinaryKernel {
+					if p.req.OrdinaryKernel || t.BrowserRead != nil {
 						result.Trust = domain.OSKernelSandbox
 					}
 				}
@@ -370,7 +383,11 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				caps := domain.AdapterCapabilities{Usage: receipt.Usage != nil || receipt.FirstCallUsage != nil,
 					Resume:        t.State == domain.RunSucceeded && p.req.NativeSessionID != "",
 					ContextWindow: t.State == domain.RunSucceeded && receipt.ContextWindow != nil}
-				if err := observeProvider(tx, events, *result, caps); err != nil {
+				observed := *result
+				if t.BrowserRead != nil {
+					observed.Trust = ""
+				}
+				if err := observeProvider(tx, events, observed, caps); err != nil {
 					return err
 				}
 			}

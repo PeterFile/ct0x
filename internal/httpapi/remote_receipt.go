@@ -51,7 +51,9 @@ func remoteReceiptRoutes(s domain.Service) []Route {
 		}, visibleBotChat),
 		remoteReceipt(s, http.MethodPost, directChatPath+"/read", receiptTarget[domain.DirectReadInput]("read_direct_chat", "chat"), visibleChat),
 		remoteReceipt(s, http.MethodPost, directChatPath+"/messages", receiptTarget[domain.DirectMessageInput]("send_direct_message", "chat"), visibleResult),
-		remoteReceipt(s, http.MethodPost, messagesPath, receiptTarget[domain.MessageInput]("send_message", ""), visibleResult),
+		remoteReceiptFor(s, http.MethodPost, messagesPath, func(q request, body remoteChannelMessage) domain.ReceiptQuery {
+			return domain.ReceiptQuery{Operation: "send_message", Scope: q.scope, TeamHostID: body.TeamHostID}
+		}, visibleChannelResult),
 		remoteReceipt(s, http.MethodPost, channelPath+"/tasks", receiptTarget[domain.TaskInput]("create_task", ""), visibleTask),
 		remoteReceipt(s, http.MethodPost, taskPath+"/attempts", receiptTarget[domain.AttemptInput]("start_attempt", "task"), visibleAttempt),
 		remoteReceipt(s, http.MethodPost, taskPath+"/pause", receiptTarget[struct{}]("pause_task", "task"), visibleTask),
