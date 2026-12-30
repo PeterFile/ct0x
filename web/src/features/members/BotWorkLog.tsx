@@ -12,7 +12,6 @@ import { formatDateTime, formatShortTime, statusTone } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { messageParams, viewLink } from "../../viewLink";
 import { statuses } from "../chat/liveStatus";
-import "./bot-work-log.css";
 
 const dateLabel = byLocale(locale => new Intl.DateTimeFormat(locale, { dateStyle: "long" }));
 

@@ -210,6 +210,7 @@
 .tree-project { --tree-action: 24px; --tree-header: 2rem; }
 .tree-project:has(> .tree-project-actions) .tree-chevron { margin-inline-start: var(--tree-action); }
 .tree-project:has(> .tree-project-actions > button + button) .tree-chevron { margin-inline-start: calc(2 * var(--tree-action) + 1px); }
+.tree-project:has(> .tree-project-actions > button + button + button) .tree-chevron { margin-inline-start: calc(3 * var(--tree-action) + 2px); }
 .tree-project-actions {
   position: absolute;
   inset: 0 calc(var(--space-2) + 14px + var(--space-1)) auto auto;

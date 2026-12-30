@@ -1,6 +1,7 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "本轮产物": "Run artifacts",
   "频道 {0}": "Channel {0}",
   "请填写{0}。": "Enter a value for {0}.",
   "保存项目经验": "Save project experience",

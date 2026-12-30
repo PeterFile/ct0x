@@ -1,6 +1,8 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "任务产物": "Task artifacts",
+  "频道产物": "Channel artifacts",
   "频道成员": "Channel member",
   "你": "You",
   "成员": "Member",
