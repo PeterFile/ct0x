@@ -4,6 +4,7 @@ async page => {
   const menu = page.getByRole("menuitem", { name: "工作日志", exact: true });
   const log = page.getByRole("region", { name: "工作日志", exact: true });
   const channel = log.getByRole("link", { name: /日常.*频道.*出版.*已完成/ });
+  const resume = log.getByRole("link", { name: /复核附录.*频道.*出版.*日常.*已完成/ });
   const direct = log.getByRole("link", { name: /检查原稿.*私聊.*已完成/ });
   const enter = async () => {
     const bots = button("Bot");
@@ -13,6 +14,7 @@ async page => {
     await page.getByRole("heading", { name: "校对员的工作日志" }).waitFor();
     await channel.waitFor();
     await direct.waitFor();
+    await resume.waitFor();
   };
   const locate = async (row, text) => {
     const params = new URL((await row.getAttribute("href")), page.url()).hash.slice(4);
@@ -27,7 +29,7 @@ async page => {
   await enter();
   await page.reload();
   await channel.waitFor();
-  if (await log.getByRole("link").count() !== 2) throw Error("工作日志刷新后记录不符");
+  if (await log.getByRole("link").count() !== 3) throw Error("工作日志刷新后记录不符");
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 830 });
     const bad = await log.evaluate(async el => {
@@ -49,5 +51,7 @@ async page => {
   await locate(direct, "私聊校对完成");
   await enter();
   await locate(channel, "频道校对完成");
+  await enter();
+  await locate(resume, "附录校对完成");
   return "bot-work-log-e2e passed";
 }

@@ -198,3 +198,117 @@ func TestBotWorkLogChannelQueue(t *testing.T) {
 		t.Fatal("同一时刻的两项工作翻页后仍有多余记录")
 	}
 }
+
+func TestBotWorkLogExecutorSwitch(t *testing.T) {
+	f := switchFixture(t, false)
+	f.complete(t, f.next(t))
+	bot := f.documentBot(t, "校对员")
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{BotID: bot}, key("join"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "复核页码", AssigneeMemberID: member.ID}, key("check"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := f.next(t)
+	requestSwitch(t, f, first, domain.SwitchWait)
+	close(first.release)
+	next := f.next(t)
+	next.outcome <- domain.RunSucceeded
+	var run domain.AgentRun
+	waitFor(t, func() bool {
+		run, err = f.s.AgentRun(f.ctx, next.identity.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
+	if run.Trigger == nil || !run.Trigger.Background || run.Reply == nil || run.Reply.Background || run.MemberID != member.ID {
+		t.Fatal("执行切换后应由原成员在子区公开回复")
+	}
+	server := libraryAPI(t, f.fixture)
+	rec := libraryRequest(t, server, http.MethodGet, "/api/v1/bots/"+string(bot)+"/work-log", "", "", nil)
+	page := libraryResponse[domain.Page[domain.BotWorkEntry]](t, rec, 200)
+	if strings.Contains(rec.Body.String(), run.Trigger.Content) || strings.Contains(rec.Body.String(), string(run.Trigger.ID)) {
+		t.Fatal("日志泄露了后台触发消息的正文或定位")
+	}
+	want := domain.BranchSource{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, SubareaID: f.task.ID, MessageID: run.Reply.ID}
+	if len(page.Items) == 0 || page.Items[0].ID != run.ID || page.Items[0].Source != want || page.Items[0].TaskTitle != f.task.Title {
+		t.Fatalf("缺少执行切换后公开回复的子区定位，得到 %+v", page)
+	}
+}
+
+func workLogResume(t *testing.T, f fixture, member domain.ID) domain.Turn {
+	t.Helper()
+	task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "复核附录"}, key("resume"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	run := domain.Turn{Scope: f.scope, ID: "resume", MemberID: member, TaskID: task.ID, WakeupID: "resume-wake", DeliveryID: "resume-delivery",
+		ClaimToken: "local", State: domain.RunSucceeded, ReplyMessageID: "reply-resume", CreatedAt: at, UpdatedAt: at}
+	err = f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		input, err := tx.InsertMessage(domain.Message{Scope: f.scope, ID: "resume-input", TaskID: task.ID, SubareaID: task.ID,
+			SenderID: domain.Platform, SourceKind: domain.SourcePlatform, Background: true, Content: "后台续跑指令", CreatedAt: at})
+		if err != nil {
+			return err
+		}
+		if err := tx.InsertDelivery(domain.Delivery{Scope: f.scope, ID: run.DeliveryID, MessageID: input.ID, RecipientMemberID: member, State: domain.DeliveryAccepted, CreatedAt: at}); err != nil {
+			return err
+		}
+		if err := tx.SaveWakeup(domain.Wakeup{Scope: f.scope, ID: run.WakeupID, MemberID: member, DeliveryID: run.DeliveryID, TaskID: task.ID,
+			State: domain.WakeupSettled, Reason: "task_resume", CreatedAt: at, UpdatedAt: at}); err != nil {
+			return err
+		}
+		if _, err := tx.InsertMessage(domain.Message{Scope: f.scope, ID: run.ReplyMessageID, TaskID: task.ID, SubareaID: task.ID,
+			SenderID: member, SourceKind: domain.SourceMember, Content: "附录校对完成", CreatedAt: at}); err != nil {
+			return err
+		}
+		return tx.InsertTurn(run)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func TestBotWorkLogResume(t *testing.T) {
+	f := newFixture(t)
+	bot := f.documentBot(t, "校对员")
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{BotID: bot}, key("join"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := workLogResume(t, f, member.ID)
+	err = f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		for _, row := range []struct {
+			id, sender, subarea domain.ID
+			kind                domain.SourceKind
+			state               domain.RunState
+			hidden              bool
+		}{
+			{"hidden", member.ID, valid.TaskID, domain.SourceMember, domain.RunSucceeded, true},
+			{"other", "other", valid.TaskID, domain.SourceMember, domain.RunSucceeded, false},
+			{"platform", member.ID, valid.TaskID, domain.SourcePlatform, domain.RunSucceeded, false},
+			{"channel", member.ID, "", domain.SourceMember, domain.RunSucceeded, false},
+			{"failed", member.ID, valid.TaskID, domain.SourceMember, domain.RunFailed, false},
+			{"unknown", member.ID, valid.TaskID, domain.SourceMember, domain.RunUnknown, false},
+		} {
+			run := valid
+			run.ID, run.State, run.ReplyMessageID = row.id, row.state, "reply-"+row.id
+			if _, err := tx.InsertMessage(domain.Message{Scope: f.scope, ID: run.ReplyMessageID, TaskID: run.TaskID, SubareaID: row.subarea,
+				SenderID: row.sender, SourceKind: row.kind, Background: row.hidden, Content: "无关回复", CreatedAt: run.CreatedAt}); err != nil {
+				return err
+			}
+			if err := tx.InsertTurn(run); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.s.BotWorkLog(f.ctx, bot, domain.BotWorkQuery{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != valid.ID || page.Items[0].Source.MessageID != valid.ReplyMessageID {
+		t.Fatalf("后台续跑只应显示同一子区中可核对的公开回复，得到 %+v %v", page, err)
+	}
+}
