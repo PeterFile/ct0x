@@ -168,7 +168,40 @@ async page => {
   await capture("group-chat-mobile", 390);
   await checkTimeline();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("频道成员，共 3 人").click();
+  const details = by("complementary", "频道详情");
+  const inDetails = name => details.getByRole("button", { name, exact: true });
+  const memberTrigger = button("频道成员，共 3 人");
+  await button("频道侧栏").click();
+  await details.getByRole("region", { name: "任务列表" }).waitFor();
+  await page.locator(".channel-flight").waitFor({ state: "detached" });
+  const faces = inDetails("查看成员");
+  if (await memberTrigger.count() || await faces.locator(".avatar-art").count() !== 3) throw Error("群聊头像未正确交接到侧栏");
+  const responder = details.getByRole("combobox", { name: "默认接话人" });
+  await responder.getByRole("option", { name: "自动选择" }).waitFor({ state: "attached" });
+  if (await responder.inputValue()) throw Error("群聊初始接话人不是自动选择");
+  for (const id of [ids["研究员"], ""]) {
+    await responder.selectOption({ value: id });
+    const saved = await request(inDetails("保存"), "/channels/" + channel.id, "PATCH");
+    if (!saved.bot_group || (saved.default_chat_member_id ?? "") !== id) throw Error("群聊接话人未正确保存");
+    await inDetails("保存").waitFor({ state: "hidden" });
+  }
+  await inDetails("资料库").click();
+  await inDetails("项目技能").click();
+  await inDetails("项目经验").click();
+  await inDetails("更多频道操作").click();
+  await by("menuitem", "项目变更").click();
+  const changes = details.getByRole("region", { name: "实时变更列表", exact: true });
+  await changes.getByRole("button", { name: "项目产物" }).click();
+  await dialog.getByText("暂无产物", { exact: true }).waitFor();
+  await button("关闭产物").click();
+  await dialog.waitFor({ state: "hidden" });
+  await inDetails("成员").click();
+  await inDetails("将文件检索员移出频道").click();
+  await inDetails("确认移出文件检索员").waitFor();
+  await inDetails("取消").click();
+  await inDetails("关闭详情").click();
+  await page.locator(".channel-flight").waitFor({ state: "detached" });
+  await memberTrigger.click();
   const panel = by("dialog", "频道成员");
   await button("成员操作 文件检索员").click();
   await by("menuitem", "将文件检索员移出频道").click();
@@ -186,6 +219,25 @@ async page => {
     if (await leave.isEnabled()) throw Error("群聊剩两人仍可移出");
     await page.keyboard.press("Escape");
   }
+  const checkMinimum = async root => {
+    const remove = root.getByRole("button", { name: "将研究员移出频道", exact: true });
+    await remove.waitFor();
+    if (await remove.isEnabled() || await remove.getAttribute("aria-description") !== "群聊至少保留 2 个 Bot") {
+      throw Error("群聊剩两人时行内操作未锁定");
+    }
+  };
+  await checkMinimum(panel);
+  await button("关闭成员列表").click();
+  await button("频道侧栏").click();
+  await faces.click();
+  await checkMinimum(details);
+  await inDetails("成员操作 研究员").click();
+  const disabled = page.getByRole("menuitem", { name: /^将研究员移出频道/ });
+  if (await disabled.isEnabled()) throw Error("侧栏允许把群聊移至不足两人");
+  await capture("group-sidebar-minimum", 1440);
+  await page.keyboard.press("Escape");
+  await inDetails("关闭详情").click();
+  await button("频道成员，共 2 人").click();
   const add = panel.getByRole("button", { name: "添加 Bot", exact: true });
   let size = 2;
   for (const name of ["文件检索员", "设计师", "实验员", "校对员"]) {
@@ -241,6 +293,36 @@ async page => {
   if (reference.message.recipient_member_ids?.length || reference.message.references?.[0]?.task_id !== task.id) {
     throw Error("选择任务变成了群发或丢失原任务");
   }
+  await page.evaluate(async ({ path, owner }) => {
+    const response = await fetch(path + "/subareas", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "group-lesson" },
+      body: JSON.stringify({ title: "群内复核", assignee_member_id: owner }),
+    });
+    if (!response.ok || (await response.json()).assignee_member_id !== owner) throw Error("群聊无法创建核对任务");
+  }, { path, owner: ids["研究员"] });
+  await button("频道侧栏").click();
+  await inDetails("群内复核 已完成").click();
+  await button("更多任务操作").click();
+  await by("menuitem", "任务产物").waitFor();
+  await by("menuitem", "任务变更").waitFor();
+  await by("menuitem", "示教为技能").click();
+  const lesson = by("dialog", "示教为技能");
+  await lesson.getByRole("textbox", { name: "操作步骤" }).waitFor();
+  await capture("group-teach", 1440);
+  await page.keyboard.press("Escape");
+  await lesson.waitFor({ state: "hidden" });
+  await button("Bot").click();
+  await button("管理 研究员").press("Enter");
+  await by("menuitem", "工作日志").click();
+  await by("heading", "研究员的工作日志").waitFor();
+  const log = by("region", "工作日志");
+  const original = before.find(item => item.sender_id === ids["研究员"]);
+  const source = log.locator('a[href*="' + original.id + '"]');
+  await source.waitFor();
+  await capture("group-work-log", 1440);
+  await source.click();
+  await timeline.locator('[data-message="' + original.id + '"][data-located="true"]').waitFor();
   await button("工作区设置").click();
   const settings = by("searchbox", "查找设置项");
   await settings.fill("language");

@@ -2,8 +2,9 @@ import { t } from "../../i18n/members";
 import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
+import type { AgentProfile, Bot, BranchSource, ProviderStatus } from "../../api/types";
 import { Avatar, Portrait, storedAppearance } from "../../Avatar";
+import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
@@ -12,6 +13,7 @@ import { Data } from "../../ui/ReadState";
 import { PageHeader } from "../../ui/PageHeader";
 import { matching } from "./catalogLink";
 import { BotDocuments } from "./BotDocuments";
+import { BotWorkLog } from "./BotWorkLog";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
 import "./bots.css";
@@ -77,10 +79,11 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
   </div>;
 }
 
-export type BotTarget = { kind: "new" | "copy" } | { kind: "edit" | "documents"; id: string; memory?: boolean };
+export type BotTarget = { kind: "new" | "copy" } | { kind: "edit" | "documents" | "log"; id: string; memory?: boolean };
 
-export function Bots({ target, providers, revision, templateRevision, onMutation, onManageTemplates, close }: {
+export function Bots({ target, providers, revision, templateRevision, workRevision, onMessageJump, onMutation, onManageTemplates, close }: {
   target: BotTarget; providers: ProviderStatus[]; revision: number; templateRevision: number;
+  workRevision?: number; onMessageJump?: (source: BranchSource) => void;
   onMutation: () => void; onManageTemplates?: () => void; close: () => void;
 }) {
   const [refresh, retry] = useReducer(n => n + 1, 0);
@@ -97,8 +100,8 @@ export function Bots({ target, providers, revision, templateRevision, onMutation
   const bot = existing ? bots.data?.find(item => item.id === target.id) : undefined;
 
   useLayoutEffect(() => {
-    if (bot && !record && !loading && !bots.error) setRecord(bot);
-  }, [bot, record, loading, bots.error]);
+    if (bot && target.kind !== "log" && !record && !loading && !bots.error) setRecord(bot);
+  }, [bot, target.kind, record, loading, bots.error]);
 
   const current = source ?? record;
   const latest = source ? templates?.find(item => item.id === source.id) : bot;
@@ -108,6 +111,21 @@ export function Bots({ target, providers, revision, templateRevision, onMutation
   const blocked = current && (status ?? (latest?.updated_at !== current.updated_at &&
     <p role="alert">{copying ? t("模板已变更或不可用。请保留所需内容，返回列表后重新选择。") : t("Bot 已变更或不可用。请保留所需内容，返回列表后重新选择。")}</p>));
 
+  if (target.kind === "log" && bot && !bots.error) {
+    return <div className="workspace-page ws-stack profiles bot-library bot-log-home" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }}>
+      <div className="page-heading">
+        <Button type="button" variant="icon" autoFocus aria-label={t("返回 Bot 列表")} data-tip={t("返回")}
+          onClick={close}><Icon name="back" size={16} /></Button>
+        <h2>{t("{0}的工作日志", bot.name)}</h2>
+      </div>
+      <BotWorkLog key={bot.id} botId={bot.id} revision={workRevision ?? revision} onMessageJump={onMessageJump} />
+    </div>;
+  }
   return <div className="workspace-page ws-stack profiles bot-library">
     {target.kind === "documents" && record ? <BotDocuments bot={record} initialMemory={target.memory} revision={revision} close={close} /> :
       !current && target.kind !== "new" ? <div className="ws-stack" onKeyDown={event => {
@@ -116,7 +134,7 @@ export function Bots({ target, providers, revision, templateRevision, onMutation
         event.stopPropagation();
         close();
       }}>
-        <PageHeader rowClassName="page-heading" title={<h2>{copying ? t("从模板创建") : target.kind === "edit" ? t("编辑 Bot") : t("Bot 文档")}</h2>}
+        <PageHeader rowClassName="page-heading" title={<h2>{copying ? t("从模板创建") : target.kind === "edit" ? t("编辑 Bot") : target.kind === "log" ? t("工作日志") : t("Bot 文档")}</h2>}
           actions={<div className="button-row">
             {copying && onManageTemplates && <Button type="button" variant="ghost" data-route="profiles"
               onClick={onManageTemplates}>{t("管理模板")}</Button>}

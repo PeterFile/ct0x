@@ -982,6 +982,24 @@ it("首读、失败、空名单和只有退出记录互不混淆，同名同职�
   expect(screen.getByRole("alert")).toHaveTextContent("成员更新失败，显示上次结果");
   expect(screen.getByRole("button", { name: /成员头像 小周 left-suffix/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /查看成员 小周 right-suffix/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "将小周 right-suffix移出频道" })).toBeVisible();
+});
+
+it("简洁名单用职责区分同名成员，确认移出只作用于所选身份", async () => {
+  const front: Member = { project_id: "p", channel_id: "c", id: "front", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at };
+  const back = { ...front, id: "back", role: "后端" };
+  const refresh = vi.fn();
+  const send = vi.fn().mockResolvedValue(Response.json({ ...back, status: "left" }));
+  vi.stubGlobal("fetch", send);
+  render(<Members path={channel} providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()} members={[front, back]} />);
+  expect(screen.getByRole("button", { name: "查看成员 林青 前端" })).toHaveTextContent("林青 前端");
+  expect(screen.getByRole("button", { name: "查看成员 林青 后端" })).toHaveTextContent("林青 后端");
+  fireEvent.click(screen.getByRole("button", { name: "将林青 后端移出频道" }));
+  expect(screen.getByText("确认将林青 后端移出频道？")).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认移出林青 后端" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(send.mock.calls.map(([path, options]) => [path, options.method])).toEqual([[`${channel}/members/back`, "DELETE"]]);
 });
 
 it("添加 Bot 菜单支持键盘打开回焦、再次点击关闭及切频道收起", () => {
@@ -1026,6 +1044,11 @@ it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
     fireEvent.click(screen.getByRole("button", { name: "成员操作 伙伴0" }));
     return screen.getByRole("menuitem", { name: /^将伙伴0移出频道/ });
   };
+  const quickRemove = screen.getByRole("button", { name: "将伙伴0移出频道" });
+  expect(quickRemove).toBeDisabled();
+  expect(quickRemove).toHaveAccessibleDescription("群聊至少保留 2 个 Bot");
+  fireEvent.click(quickRemove);
+  expect(screen.queryByRole("button", { name: "确认移出伙伴0" })).toBeNull();
   expect(leave()).toBeDisabled();
   expect(screen.getByText("群聊至少保留 2 个 Bot")).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -1034,6 +1057,10 @@ it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
   expect(add).toBeDisabled();
   expect(add).toHaveAttribute("aria-description", "群聊最多容纳 6 个 Bot");
   expect(screen.getByText("群聊最多容纳 6 个 Bot")).toBeVisible();
+  expect(quickRemove).toBeEnabled();
+  fireEvent.click(quickRemove);
+  expect(screen.getByRole("button", { name: "确认移出伙伴0" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
   const remove = leave();
   expect(remove).toBeEnabled();
   fireEvent.click(remove);
@@ -1041,6 +1068,18 @@ it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
   expect(confirm).toBeEnabled();
   rerender(<Members {...props} members={members.slice(0, 2)} />);
   expect(confirm).toBeDisabled();
+  expect(quickRemove).toBeDisabled();
   expect(screen.getByText("群聊至少保留 2 个 Bot")).toBeVisible();
   expect(add).toBeEnabled();
+  rerender(<MemberWork value={{
+    revision: 0, readOnly: true, onMention: props.onMention, onQuestion: vi.fn(), onTask: vi.fn(),
+    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+  }}><Members {...props} members={members.slice(0, 3)} /></MemberWork>);
+  const disabled = screen.getByRole("button", { name: "添加 Bot" });
+  expect(disabled).toBeDisabled();
+  expect(disabled).toHaveAccessibleDescription("频道已归档，不能添加成员");
+  expect(screen.queryByRole("button", { name: /移出频道|成员操作|设置 伙伴/ })).toBeNull();
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^成员头像 伙伴0/ }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(props.onMutation).not.toHaveBeenCalled();
 });

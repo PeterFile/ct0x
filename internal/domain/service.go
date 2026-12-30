@@ -173,6 +173,7 @@ type Service interface {
 	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)
 	Bots(context.Context, PageQuery) (Page[Bot], error)
 	Bot(context.Context, ID) (Bot, error)
+	BotWorkLog(context.Context, ID, BotWorkQuery) (Page[BotWorkEntry], error)
 	SaveBot(context.Context, ID, BotInput, Mutation) (Bot, error)
 	BotDocument(context.Context, ID, BotDocumentKind) (BotDocument, error)
 	BotDocumentVersions(context.Context, ID, BotDocumentKind, PageQuery) (Page[BotDocument], error)

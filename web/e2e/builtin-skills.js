@@ -27,6 +27,18 @@ async page => {
   await page.getByRole("menuitem", { name: "编辑 Bot", exact: true }).click();
   const editor = page.getByRole("region", { name: "Bot 工作区", exact: true });
   await editor.getByRole("textbox", { name: "技能", exact: true }).fill("ct0x-skill-creator");
+  await editor.getByRole("option", { name: /ct0x-skill-creator/ }).waitFor();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    const overlapped = await editor.evaluate(async node => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const list = node.querySelector('[role="listbox"]').getBoundingClientRect();
+      const model = node.querySelector(".model-trigger").getBoundingClientRect();
+      const submit = node.querySelector('button[type="submit"]').getBoundingClientRect();
+      return list.top < model.bottom || list.bottom > submit.top || node.scrollWidth > node.clientWidth;
+    });
+    if (overlapped) throw Error("技能候选遮挡其他控件或超出资料区 " + width);
+  }
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.startsWith("/api/v1/bots/")),
     editor.getByRole("button", { name: "保存更改", exact: true }).click(),

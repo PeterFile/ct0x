@@ -502,6 +502,7 @@
   .ops-split[data-selected="true"] { grid-template-columns: minmax(14rem, 32%) minmax(0, 1fr); gap: 24px; }
   .ops-split[data-selected="true"] > .ops-index { padding-inline-end: 16px; border-inline-end: var(--border-rule); }
 }
+.ops-index .page-heading .channel-tasks-title { flex: 1; padding-inline-start: 4px; }
 .task-list-search { flex: 1; }
 .task-list-search > div:has(.task-filter-scope) { padding-inline-end: 2px; }
 .task-filter-scope {

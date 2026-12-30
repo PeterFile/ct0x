@@ -1,5 +1,5 @@
 import { t } from "../../i18n/workspace";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { errorText, request } from "../../api/client";
 import { projectChatWarning } from "./writeDetails";
 import { useCatalog, useQuery } from "../../api/queries";
@@ -201,7 +201,7 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
     } else void update(body);
   }
 
-  function fields(onAdd?: () => void, memberRevision?: number) {
+  function fields(onAdd?: () => void, memberRevision?: number, navigation?: ReactNode) {
     return parentArchived ? <p>{t("所属项目已归档，频道历史只读。请先在项目设置中恢复项目。")}</p> :
       archived ? <p>{t("{0}已归档，历史只读。恢复后可继续协作。", kind)}</p> : <>
         <Input key="name" name="name" ref={field} value={name} required disabled={busy}
@@ -209,7 +209,8 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
           error={invalid ? t("请输入名称。") : undefined}
           onInvalid={event => { event.preventDefault(); requireName(); }}
           onValueChange={value => { setInvalid(false); change({ name: value }); }} />
-        <Input label={<span className="ws-field-label">{t("简介")}</span>}
+        {navigation}
+        <Input label={<span className="ws-field-label">{t("简介")}</span>} placeholder={navigation ? t("添加简介") : undefined}
           name="description" value={description} disabled={busy} onValueChange={value => change({ description: value })} />
         {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} current={current} selected={member} busy={busy}
           onSelect={value => change({ default_chat_member_id: value })} onAdd={onAdd} memberRevision={memberRevision} />}
@@ -223,32 +224,47 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
 
 type ChannelSettingsProps = {
   channel: Channel; path: string; parentArchived: boolean; drafts?: Map<string, ChannelDraft>;
-  onManage: () => void; onMutation: () => void; onOpenMembers: () => void; memberRevision?: number;
+  children?: ReactNode; onMutation: () => void; onOpenMembers: () => void; memberRevision?: number;
 };
 
 export function ChannelSettings(props: ChannelSettingsProps) {
   return <ChannelForm key={props.path} {...props} />;
 }
 
-function ChannelForm({ channel, path, parentArchived, onManage, onMutation, onOpenMembers, memberRevision, drafts }: ChannelSettingsProps) {
+function ChannelForm({ channel, path, parentArchived, onMutation, onOpenMembers, memberRevision, drafts, children }: ChannelSettingsProps) {
   const { fields, editable, busy, failure, dirty, save, confirmed, discard } =
     useScopeEditor({ type: "channel", target: channel, path }, parentArchived, onMutation, { drafts });
-  return <form className="ws-form" aria-label={t("频道设置")} onSubmit={event => {
-    event.preventDefault();
-    save(event.currentTarget);
-  }}>
-    {fields(onOpenMembers, memberRevision)}
+  const composing = useRef(false);
+  return <form className="channel-inline" aria-label={t("频道设置")}
+    onCompositionStart={() => { composing.current = true; }}
+    onCompositionEnd={() => { composing.current = false; }}
+    onKeyDown={event => {
+      if (!(event.target instanceof HTMLInputElement)) return;
+      if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (!event.repeat) save(event.currentTarget);
+      } else if (event.key === "Escape" && dirty && !busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        discard();
+      }
+    }}
+    onSubmit={event => {
+      event.preventDefault();
+      if (!composing.current) save(event.currentTarget);
+    }}>
+    {!editable && <><h2 className="channel-profile-name">{channel.name}</h2>{children}</>}
+    {fields(onOpenMembers, memberRevision, children)}
     {editable && failure && <AlertBanner size="sm" variant="danger" title={failure} />}
-    <div className="button-row">
-      <Button type="button" variant="link" className="mr-auto" disabled={busy} aria-haspopup="dialog" onClick={onManage}>
-        {parentArchived ? t("删除频道") : channel.archived_at ? t("恢复与删除") : t("归档与删除")}
-      </Button>
-      {editable && <>
-        {confirmed && !dirty && <small role="status">{t("已保存")}</small>}
-        {dirty && <Button type="button" variant="ghost" disabled={busy} onClick={discard}>{t("放弃修改")}</Button>}
-        <Button type="submit" disabled={busy || !dirty} loading={busy}>{t("保存")}</Button>
-      </>}
-    </div>
+    {editable && confirmed && !dirty && <small className="sr-only" role="status">{t("已保存")}</small>}
+    {editable && dirty && <div className="button-row">
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={discard}>{t("放弃修改")}</Button>
+      <Button type="submit" size="sm" disabled={busy} loading={busy}>{t("保存")}</Button>
+    </div>}
   </form>;
 }
 

@@ -492,3 +492,88 @@ func TestBotGroupTeamHostIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestBotGroupMemoryChangesRetirePriorSessions(t *testing.T) {
+	for _, test := range []struct {
+		action      domain.DirectMemoryAction
+		instruction string
+	}{
+		{domain.MemoryProtect, "请把记忆里的「周报用简体中文」设为保密"},
+		{domain.MemoryEdit, "把记忆里的周报用简体中文改为周报用繁体中文"},
+		{domain.MemoryRemove, "请忘掉周报用简体中文。"},
+	} {
+		t.Run(string(test.action), func(t *testing.T) {
+			f := newDirectFixture(t, true, nil)
+			f = createGroup(t, f, []domain.ID{f.documentBot(t, "校对"), f.documentBot(t, "研究")})
+			team, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(team.Items) != 2 {
+				t.Fatalf("群聊名单不符 %v", err)
+			}
+			member := team.Items[0]
+			direct := f.directChat(t, member.BotID, "", "校对偏好")
+			shared := contextpack.BotReference{Kind: domain.UserDocument, Content: "使用北京时间"}
+			original := contextpack.BotReference{Kind: domain.MemoryDocument, Content: "周报用简体中文"}
+			f.saveDocument(t, member.BotID, f.readDocument(t, member.BotID, shared.Kind), shared.Content, "shared")
+			f.applyBotMemory(t, f.readBotMemory(t, member.BotID), domain.MemoryAction{Action: "save", Content: original.Content}, "public")
+			first := f.referenceTurn(t, member, "", "请检查格式", shared, original)
+			resumed := f.referenceTurn(t, member, "", "继续检查", shared, original)
+			if resumed.SessionID != first.SessionID || resumed.NativeSessionID == "" {
+				t.Fatal("修改记忆前未复用原群会话，无法核对保密后的轮换")
+			}
+			preview := previewMemory(t, f, direct.ID, test.instruction)
+			if preview.Action != test.action || len(preview.Matches) != 1 || preview.Matches[0].Content != original.Content {
+				t.Fatal("私聊指令未定位原群使用的记忆")
+			}
+			receipt, err := f.s.ApplyDirectMemory(f.ctx, direct.ID, domain.DirectMemoryConfirmation{
+				Content: test.instruction, PreviewID: preview.PreviewID, BaseRevision: preview.BaseRevision, ID: preview.Matches[0].ID,
+			}, key("change"))
+			if err != nil || receipt.Action != test.action || receipt.Revision == preview.BaseRevision {
+				t.Fatalf("私聊变更回执有误 %v", err)
+			}
+			want := []contextpack.BotReference{shared}
+			if test.action == domain.MemoryEdit {
+				want = append(want, contextpack.BotReference{Kind: domain.MemoryDocument, Content: "周报用繁体中文"})
+			}
+			next := f.referenceTurn(t, member, "", "请再次检查", want...)
+			if next.NativeSessionID != "" || next.SessionID == resumed.SessionID || strings.Contains(next.Prompt+next.SystemPrompt, original.Content) {
+				t.Fatal("私聊修改记忆后同群仍复用旧原生会话或旧内容")
+			}
+		})
+	}
+}
+
+func TestBotGroupMembershipRequiresWritableLocalScope(t *testing.T) {
+	f := newFixture(t)
+	ids := groupBots(t, f)
+	f = createGroup(t, f, ids[:3])
+	team, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(team.Items) != 3 {
+		t.Fatalf("初始名单不符 %v", err)
+	}
+	api := libraryAPI(t, f)
+	path := fmt.Sprintf("/api/v1/projects/%s/channels/%s/members", f.scope.ProjectID, f.scope.ChannelID)
+	target := team.Items[0].ID
+	add := domain.MemberInput{BotID: ids[3]}
+	if response := libraryRequest(t, api, http.MethodPost, path, "member-add", "member", add); response.Code != http.StatusForbidden {
+		t.Fatalf("成员身份可以自行加人 %d", response.Code)
+	}
+	if response := libraryRequest(t, api, http.MethodDelete, path+"/"+string(target), "member-delete", "member", nil); response.Code != http.StatusForbidden {
+		t.Fatalf("成员身份可以自行移人 %d", response.Code)
+	}
+	archive := true
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archive}, key("archive")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, "", add, key("archived-add")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("归档群聊允许添加成员 %v", err)
+	}
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, target, key("archived-remove")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("归档群聊允许移除成员 %v", err)
+	}
+	after, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || !slices.EqualFunc(team.Items, after.Items, func(a, b domain.Member) bool {
+		return a.ID == b.ID && a.BotID == b.BotID
+	}) {
+		t.Fatalf("被拒绝的操作改变了群成员 %v", err)
+	}
+}

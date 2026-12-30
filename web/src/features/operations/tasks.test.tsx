@@ -149,6 +149,7 @@ it("任务卡同时显示创建日期、可检索的编号和真实负责人，�
   expect(row.querySelector(".avatar-art")).toBeVisible();
   const other = screen.getByRole("button", { name: "未分配 进行中" });
   expect(other.querySelector(".avatar-art")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "筛选任务" }));
   const search = screen.getByRole("searchbox", { name: "筛选任务" });
   fireEvent.change(search, { target: { value: "#01234567" } });
   expect(row).toBeVisible();
@@ -194,7 +195,10 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("已结束").closest("details")).toHaveTextContent("废弃旧接口");
   expect(list.queryByText("待开始")).toBeNull();
 
+  expect(list.queryByRole("searchbox")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "筛选任务" }));
   const search = list.getByRole("searchbox", { name: "筛选任务" });
+  expect(search).toHaveFocus();
   const reads = request.mock.calls.length;
   expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
   const running = list.getByText("进行中", { selector: "summary" });
@@ -374,6 +378,7 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect(list.queryByRole("button", { name: "任务操作 核对" })).toBeNull();
   expect(list.queryByText("频道待办")).toBeNull();
   expect(list.queryByText("管理员验收导出")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "筛选任务" }));
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "管理员验收" } });
   expect(list.getByText("导出")).toBeVisible();
   expect(list.queryByText("归档")).toBeNull();
@@ -412,7 +417,8 @@ it("暂停请求与失败进入待处理，长列表可展开全部结束记录"
   expect(screen.queryByText("进行中")).toBeNull();
   expect(screen.queryByText("完结4")).toBeNull();
   fireEvent.click(screen.getByText("已结束"));
-  const search = screen.getByRole("searchbox");
+  fireEvent.click(screen.getByRole("button", { name: "筛选任务" }));
+  const search = screen.getByRole("searchbox", { name: "筛选任务" });
   fireEvent.change(search, { target: { value: "完结" } });
   expect(screen.getByText("完结4")).toBeVisible();
   fireEvent.change(search, { target: { value: "" } });
@@ -665,6 +671,7 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
       onChat={onChat}
     />,
   );
+  fireEvent.click(await screen.findByRole("button", { name: "筛选任务" }));
   const search = await screen.findByRole("searchbox", { name: "筛选任务" });
   expect(await screen.findByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
 
@@ -684,6 +691,8 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
   expect(onChat).not.toHaveBeenCalled();
 
   fireEvent.keyDown(search, { key: "Escape" });
+  expect(screen.queryByRole("searchbox", { name: "筛选任务" })).toBeNull();
+  expect(screen.getByRole("button", { name: "筛选任务" })).toHaveFocus();
   expect(onChat).not.toHaveBeenCalled();
 });
 

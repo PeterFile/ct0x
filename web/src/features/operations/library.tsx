@@ -72,7 +72,7 @@ function renderSkillRow(item: SkillSnapshot) {
   </>;
 }
 
-function SkillDetail({ context, write, selected, onSaved }: ViewProps & { selected: string; onSaved: (id: string) => void }) {
+export function SkillDetail({ context, write, selected, onSaved }: ViewProps & { selected: string; onSaved: (id: string) => void }) {
   const detail = useRead<SkillSnapshot>(context, scopedQuery(skillsPath + "/" + id(selected), context.scope));
   const record = detail.error ? undefined : detail.data;
   const skill = record && record.id === selected &&

@@ -18,6 +18,7 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "频道侧栏").click();
   const group = panel.getByRole("region", { name: "已结束" });
+  await button(panel, "筛选任务").click();
   const search = panel.getByRole("searchbox", { name: "筛选任务" });
   const row = button(group, title + "0 已停止");
   await row.waitFor();

@@ -354,3 +354,93 @@ it("按目标打开编辑和记忆审核页，不把已编辑内容写入链接"
     history.replaceState(null, "", "/");
   }
 });
+
+it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版本，排除频道草稿和失效来源", async () => {
+  const snapshot = { id: "a".repeat(64), name: "audit", description: "核对账单", source: "user", content_sha256: "1".repeat(64) };
+  const builtin = { ...snapshot, id: "b".repeat(64), name: "audit-guide", source: "builtin", content_sha256: "2".repeat(64) };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([bot]);
+    if (url.startsWith("/api/v1/skills?")) return page([
+      snapshot, builtin, { ...snapshot, id: "channel", channel_id: "test" }, { ...snapshot, id: "project", project_id: "p" },
+      { ...snapshot, id: "retired", source_missing: true }, { ...snapshot, id: "unconfirmed", conflict: true },
+      { ...snapshot, id: "draft", source: "project_draft" }, { ...snapshot, id: "native", source: "native" },
+    ]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const { save } = open({ kind: "edit", id: bot.id });
+  const input = await screen.findByLabelText("技能");
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "audit" } });
+  const options = await screen.findAllByRole("option");
+  expect(options).toHaveLength(2);
+  expect(options[0]).toHaveTextContent("audit · 11111111");
+  expect(options[1]).toHaveTextContent("audit-guide · 22222222");
+  fireEvent.click(options[0]);
+  fireEvent.change(input, { target: { value: "audit-guide" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(writes).toHaveLength(0);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [snapshot.id, builtin.id] })]);
+});
+
+async function editSkills(catalog: unknown[]) {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([bot]);
+    if (url.startsWith("/api/v1/skills?")) return page(catalog);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const { save } = open({ kind: "edit", id: bot.id });
+  const input = await screen.findByLabelText("技能");
+  fireEvent.focus(input);
+  return { input, save, writes };
+}
+
+it("手填技能名后转到保存按钮不收起行内候选，保存名称且不自动锁定版本", async () => {
+  const skill = { id: "c".repeat(64), name: "ct0x-skill-creator", source: "builtin", content_sha256: "1".repeat(64) };
+  const { input, save, writes } = await editSkills([skill]);
+  fireEvent.change(input, { target: { value: skill.name } });
+  await screen.findByRole("option", { name: /ct0x-skill-creator/ });
+  fireEvent.blur(input, { relatedTarget: screen.getByRole("button", { name: "保存更改" }) });
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input).toHaveValue(skill.name);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [skill.name] })]);
+});
+
+it.each([
+  { action: "英文逗号", keys: [","], expected: "review" },
+  { action: "中文逗号", keys: ["，"], expected: "review" },
+  { action: "回车", keys: ["Enter"], expected: "b".repeat(64) },
+  { action: "方向键后回车", keys: ["ArrowDown", "Enter"], expected: "a".repeat(64) },
+  { action: "方向键后逗号", keys: ["ArrowDown", ","], expected: "a".repeat(64) },
+  { action: "粘贴", keys: [], expected: "review" },
+])("输入完整技能名时用 $action 区分同名后缀，保留用户选定的名称或版本", async ({ keys, expected }) => {
+  const catalog = ["code-review", "data-review", "file-review", "review-db", "review-web", "review"].map((name, i) => ({
+    name, source: "user", id: (name === "review" ? "b" : i ? String(i) : "a").repeat(64), content_sha256: String(i).repeat(64),
+  }));
+  const { input, save, writes } = await editSkills(catalog);
+  fireEvent.change(input, { target: { value: "review" } });
+  await screen.findByRole("option", { name: /code-review/ });
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/^review ·/);
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveValue("review");
+  fireEvent.compositionEnd(input);
+  if (keys.length) {
+    for (const key of keys) fireEvent.keyDown(input, { key });
+  } else {
+    fireEvent.paste(input, { clipboardData: { getData: () => "，" } });
+  }
+  expect(writes).toHaveLength(0);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [expected] })]);
+});
