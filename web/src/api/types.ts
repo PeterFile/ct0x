@@ -191,6 +191,16 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BotWorkEntry {
+  id: ID;
+  created_at: Timestamp;
+  state: RunState | "queued";
+  title: string;
+  project_name?: string;
+  task_title?: string;
+  source: BranchSource;
+}
+
 export interface BranchWorktreeInput {
   repository_id: ID;
   base_commit: string;

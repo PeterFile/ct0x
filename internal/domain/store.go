@@ -210,6 +210,7 @@ type Reader interface {
 	ChannelByName(ID, string) (Channel, error)
 	Bots(PageQuery) (Page[Bot], error)
 	Bot(ID) (Bot, error)
+	BotWorkLog(ID, BotWorkQuery) (Page[BotWorkEntry], error)
 	ActiveBotMembers(Scope, ID) ([]Member, error)
 	Profiles(PageQuery) (Page[AgentProfile], error)
 	Profile(ID) (AgentProfile, error)

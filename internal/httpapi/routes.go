@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/agentdiscovery"
 	"agentworkspace/internal/coordination/publication"
@@ -181,6 +182,17 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
 			return s.Bot(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(read("/api/v1/bots/{bot}/work-log", pageFields+" day", func(q request) (domain.Page[domain.BotWorkEntry], error) {
+			filter := domain.BotWorkQuery{PageQuery: q.page}
+			if q.query.Has("day") {
+				day, err := time.ParseInLocation(time.DateOnly, q.query.Get("day"), time.Local)
+				if err != nil || day.Year() < 1 || day.IsZero() {
+					return domain.Page[domain.BotWorkEntry]{}, domain.Invalid
+				}
+				filter.Day = day
+			}
+			return s.BotWorkLog(q.ctx, q.id("bot"), filter)
 		})),
 		localAccountRoute(read(botMemoryPath, "", func(q request) (domain.BotMemory, error) {
 			return s.BotMemory(q.ctx, q.id("bot"))

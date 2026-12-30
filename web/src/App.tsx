@@ -81,7 +81,7 @@ function botTarget(params: URLSearchParams): BotTarget | undefined {
   const id = params.get("bot");
   if (!id) return;
   if (id === "new" || id === "copy") return { kind: id };
-  return { kind: params.has("doc") ? "documents" : "edit", id };
+  return { kind: params.has("doc") ? "documents" : params.has("log") ? "log" : "edit", id };
 }
 
 function readSubareaView(): SubareaView {
@@ -639,6 +639,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const params = new URLSearchParams({ page: "bots", bot: "id" in bot ? bot.id : bot.kind });
       if (directId) params.set("direct", directId);
       if (bot.kind === "documents") params.set("doc", bot.memory ? "memory" : "user");
+      if (bot.kind === "log") params.set("log", "1");
       return params;
     }
     return !linkedPanel && jump?.source ? messageParams(jump.source) : panelParams(linkedPanel, projectId, channelId, directId);
@@ -1142,6 +1143,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {expandSidebar}
       <Bots key={botVisit} target={bot} close={closeBot} onManageTemplates={() => setPage("profiles")} providers={providers.data ?? []}
         revision={revision("bot")} templateRevision={revision("agent_profile")}
+        workRevision={conversationRevision + revision("turn") + revision("delivery") + revision("task")}
+        onMessageJump={origin => leaveBot(() => onMessageJump(origin))}
         onMutation={() => { invalidate("bot"); invalidate("member"); }} />
     </SettingsExit.Provider>}
     page={page === "schedules" ? <Schedules entry={scheduleEntry} onEntryHandled={() => setScheduleEntry(undefined)}
