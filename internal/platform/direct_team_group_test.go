@@ -55,6 +55,10 @@ func TestDirectTeamGroupApproval(t *testing.T) {
 			f, c := teamFixture(t, teamResponse)
 			sendTeamRequest(t, f, c.ID, "dr eggbot，帮我规划产品发布团队")
 			p := teamPlanFor(t, f, c.ID)
+			planner := nextRun(t, f.p)
+			if !planner.SingleUse || planner.OpenQuestion != nil || planner.NativeSessionID != "" || strings.Contains(planner.Prompt, "workspace_bots") {
+				t.Fatal("隔离规划读取了名册或原私聊能力")
+			}
 			if p.Review == "" || !p.CanPublish || p.Group != nil || p.RolesPublished {
 				t.Fatal("未创建时的组队状态错误")
 			}
@@ -87,6 +91,9 @@ func TestDirectTeamGroupApproval(t *testing.T) {
 			f.directSend(t, c.ID, "核对成员分工")
 			req := nextRun(t, f.p)
 			f.directState(t, c.ID, domain.RunSucceeded)
+			if req.SingleUse || req.SessionID == planner.SessionID || !strings.Contains(req.Prompt, "核对成员分工") {
+				t.Fatal("普通聊天延用了规划请求或会话")
+			}
 			var packet struct {
 				Roster []domain.BotRosterEntry `json:"workspace_bots"`
 			}
