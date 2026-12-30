@@ -237,6 +237,8 @@ export interface DirectActivity {
   turn_id?: ID;
   message_id?: ID;
   state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
+  phase?: import("./liveActivity").LiveRunActivity["phase"];
+  tool?: import("./liveActivity").LiveTool;
   text?: string;
   reason?: string;
 }

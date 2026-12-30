@@ -133,6 +133,38 @@ function setup(chats: DirectChat[] = [], withProject = false) {
   return { reads, writes, feeds, activities, options, fetcher, reconcile, questions };
 }
 
+it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随本轮活动", async () => {
+  const { feeds, activities } = setup([chat(a, "整理文档")]);
+  const first = message(a, "开始核对");
+  const second = { ...message(a, "清单已经备好", 2), created_at: "2026-12-26T10:03:00Z" };
+  const notice = { ...message(a, "已创建定时任务 每日检索", 3), source_kind: "platform" as const, sender_id: "platform",
+    created_at: "2026-12-26T10:04:00Z" };
+  const next = { ...message(a, "稍后发给我", 4), source_kind: "local_user_chat" as const, sender_id: "user",
+    created_at: "2026-12-26T10:14:00Z" };
+  feeds.set(a, [first, second, notice, next]);
+  activities.set(a, { turn_id: "t", state: "running", phase: "working",
+    tool: { index: 1, kind: "read", state: "running" } });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 整理文档" }));
+  const list = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const system = within((await list.findByText(notice.content)).closest("article")!);
+  const action = system.getByRole("button", { name: "消息操作" });
+  expect(action).toBeVisible();
+  expect(list.getAllByRole("separator").map(node => node.querySelector("time")?.dateTime)).toEqual(
+    [first.created_at, next.created_at]);
+  expect(list.queryByRole("button", { name: /^发送于/ })).toBeNull();
+  fireEvent.click(action);
+  const menu = within(screen.getByRole("menu", { name: "消息操作" }));
+  expect(menu.getByText(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`)).toBeVisible();
+  const activity = within(await list.findByRole("region", { name: "当前运行" }));
+  expect(activity.getByRole("status")).toHaveTextContent("读取文件");
+  activities.set(a, { turn_id: "t", state: "running", phase: "responding", text: "已完成核对。" });
+  Events.change(a);
+  expect(await activity.findByText("正在回复")).toBeVisible();
+  expect(activity.queryByText("读取文件")).toBeNull();
+  expect(await activity.findByText("已完成核对。")).toBeVisible();
+});
+
 it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复用原题草稿，回执跳到原提问和原答复", async () => {
   const { feeds, questions, writes } = setup([chat(a, "校对"), chat(b, "校对")]);
   const first = "按哪个月汇总？";
@@ -312,7 +344,9 @@ it("同一 Bot 主聊与历史私聊的草稿、附件、发送和浏览器历�
   fireEvent.click(await botRow());
   await screen.findByRole("heading", { name: bot.name });
   expect(location.hash).toBe("#aw?direct=" + a);
-  expect(screen.getByText("林青 · 未关联项目")).toBeVisible();
+  const heading = screen.getByRole("heading", { name: bot.name });
+  expect(heading).toHaveTextContent(bot.name);
+  expect(heading).toHaveAccessibleDescription("林青 · 未关联项目");
   expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(button("会话"));
   expect(await screen.findByRole("button", { name: "私聊 林青" })).toHaveAttribute("aria-current", "page");
@@ -360,7 +394,7 @@ it("窄屏进入已关联项目的主聊后可返回列表，引用、发送失�
   feeds.set(b, [{ ...message(b, "校对进度"), project_id: project.id }]);
   render(<App />);
   fireEvent.click(await botRow());
-  expect(await screen.findByText("林青 · 周报")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: bound.title })).toHaveAccessibleDescription("林青 · 周报");
   expect(writes).toHaveLength(0);
   const row = within((await screen.findByText("校对进度")).closest("article")!);
   expect(row.getByText("林青")).toBeVisible();
@@ -878,7 +912,7 @@ it("项目删除通知到达时先暂停操作，确认只读后保留草稿与�
   expect(await screen.findByText(/关联项目已永久删除/)).toHaveTextContent("不再使用项目记忆和文件");
   expect(button("私聊 复核")).toHaveTextContent("只读");
   expect(button("私聊 复核")).toHaveAccessibleDescription(/周报.*只读/);
-  expect(screen.getByRole("heading", { name: "复核" }).parentElement).toHaveTextContent("林青 · 周报 · 只读");
+  expect(screen.getByRole("heading", { name: "复核" })).toHaveAccessibleDescription("林青 · 周报 · 只读");
   expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
   expect(screen.queryByLabelText("选择附件文件")).toBeNull();
   expect(screen.queryByRole("button", { name: "添加附件" })).toBeNull();

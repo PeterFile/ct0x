@@ -37,7 +37,14 @@ async page => {
   await composer.press("Enter");
   await page.getByText("已收到", { exact: true }).first().waitFor();
   await page.reload();
-  await page.getByText(/已确认原进程退出/).first().waitFor();
+  const history = page.getByRole("region", { name: "消息时间线" });
+  const notice = history.getByText(/已确认原进程退出/).first();
+  await notice.waitFor();
+  if (!await notice.evaluate(node => {
+    const list = node.closest('[role="region"]').getBoundingClientRect();
+    const body = node.getBoundingClientRect();
+    return Math.abs(body.left + body.width / 2 - list.left - list.width / 2) < 1;
+  })) throw Error("私聊系统通知没有居中");
   await page.getByText("已收到", { exact: true }).first().waitFor();
   await page.screenshot({ path: "recovered-390.png", animations: "disabled" });
   return "direct-reconcile-e2e passed";

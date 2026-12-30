@@ -78,6 +78,9 @@ async page => {
   await byText("海棠.csv").first().waitFor();
   await composer.press("Enter");
   await byText("正在逐行核对海棠表格").first().waitFor();
+  const active = page.getByRole("region", { name: "当前运行", exact: true });
+  await active.getByRole("status").filter({ hasText: "正在回复" }).waitFor();
+  if (!await active.locator(".avatar-art").first().isVisible()) throw Error("私聊执行中缺少 Bot 头像");
   await capture("stream", 1200, composer);
   await row(b).click();
   await assertDraft(second);
@@ -111,6 +114,32 @@ async page => {
   await assertHidden(two);
   await capture("history", 900, composer);
   await capture("history", 390, composer);
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const issue = await timeline.evaluate(node => {
+    const header = document.querySelector(".direct-heading");
+    const dates = node.querySelectorAll('[role="separator"] time');
+    const center = target => {
+      const box = target.getBoundingClientRect();
+      const list = node.getBoundingClientRect();
+      return Math.abs(box.left + box.width / 2 - list.left - list.width / 2) < 1;
+    };
+    if (!header || !center(header) || header.innerText.trim() !== "林星") return "私聊标题应只显示居中的 Bot 名称和头像";
+    if (node.getBoundingClientRect().top >= header.getBoundingClientRect().bottom) return "消息列表应可滚动至悬浮标题下方";
+    if (!dates.length || !center(dates[0]) || node.querySelector("article time")) return "私聊时间应独立居中显示";
+    for (const bubble of node.querySelectorAll(".message-body > .chat-markdown")) {
+      if (bubble.getBoundingClientRect().width > 593 || getComputedStyle(bubble).fontSize !== "16px") return "私聊消息字号或宽度不符";
+    }
+  });
+  if (issue) throw Error(issue);
+  const reply = timeline.getByRole("article").filter({ hasText: "继续核对时保留原表头。" });
+  const sentAt = await reply.getAttribute("aria-description");
+  if (!sentAt?.startsWith("发送于 ")) throw Error("私聊未提供具体发送时间");
+  await reply.click({ button: "right" });
+  const actions = page.getByRole("menu", { name: "消息操作" });
+  await actions.getByText(sentAt, { exact: true }).waitFor();
+  await capture("message-menu", 390, actions.getByRole("menuitem", { name: "回复", exact: true }));
+  await page.keyboard.press("Escape");
+  await actions.waitFor({ state: "hidden" });
   await button("展开侧栏").click();
   await row(b).click();
   await byText(two).first().waitFor();
@@ -131,7 +160,8 @@ async page => {
   }
   const ledger = page.getByRole("region", { name: "用量明细" });
   const record = ledger.locator(".usage-record").filter({ hasText: "私聊 " + a }).first();
-  await record.locator("summary").click();
+  await record.locator("summary").filter({ hasText: "私聊 " + a }).click();
+  await button("查看答复", record).click({ trial: true });
   if (page.url().includes(chatB.id) || page.url().includes(chatA.id)) throw Error("用量页分享地址包含私聊标识");
   await capture("usage", 1440, button("查看答复", record));
   await button("查看答复", record).click();
