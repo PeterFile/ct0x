@@ -1,7 +1,8 @@
 import { t } from "../../i18n/remote";
+import { useLocale } from "../../i18n";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, errorText, pendingWrites, query, request, type Write } from "../../api/client";
-import { branchesPath, directPath } from "../../api/directChats";
+import { branchesPath, directPath, validId } from "../../api/directChats";
 import { eventRevision, type useEvents } from "../../api/events";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { AgentRun, BotConversation, BranchInput, BranchSource, DirectActivity, DirectChat, InboxChannel, Member, Message, Page, Scope } from "../../api/types";
@@ -17,6 +18,8 @@ import { DeliveryOutcomes } from "../chat/DeliveryOutcomes";
 import { DirectRead } from "../chat/DirectActivity";
 import { useFeed, useTimeline } from "../chat/history";
 import { liveStatusLabel } from "../chat/liveStatus";
+import { BotLink } from "../chat/BotLink";
+import { chatNames } from "../chat/authorNames";
 import { recipientNames, type RecipientNames } from "../chat/mentions";
 import { FilePreview, MessageContent, type PreviewReference } from "../chat/MessageContent";
 import { routeDelivery, routeText } from "../chat/routeLabels";
@@ -25,10 +28,12 @@ import { inboxReadBody } from "../inbox/inboxData";
 import { runStates } from "../operations/tasks";
 import { RemoteActions } from "./RemoteActions";
 import { quoteTeamMessage, RemoteComposer } from "./RemoteComposer";
+import { TeamBotLinks, TeamQuoteAuthor } from "./TeamBotLinks";
 import { TeamGroupDialog } from "./TeamGroupDialog";
 import type { RemoteRow } from "./RemoteWorkspace";
 
 type Events = ReturnType<typeof useEvents>;
+type FromHost<T> = T & { team_host_id?: string };
 type Props = {
   row: RemoteRow; bots: BotConversation[]; events: Events; writes: Write[]; uploads: ReturnType<typeof useChatUploads>;
   notice?: string; inbox?: InboxChannel; refresh: () => void; onSelect: (path: string) => void; back: () => void;
@@ -104,7 +109,7 @@ function Activity({ row, events, names, revision, settled }: Pick<Props, "row" |
   const online = status === "live";
   const [tick, poll] = useReducer(n => n + 1, 0);
   const snapshot = useQuery<DirectActivity>(chat && online ? path + "/activity" : "", revision + tick);
-  const runs = useQuery<Page<AgentRun>>(scope && online ? query(api + "/me/agent-runs", { ...scope, limit: 5 }) : "",
+  const runs = useQuery<Page<FromHost<AgentRun>>>(scope && online ? query(api + "/me/agent-runs", { ...scope, limit: 5 }) : "",
     Math.max(eventRevision(changes, "turn", scope), eventRevision(changes, "task", scope)));
   const running = useRef<string | undefined>(undefined);
   const direct = snapshot.data;
@@ -124,7 +129,7 @@ function Activity({ row, events, names, revision, settled }: Pick<Props, "row" |
   const live = [...activity.values()].filter(run => !run.closed && !run.subarea_id);
   if (live.length) return <div className="client-progress" aria-label={t("当前运行")}>
     {live.map(run => <div key={run.turn_id} data-turn={run.turn_id}>
-      <span>{names.get(run.member_id)?.recipient} {liveStatusLabel(run, activityFresh)}</span>
+      <span><BotLink memberId={run.member_id}>{names.get(run.member_id)?.recipient}</BotLink> {liveStatusLabel(run, activityFresh)}</span>
       {run.text && <p>{run.text}</p>}
     </div>)}
   </div>;
@@ -134,7 +139,14 @@ function Activity({ row, events, names, revision, settled }: Pick<Props, "row" |
   </div>;
   const active = runs.data?.items?.filter(run => ["starting", "running", "cancel_requested"].includes(run.state));
   const shown = active?.length ? active : runs.data?.items?.slice(0, 1);
-  return shown?.length ? <p className="client-progress">{shown.map(run => [run.member_name, runStates[run.state]].filter(Boolean).join(" ")).join(" · ")}</p> : null;
+  return shown?.length ? <p className="client-progress">{shown.map((run, index) => {
+    const label = row.group && run.team_host_id === row.group.id && names.get(run.member_id)?.recipient;
+    return <Fragment key={run.id ?? index}>
+      {index > 0 && " · "}
+      {label ? <BotLink memberId={run.member_id}>{label}</BotLink> : run.member_name}
+      {(label || run.member_name) && " "}{runStates[run.state]}
+    </Fragment>;
+  })}</p> : null;
 }
 
 export function RemoteConversation({ row, bots, events, writes, uploads, notice, inbox, refresh, onSelect, back }: Props) {
@@ -146,14 +158,38 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
   const [preview, setPreview] = useState<PreviewReference>();
   const [failure, setFailure] = useState("");
   const [revision, reload] = useReducer(n => n + 1, 0);
-  const members = useCatalog<Member>(scope && online ? path + "/members" : "", eventRevision(changes, "member", scope) + (row.group ? revision : 0));
-  const names = useMemo(() => recipientNames(members.data ?? []), [members.data]);
+  const locale = useLocale();
+  const team = row.group?.authors && !readOnly ? row.group : undefined;
+  const directory = team ? "/bot-group/members" : "/members";
+  const memberRevision = eventRevision(changes, "member", scope) + (row.group ? revision : 0);
+  const members = useCatalog<FromHost<Member>>(scope && online ? path + directory : "", memberRevision);
+  const mismatch = useMemo(() => {
+    if (!team || !members.data) return false;
+    const seen = new Set<string>();
+    for (const member of members.data) {
+      if (member.team_host_id !== team.id || member.project_id !== scope?.project_id || member.channel_id !== scope?.channel_id ||
+          !validId(member.id) || !validId(member.bot_id) || seen.has(member.id)) return true;
+      seen.add(member.id);
+    }
+    return false;
+  }, [team, members.data, scope]);
+  const available = !members.error && !!members.data && !mismatch && (!team || members.revision === memberRevision);
+  const roster = mismatch ? undefined : members.data;
+  const { names, mentions, authors, byMember } = useMemo(() => {
+    if (!team) {
+      const names = recipientNames(roster ?? []);
+      return { names, mentions: names };
+    }
+    const { recipients, authors } = chatNames(roster ?? []);
+    const names = new Map([...recipients].map(([id, entry]) => [id, { ...entry, recipient: authors.get(id)?.name ?? entry.recipient }]));
+    const mentions = new Map([...names].map(([id, entry]) => [id, entry.active ? entry : { ...entry, recipient: entry.name }]));
+    return { names, mentions, authors, byMember: new Map(roster?.map(member => [member.id, member])) };
+  }, [team, roster, locale]);
   const participants = useMemo(() => {
     if (!row.group) return;
-    const directory = new Map(bots.map(bot => [bot.id, bot]));
-    return new Map((members.data ?? []).map(member => [member.id, directory.get(member.bot_id ?? "")]));
-  }, [row.group, members.data, bots]);
-  const available = !members.error && !!members.data;
+    const directory = new Map(bots.filter(bot => bot.team_host_id === row.group?.id).map(bot => [bot.id, bot]));
+    return new Map((roster ?? []).map(member => [member.id, directory.get(member.bot_id ?? "")]));
+  }, [row.group, roster, bots]);
   const version = chat ? eventRevision(changes, "direct_chat", { entity_id: chat.id })
     : Math.max(eventRevision(changes, "message", scope), eventRevision(changes, "delivery", scope), eventRevision(changes, "turn", scope));
   const feed = useFeed(path, version + revision, online, undefined, scope?.project_id ?? chat?.project_id ?? "", changes.reset);
@@ -196,11 +232,12 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
       <Button variant="icon" aria-label={t("返回会话列表")} data-tip={t("返回")} onClick={back}><Icon name="back" size={18} /></Button>
       <h2>{row.title}</h2><small>{row.detail}</small>
       {row.group && <Button variant="link" aria-label={t("群成员")} disabled={!online || readOnly || !available}
-        onClick={() => setShowGroup(true)}><Icon name="members" size={16} /> {members.data?.length}</Button>}
+        onClick={() => setShowGroup(true)}><Icon name="members" size={16} /> {roster?.filter(m => m.status === "active").length}</Button>}
       <Button variant="icon" aria-label={pinLabel} data-tip={pinned ? t("取消") : t("置顶")} disabled={!online || readOnly || writes.some(matchesPin)}
         onClick={() => void togglePin()}><Icon name={pinned ? "pinOff" : "pin"} size={16} /></Button>
       <RemoteActions scope={scope} chatId={chat?.id} changes={changes} online={online} readOnly={readOnly} onSelect={onSelect} />
     </header>
+    <TeamBotLinks team={team} bots={bots} members={available && online ? roster : undefined}>
     <div role="region" aria-label={t("消息时间线")} tabIndex={0} ref={timeline.list} onScroll={timeline.rememberScroll}>
       <div ref={timeline.stream}>
         {chat?.branch && <p className="client-origin">{t("分支来源 · {0}", chat.branch.source_title)}</p>}
@@ -232,19 +269,23 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
               <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>
             </div>}
             {joined ? <p className="client-group-date" data-message={message.id}>
-              {t(joined[2] === "加入了群聊" ? "{0} 加入了群聊" : "{0} 退出了群聊", joined[1])}
+              <BotLink memberId={message.sender_id}>{joined[1]}</BotLink> {t(joined[2] === "加入了群聊" ? "加入了群聊" : "退出了群聊")}
             </p> : <article data-message={message.id} data-grouped={!!grouped} data-team-group={row.group && !readOnly || undefined}
               aria-description={row.group ? formatDateTime(message.created_at) : undefined}>
               {!grouped && <div className="client-author">
-                {bot ? <Portrait appearance={storedAppearance(bot.id, bot.avatar)} seed={bot.id} size={32} />
-                  : <Avatar kind={kind} id={message.sender_id} size={32} />}
-                <MemberName id={message.sender_id} tinted={kind === "member"}>{author}</MemberName>
+                <BotLink memberId={bot && !message.inherited_author ? message.sender_id : ""} author={authors?.get(message.sender_id)} plain>
+                  {bot ? <Portrait appearance={storedAppearance(bot.id, bot.avatar)} seed={bot.id} size={32} />
+                    : <Avatar kind={kind} id={message.sender_id} size={32} />}
+                  <MemberName id={message.sender_id} tinted={kind === "member"}>{author}</MemberName>
+                </BotLink>
                 {!row.group && <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>}
               </div>}
               {quote && <div className="client-group-quote"><span>
-                {t("回复 {0}", quote.sender_id === "user" ? t("我") : names.get(quote.sender_id)?.recipient ?? quote.sender_id)} · {quote.content}
+                <TeamQuoteAuthor sender={quote.sender_id} names={names} /> · {quote.content}
               </span></div>}
-              <MessageContent staticLinks path={path} content={message.content} names={names} recipients={message.recipient_member_ids}
+              <MessageContent staticLinks path={path} content={message.content} members={available ? byMember : undefined}
+                names={mentions} recipients={message.recipient_member_ids}
+                groupAddress={!!team && !message.task_id && !message.subarea_id && kind === "user"}
                 onPreview={!readOnly && online ? setPreview : undefined} />
               {route && <small>{route.status === "pending" ? t("正在安排") : routeText(route, undefined, false, false).text}</small>}
               {!!outcomes?.length && <DeliveryOutcomes outcomes={outcomes} names={names} />}
@@ -263,6 +304,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     <div className="discussion-composer">
       {notice && <p role="status">{notice}</p>}
       {failure && <p role="alert">{failure}</p>}
+      {mismatch && <p role="alert">{t("成员目录与当前团队或群聊不符，请重新连接。")}</p>}
       {members.error && <p role="alert">{t("无法读取频道成员，{0}", members.error)}</p>}
       {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
       {!timeline.following && <Button variant="link" onClick={timeline.latest}>{t("返回最新消息")}</Button>}
@@ -276,6 +318,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
           }} />
       </>}
     </div>
+    </TeamBotLinks>
     {showGroup && row.group && online && !readOnly && available && members.data &&
       <TeamGroupDialog team={row.group} group={{ path, name: row.title, members: members.data }} bots={bots} writes={writes}
         close={() => setShowGroup(false)} saved={reload} />}

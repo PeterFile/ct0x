@@ -227,3 +227,17 @@ button.client-row.button-link:is([aria-current], :focus-visible) { background: v
   margin-block: var(--space-1);
 }
 .client-group-quote span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.client-author > .chat-bot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.client-public-bot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.client-public-bot h3 { color: var(--color-heading); font-size: var(--text-body); }
+.client-public-bot p { margin-top: var(--space-1); color: var(--color-secondary); font-size: var(--text-small); }
