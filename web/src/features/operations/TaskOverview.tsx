@@ -1,4 +1,5 @@
 import { t } from "../../i18n/tasks";
+import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
 import { Badge } from "../../ui/Badge";
@@ -91,6 +92,13 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   const state = taskStatusState(task);
   const created = new Date(task.created_at).getUTCFullYear() > 1 ? t("创建于 {0}", formatDateTime(task.created_at)) : "";
   const actions: DropdownMenuItem[] = [];
+  const openArtifacts = useOpenArtifacts();
+  const fallbackTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = moreTriggerRef ?? fallbackTrigger;
+  if (openArtifacts && !context.readOnly) {
+    actions.push({ id: "artifacts", label: t("任务产物"), opensDialog: true, icon: <Icon name="file" />,
+      onSelect: () => openArtifacts({ project_id: task.project_id, channel_id: task.channel_id, task_id: task.id }, trigger.current) });
+  }
   if (moreActions?.quote) {
     actions.push({ id: "quote", label: moreActions.quote.label, icon: <Icon name="reply" />, onSelect: moreActions.quote.onSelect });
   }
@@ -113,7 +121,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         <Icon name="down" size={16} />
       </Button>}
       {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel={t("任务操作")} groups={groups}
-        trigger={<Button ref={moreTriggerRef} type="button" variant="icon" className="task-more-trigger"
+        trigger={<Button ref={trigger} type="button" variant="icon" className="task-more-trigger"
           aria-label={t("更多任务操作")} data-tip={t("更多")}>
           <Icon name="more" size={16} />
         </Button>} />}

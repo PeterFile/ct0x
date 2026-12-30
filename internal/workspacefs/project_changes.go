@@ -122,7 +122,8 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 			return errors.Join(err, ErrConflict)
 		}
 		hash := sha256.New()
-		dst := snapshot.samples.capture(hash, key, name, before.Size())
+		identity := actual.Sys().(*syscall.Stat_t)
+		dst := snapshot.samples.capture(hash, key, name, before.Size(), nativeIdentity{device: uint64(identity.Dev), inode: uint64(identity.Ino), modified: actual.ModTime().UnixNano()})
 		n, err := io.CopyBuffer(dst, nativeInventoryReader{ctx: ctx, src: io.LimitReader(f, before.Size()+1)}, buffer)
 		if err != nil {
 			return err
@@ -142,12 +143,27 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 }
 
 func (before *ProjectSnapshot) Changes(ctx context.Context, existing map[string]bool) ([]domain.FileChange, bool, error) {
+	files, partial, _, err := before.changes(ctx, existing, false)
+	return files, partial, err
+}
+
+func (before *ProjectSnapshot) CaptureChanges(ctx context.Context, existing map[string]bool) ([]domain.FileChange, bool, ArtifactFiles, error) {
+	return before.changes(ctx, existing, true)
+}
+
+func (before *ProjectSnapshot) changes(ctx context.Context, existing map[string]bool, capture bool) ([]domain.FileChange, bool, ArtifactFiles, error) {
 	after, err := ObserveProject(ctx, before.root)
 	if err != nil {
-		return nil, false, err
+		return nil, false, ArtifactFiles{}, err
 	}
 	diff := compareNativeEntries(before.root.ResourceKey, before.entries, after.entries)
-	files, partial, err := nativePatches(ctx, diff, nil, &before.samples, &after.samples)
+	var source ArtifactFiles
+	var roots map[string]*ArtifactFiles
+	if capture {
+		source = ArtifactFiles{Root: after.root, entries: after.entries, samples: &after.samples}
+		roots = map[string]*ArtifactFiles{after.root.ResourceKey: &source}
+	}
+	files, partial, err := nativePatches(ctx, diff, nil, &before.samples, &after.samples, roots)
 	for i := range files {
 		file := &files[i]
 		file.Attribution = "observed"
@@ -156,5 +172,5 @@ func (before *ProjectSnapshot) Changes(ctx context.Context, existing map[string]
 			file.Preexisting = &changed
 		}
 	}
-	return files, partial, err
+	return files, partial, source, err
 }

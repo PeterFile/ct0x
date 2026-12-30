@@ -1,0 +1,98 @@
+.artifact-notes {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--text-compact);
+  background: var(--color-aside);
+  color: var(--color-text);
+  line-height: 1.55;
+}
+.artifact-notes p, .artifact-notes small, .artifact-notes blockquote {
+  display: block;
+  white-space: pre-wrap;
+  margin: var(--space-1) 0;
+}
+.artifact-notes > p { padding-inline: var(--space-3); }
+.artifact-notes small, .review-note summary, .review-note time,
+.review-note .note-row span, .artifact-notes blockquote {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.artifact-notes blockquote {
+  max-height: 6rem;
+  padding: var(--space-2);
+  background: var(--color-inset);
+  border-radius: var(--radius-sm);
+  overflow: auto;
+}
+.artifact-notes .note-reason { color: var(--color-warning); }
+.artifact-notes .note-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.artifact-notes .note-heading, .note-bulk, .note-compose, .review-note {
+  padding: var(--space-3);
+  border-bottom: var(--border-rule);
+}
+.artifact-notes .note-heading .ui-select { flex: 1 1 7rem; min-width: 0; }
+.note-list { flex: 1; min-height: 9rem; overflow: auto; overscroll-behavior: contain; }
+.note-list > p { margin-inline: var(--space-3); }
+.note-list > .note-row { padding: var(--space-1) var(--space-2); }
+.note-bulk {
+  border-top: var(--border-rule);
+  border-bottom: none;
+  display: grid;
+  gap: var(--space-2);
+}
+.note-bulk .note-row:first-child { justify-content: space-between; }
+.review-note[aria-current="true"] { background: var(--color-surface); }
+.review-note :is(.note-target, .note-position) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: var(--space-1) 0;
+  font-size: var(--text-compact);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: none;
+  background: transparent;
+}
+.review-note .note-target {
+  flex: 1 1 6rem;
+  min-width: 0;
+  text-align: left;
+  color: var(--color-heading);
+}
+.review-note .note-position { text-align: left; color: var(--color-link); }
+.review-note :is(.note-target, .note-position, summary) {
+  min-height: 1.75rem;
+  cursor: pointer;
+}
+.review-note :is(.note-target, .note-position):hover { text-decoration: underline; }
+.review-note input { accent-color: var(--color-accent); width: 1rem; height: 1rem; }
+.artifact-downloads, .artifact-web-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-meta);
+}
+.artifact-downloads { justify-content: flex-end; color: var(--color-secondary); }
+.artifact-downloads a:hover { text-decoration: underline; }
+.artifact-web-mode button[aria-pressed="true"] { background: var(--color-selected); }
+.artifact-mixed {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  overflow: auto;
+}
+
+.note-batch { padding-inline: var(--space-3); }
+.note-compose .note-row { margin-top: var(--space-2); }

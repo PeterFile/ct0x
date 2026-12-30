@@ -23,6 +23,7 @@ export const t = translator({
   "请填写技能用途和每一项示教内容。": "Enter a use case and complete each section.",
   "核对技能正文": "Review skill content",
   "先保存到当前频道。确认提升为全局技能后，才能在其他 Bot 的技能中选用。": "Save the draft to this channel first. Confirm promotion to the workspace to make it available to other bots.",
+  "任务产物": "Task artifacts",
   "收起全文": "Collapse full text",
   "展开全文": "Show full text",
   "正在核对成员…": "Checking members…",
