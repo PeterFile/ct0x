@@ -9,6 +9,11 @@ async page => {
   const notices = chat.locator(".direct-routine-notice");
   const panel = role(page, "complementary", "Bot 详情");
   const errors = [];
+  const visits = [];
+  let decisions = 0;
+  page.on("request", request => {
+    if (request.method() !== "GET" && /\/(routines|schedules)(\/|$)/.test(new URL(request.url()).pathname)) decisions++;
+  });
   page.on("pageerror", error => errors.push(error.message));
   const frame = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const send = async content => {
@@ -59,6 +64,32 @@ async page => {
     await page.screenshot({ path: name + ".png", animations: "disabled" });
     if (bad) throw Error(name + " " + bad);
   };
+  const checkBot = async (card, action, name) => {
+    const link = button("查看 Bot 茉莉", card);
+    const avatar = link.locator("svg.avatar-art");
+    await avatar.waitFor();
+    const size = await link.boundingBox();
+    const width = page.viewportSize().width;
+    if (!size || width <= 390 && Math.min(size.width, size.height) < 44) throw Error("Bot 入口触控范围不足");
+    if (await link.textContent() !== "茉莉" || await card.locator("dd").first().textContent() !== "茉莉 · 花店例行工作") {
+      throw Error("定时目标姓名或标题错误");
+    }
+    const before = decisions;
+    if (name === "new-1440") await link.press("Enter");
+    else await link.click();
+    const profile = role(page, "region", "Bot 工作区");
+    const matches = await role(profile, "textbox", "名称").inputValue() === "茉莉" &&
+      await page.evaluate(id => new URLSearchParams(location.hash.slice(4)).get("bot") === id, botID);
+    if (!matches) throw Error("打开了其他 Bot");
+    await page.goBack();
+    await link.waitFor();
+    await frame();
+    await page.screenshot({ path: "return-" + name + ".png", animations: "disabled" });
+    if (!await link.evaluate(node => document.activeElement === node)) throw Error(name + " 未回焦至目标 Bot");
+    if (decisions !== before || !await button(action, card).isEnabled()) throw Error("查看 Bot 导致定时工作被提交或不可编辑");
+    visits.push(name);
+    if (width === 1440 && !await panel.isVisible()) await button("Bot 侧栏").click();
+  };
   const checkNotice = async (n, label) => {
     const notice = notices.nth(n);
     await text(notice, "销售日报").waitFor();
@@ -75,10 +106,16 @@ async page => {
   await button("Bot 侧栏").click();
   await button("新建计划", panel).waitFor();
   await text(panel, "暂无定时工作").waitFor();
-  const first = await send("请在美东时间每个工作日早上九点汇总销售日报");
+  const [response, first] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.includes("/routines/")),
+    send("请在美东时间每个工作日早上九点汇总销售日报"),
+  ]);
+  const botID = (await response.json()).target.bot_id;
+  if (!botID) throw Error("定时目标缺少 Bot 身份");
   const start = await preview(cards.nth(0), "周一至周五 09:00", "America/New_York");
   if (await notices.count() || await button("销售日报", panel).count()) throw Error("确认前已创建任务");
   await capture("new-1440", button("添加", cards.nth(0)));
+  await checkBot(cards.nth(0), "添加", "new-1440");
   const added = await decide(button("添加", cards.nth(0)), "add");
   if (added.state !== "created" || added.source_id !== first.id || added.saved.next_at !== start ||
       added.saved.target.direct_chat_id !== first.direct_chat_id || added.saved.version !== 1) throw Error("添加回执或首次时间不匹配");
@@ -90,6 +127,7 @@ async page => {
   const changed = await preview(edit, "每周一 15:00", "Asia/Shanghai");
   await text(edit, "周一至周五 09:00 · America/New_York").waitFor();
   await capture("edit-1440", button("确认修改", edit));
+  await checkBot(edit, "确认修改", "edit-1440");
   const updated = await decide(button("确认修改", edit), "update");
   if (updated.state !== "updated" || updated.saved.id !== added.saved.id || updated.saved.next_at !== changed ||
       updated.saved.version !== 2 || updated.saved.target.content !== "汇总销售日报") throw Error("更新了错误的目标或时间");
@@ -102,6 +140,7 @@ async page => {
   const complex = cards.nth(2);
   await text(complex, "花圃报告").waitFor();
   await capture("complex-390", button("忽略", complex));
+  await checkBot(complex, "添加", "complex-390");
   await decide(button("忽略", complex), "dismiss");
   await text(complex, "已忽略").waitFor();
   const done = text(chat, "已核对本周花卉进货与销售记录。");
@@ -114,6 +153,7 @@ async page => {
   await text(suggested, "建议定时接手").waitFor();
   await page.setViewportSize({ width: 320, height: 760 });
   await capture("suggested-320", button("添加", suggested));
+  await checkBot(suggested, "添加", "suggested-320");
   await decide(button("忽略", suggested), "dismiss");
   await text(suggested, "已忽略").waitFor();
   await page.reload();
@@ -132,5 +172,6 @@ async page => {
   await button("忽略", team).click();
   await text(team, "已忽略").waitFor();
   if (errors.length || (await chat.innerText()).includes('"proposal"')) throw Error("脚本错误或显示了原始模型提案");
-  return "natural-routine-e2e passed " + JSON.stringify({ initial: start, updated: changed, suggestions: 1, notices: 2 });
+  if (decisions !== 4) throw Error("定时提交次数错误 " + decisions);
+  return "natural-routine-e2e passed " + JSON.stringify({ initial: start, updated: changed, suggestions: 1, notices: 2, visits, decisions });
 }

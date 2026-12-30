@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DirectChat } from "../../api/types";
 import { setLocale } from "../../i18n";
+import { BotLinks } from "./BotLink";
 import { DirectRoutineCard, RoutineNotice } from "./DirectRoutineCard";
 
 const chat: DirectChat = {
@@ -162,4 +163,74 @@ it("重新预览丢失回执后核对到新版本，允许用户另行确认该�
   fireEvent.click(await screen.findByRole("button", { name: "添加" }));
   expect(await screen.findByText("已确认")).toBeVisible();
   expect(writes.mock.calls).toEqual([[{ action: "refresh", review_id: "old" }], [{ action: "add", review_id: "new" }]]);
+});
+
+it("定时方案按当前私聊的 ID 显示目标头像与资料，缺少目录、同名和正文引用都不能接管", async () => {
+  const current = { ...chat, project_id: "project", project_name: "订花" };
+  const bot = { id: current.bot_id, name: current.bot_name, avatar: current.bot_avatar };
+  const other = { ...bot, id: "other", avatar: { ...bot.avatar, shape: "cloud" } };
+  const open = vi.fn();
+  const writes = vi.fn();
+  const content = "茉莉和销售专员核对明细";
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    if (init.method === "POST") writes();
+    return Response.json({ ...plan, target: { ...task, project_id: current.project_id, content } });
+  });
+  const show = (bots?: typeof bot[]) => <BotLinks bots={bots} onOpen={open}>
+    <DirectRoutineCard chat={current} message="preview" revision={1} />
+  </BotLinks>;
+  const view = render(show());
+  const destination = (await screen.findByText("发送至")).nextElementSibling;
+  expect(destination).toHaveTextContent("茉莉 · 花店 · 订花");
+  expect(destination?.querySelector("svg")).toHaveAttribute("data-shape", "star");
+  expect(screen.queryByRole("button", { name: /查看 Bot/ })).toBeNull();
+  view.rerender(show([other]));
+  expect(screen.queryByRole("button", { name: /查看 Bot/ })).toBeNull();
+  expect(destination?.querySelector("svg")).toHaveAttribute("data-shape", "star");
+  view.rerender(show([{ ...bot, name: "新名称" }, other]));
+  expect(screen.queryByRole("button", { name: /查看 Bot/ })).toBeNull();
+  expect(destination).toHaveTextContent("茉莉 · 花店 · 订花");
+  view.rerender(show([bot, other]));
+  const link = screen.getByRole("button", { name: "查看 Bot 茉莉 spring" });
+  expect(link).toHaveTextContent("茉莉");
+  expect(link.querySelector("svg")).toHaveAttribute("data-shape", "star");
+  expect(destination).toHaveTextContent("茉莉 · 花店 · 订花");
+  expect(screen.getByText(content).querySelector("button")).toBeNull();
+  fireEvent.click(link);
+  expect(open.mock.calls).toEqual([[current.bot_id]]);
+  expect(writes).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
+  view.rerender(show([other]));
+  expect(screen.queryByRole("button", { name: /查看 Bot/ })).toBeNull();
+});
+
+it("核对提交结果时查看目标 Bot 不会再发起写入或解除锁定", async () => {
+  const open = vi.fn();
+  const writes = vi.fn();
+  let disconnect!: () => void;
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    if (init.method !== "POST") return Response.json(plan);
+    writes();
+    return new Promise((_, reject) => {
+      disconnect = () => reject(new Error("连接已断开"));
+    });
+  });
+  const view = (hidden: boolean) => <BotLinks bots={[{ id: chat.bot_id, name: chat.bot_name, avatar: chat.bot_avatar }]} onOpen={open}>
+    <div hidden={hidden}>{card()}</div>
+  </BotLinks>;
+  const root = render(view(false));
+  fireEvent.click(await screen.findByRole("button", { name: "添加" }));
+  await waitFor(() => expect(writes).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "查看 Bot 茉莉" }));
+  root.rerender(view(true));
+  disconnect();
+  root.rerender(view(false));
+  const warning = await screen.findByText("提交结果待核对，请重新读取原方案。");
+  fireEvent.click(screen.getByRole("button", { name: "查看 Bot 茉莉" }));
+  root.rerender(view(true));
+  root.rerender(view(false));
+  expect(warning).toBeVisible();
+  expect(screen.queryByRole("button", { name: "添加" })).toBeNull();
+  expect(open.mock.calls).toEqual([[chat.bot_id], [chat.bot_id]]);
+  expect(writes).toHaveBeenCalledOnce();
 });

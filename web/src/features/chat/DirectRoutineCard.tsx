@@ -9,7 +9,9 @@ import { t } from "../../i18n/routines";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { BotPortrait } from "../members/Bots";
 import { localZone, ruleSummary } from "../schedules/RuleFields";
+import { BotLink } from "./BotLink";
 import "./direct-routine.css";
 
 type Routine = ScheduleInput & {
@@ -170,7 +172,13 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
     {open && <>
       <p>{p.target.content}</p>
       <dl>
-        <dt>{t("发送至")}</dt><dd>{chat.bot_name} · {chat.title}{chat.project_name && " · " + chat.project_name}</dd>
+        <dt>{t("发送至")}</dt>
+        <dd>
+          <BotLink botId={chat.bot_id} botName={chat.bot_name} plain>
+            <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={22} />{chat.bot_name}
+          </BotLink>
+          {" · "}{chat.title}{chat.project_name && " · " + chat.project_name}
+        </dd>
         {p.previous && <><dt>{t("当前")}</dt><dd>{summary(p.previous.rule)}{"timezone" in p.previous.rule && " · " + p.previous.rule.timezone}</dd></>}
         <dt>{p.previous ? t("改为") : t("执行规则")}</dt><dd>{summary(p.rule)}</dd>
         <dt>{t("目标时间")}</dt><dd><time dateTime={p.next_at}>{when(p.next_at, p.timezone)}</time><small>{p.timezone}</small></dd>

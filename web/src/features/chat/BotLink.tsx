@@ -50,13 +50,13 @@ function ChannelLink({ member, plain, children, author }: LinkProps & { member: 
   </MemberProfileTrigger>;
 }
 
-type Target = { botId: string } | { member: Member | undefined } | { memberId: string } | { name: string };
+type Target = { botId: string; botName?: string } | { member: Member | undefined } | { memberId: string } | { name: string };
 
 export function BotLink({ plain, children, author, ...target }: LinkProps & Target) {
   const index = useContext(Directory);
   const entry = "botId" in target ? index?.byID.get(target.botId) : "name" in target ? index?.byName.get(target.name)
     : "member" in target ? target.member : index?.byMember.get(target.memberId);
-  if (!entry) return <>{children}</>;
+  if (!entry || "botName" in target && target.botName !== entry.name) return <>{children}</>;
   const bot = "channel_id" in entry ? entry.bot_id && index?.byID.get(entry.bot_id) : entry;
   if (!bot || !index) return "channel_id" in entry
     ? <ChannelLink key={entry.id} member={entry} author={author} plain={plain}>{children}</ChannelLink> : <>{children}</>;
