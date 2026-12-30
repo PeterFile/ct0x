@@ -380,3 +380,58 @@ func TestDirectTeamGroupReportedHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectTeamGroupBrowserHistory(t *testing.T) {
+	f, c := teamFixture(t, teamResponse)
+	sendTeamRequest(t, f, c.ID, "创建两个 Bot，分别负责市场和文案")
+	p := teamPlanFor(t, f, c.ID)
+	nextRun(t, f.p)
+	if p.State != domain.DirectTeamCreated || p.Group != nil || p.Review == "" || !p.CanPublish || len(p.Bots) != 2 {
+		t.Fatal("缺少可追加建群和公开职责的旧卡片")
+	}
+	before, err := f.s.DirectHistory(f.ctx, c.ID, domain.HistoryQuery{})
+	if err != nil || len(before.Items) != 2 || before.Items[0].ID != p.MessageID || !before.Items[0].HasTeamPlan {
+		t.Fatal("原始团队卡或消息缺失", err)
+	}
+	db, err := sql.Open("sqlite", f.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	read, err := json.Marshal(domain.BrowserRead{TurnID: p.SourceTurnID, Revision: "device", Binding: "approved message", ExpiresAt: p.ExpiresAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(f.ctx, `INSERT INTO direct_browser_reads(turn_id,request_json) VALUES(?,?)`, p.SourceTurnID, string(read)); err != nil {
+		t.Fatal(err)
+	}
+	f = restartDirectFixture(t, f)
+	if _, err = f.s.DirectTeamPlan(f.ctx, c.ID, p.MessageID); !errors.Is(err, domain.NotFound) {
+		t.Fatal("误标为本地输入的网页回复仍返回组队卡", err)
+	}
+	in := domain.DirectTeamDecision{Action: "group", Review: p.Review, PublishRoles: true}
+	if _, err = f.s.DecideDirectTeam(f.ctx, c.ID, p.MessageID, in, key("old-review")); !errors.Is(err, domain.NotFound) {
+		t.Fatal("旧审核可对网页来源追加建群或公开职责", err)
+	}
+	teamBotCount(t, f, 3)
+	for _, member := range p.Bots {
+		bot, err := f.s.Bot(f.ctx, member.BotID)
+		if err != nil || bot.Name != member.Name || bot.Role != member.Role || bot.PublicRole != "" {
+			t.Fatal("网页旧卡改变了原有成员或公开范围", err)
+		}
+	}
+	var preserved bool
+	if err = db.QueryRowContext(f.ctx, `SELECT EXISTS(SELECT 1 FROM direct_team_plans WHERE turn_id=? AND state='created')
+		AND NOT EXISTS(SELECT 1 FROM bot_groups)`, p.SourceTurnID).Scan(&preserved); err != nil || !preserved {
+		t.Fatal("原有方案丢失或额外创建了群聊", err)
+	}
+	after, err := f.s.DirectHistory(f.ctx, c.ID, domain.HistoryQuery{})
+	if err != nil || len(after.Items) != len(before.Items) || len(f.p.runs) != 0 {
+		t.Fatal("投递了重复请求或群通知", err)
+	}
+	for i, msg := range after.Items {
+		if msg.HasTeamPlan || msg.ID != before.Items[i].ID || msg.Content != before.Items[i].Content {
+			t.Fatal("网页旧卡仍可操作或原始消息已改变")
+		}
+	}
+}

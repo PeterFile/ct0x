@@ -1,0 +1,40 @@
+{
+  "driver": "codex",
+  "transport": "app-server",
+  "platform": "darwin",
+  "boundary": "os_kernel_sandbox",
+  "version": "0.172.0",
+  "verified_by": "TestBrowserInstalledCodexDoesNotRetry",
+  "model_attempts": 1,
+  "tools": 0,
+  "auth_unchanged": true,
+  "observations": [
+    {
+      "model": "gpt-5.4",
+      "cases": [
+        "browser-success",
+        "browser-lost",
+        "unauthorized",
+        "not-modified",
+        "redirect-307",
+        "redirect-308"
+      ]
+    },
+    {
+      "model": "gpt-6.2",
+      "cases": [
+        "browser-success",
+        "browser-lost",
+        "unauthorized"
+      ]
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "cases": [
+        "browser-success",
+        "browser-lost",
+        "unauthorized"
+      ]
+    }
+  ]
+}

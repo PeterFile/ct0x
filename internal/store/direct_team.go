@@ -37,13 +37,19 @@ func (r repository) RecordDirectInput(id domain.ID, origin domain.DirectInputOri
 }
 
 func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) (bool, error) {
+	if turn.BrowserRead != nil {
+		return false, nil
+	}
 	return readOne(r, func(row scanner) (match bool, err error) {
 		err = row.Scan(&match)
 		return
 	}, `SELECT count(*)=2 AND count(reply_id)=0 FROM (
 		SELECT p.reply_id FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
 		LEFT JOIN direct_team_plans p ON p.turn_id=t.id
-		WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(SELECT task_key FROM direct_input_origins WHERE turn_id=?)
+		WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(
+			SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=? AND i.origin='local'
+			AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=i.turn_id))
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=t.id)
 		AND t.chat_id=? AND t.state='succeeded' AND t.input_sequence<? AND t.created_at>=? LIMIT 3
 	)`, turn.ID, turn.ChatID, turn.ContextThrough, stamp(since))
 }
@@ -74,7 +80,8 @@ func (r repository) DirectTeamPlan(chat, message domain.ID) (domain.DirectTeamPl
 		LEFT JOIN projects p ON p.id=g.project_id AND p.archived_at IS NULL AND p.workspace_id=?
 		LEFT JOIN bot_groups b ON b.channel_id=g.channel_id
 		LEFT JOIN channels c ON c.id=b.channel_id AND c.project_id=p.id AND c.archived_at IS NULL
-		WHERE t.chat_id=? AND t.reply_id=?`, defaultWorkspaceID, chat, message)
+		WHERE t.chat_id=? AND t.reply_id=?
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads br WHERE br.turn_id=t.turn_id)`, defaultWorkspaceID, chat, message)
 }
 
 func (r repository) InsertDirectTeamPlan(p domain.DirectTeamPlan) error {
