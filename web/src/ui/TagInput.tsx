@@ -22,6 +22,7 @@ export interface ChipInputProps {
   defaultValue?: string[];
   onValueChange?: (value: string[]) => void;
   suggestions?: ChipInputSuggestion[];
+  inlineSuggestions?: boolean;
   validate?: ((value: string) => boolean) | null;
   avatars?: boolean;
   label?: ReactNode;
@@ -61,6 +62,7 @@ export function ChipInput({
   defaultValue,
   onValueChange,
   suggestions = [],
+  inlineSuggestions = false,
   validate,
   avatars = true,
   label,
@@ -316,7 +318,7 @@ export function ChipInput({
             onPaste={onPaste}
             onFocus={() => setMenu(true)}
             onBlur={() => {
-              setMenu(false);
+              if (!inlineSuggestions) setMenu(false);
               setSelected(null);
               if (commitOnBlur && text.trim() && !composing.current) add([text]);
             }}
@@ -332,7 +334,7 @@ export function ChipInput({
               exit={{ opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.12 } }}
               transition={spring}
               onMouseDown={(e) => e.preventDefault()}
-              className="absolute inset-x-0 top-[calc(100%+6px)] z-30 origin-top rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
+              className={`${inlineSuggestions ? "mt-1.5" : "absolute inset-x-0 top-[calc(100%+6px)] z-30"} origin-top rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]`}
             >
               <div role="listbox" id={listId} aria-label={t("建议")} className="flex flex-col gap-0.5">
                 {matches.map((s, i) => (

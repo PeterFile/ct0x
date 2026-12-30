@@ -27,7 +27,8 @@ export function SkillInput({ skills, autoFocus, onChange, workspace }: {
   const field = <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
     placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
-    suggestions={suggestions} hint={workspace && (catalog.error ? t("技能库读取失败，仍可输入技能名称。") : t("输入名称查找工作区技能，选择后绑定该版本。"))}
+    suggestions={suggestions} inlineSuggestions={workspace}
+    hint={workspace && (catalog.error ? t("技能库读取失败，仍可输入技能名称。") : t("输入名称查找工作区技能，选择后绑定该版本。"))}
     defaultValue={skills} onValueChange={onChange} />;
   return workspace ? <div onFocusCapture={() => setBrowse(true)}>{field}</div> : field;
 }

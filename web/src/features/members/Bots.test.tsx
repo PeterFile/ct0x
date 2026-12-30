@@ -386,3 +386,26 @@ it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版�
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(writes).toEqual([expect.objectContaining({ skills: [snapshot.id, builtin.id] })]);
 });
+
+it("手填技能名后转到保存按钮不收起行内候选，保存名称且不自动锁定版本", async () => {
+  const skill = { id: "c".repeat(64), name: "ct0x-skill-creator", source: "builtin", content_sha256: "1".repeat(64) };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([bot]);
+    if (url.startsWith("/api/v1/skills?")) return page([skill]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const { save } = open({ kind: "edit", id: bot.id });
+  const input = await screen.findByLabelText("技能");
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: skill.name } });
+  await screen.findByRole("option", { name: /ct0x-skill-creator/ });
+  fireEvent.blur(input, { relatedTarget: screen.getByRole("button", { name: "保存更改" }) });
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input).toHaveValue(skill.name);
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [skill.name] })]);
+});
