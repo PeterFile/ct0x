@@ -84,16 +84,17 @@ type botSessionData struct {
 }
 
 type preparedBotSession struct {
-	role        string
-	model       domain.BotModel
-	skillIDs    []domain.ID
-	references  []botSessionReference
-	botRevision string
-	generation  int64
-	progress    sessionProgress
-	resume      bool
-	toolPrefix  string
-	singleUse   domain.ID
+	previousRoster map[domain.ID]string
+	role           string
+	model          domain.BotModel
+	skillIDs       []domain.ID
+	references     []botSessionReference
+	botRevision    string
+	generation     int64
+	progress       sessionProgress
+	resume         bool
+	toolPrefix     string
+	singleUse      domain.ID
 }
 
 type sessionContinuation struct {
@@ -283,7 +284,8 @@ func (s *Service) readChannelSession(r domain.Reader, job run, subarea domain.ID
 		return data, err
 	}
 	if current.ID != turn.SessionID || current.ArchivedAt != nil || !sessionMatchesRoute(current, job.route) ||
-		current.ContextRevision != job.session.ContextRevision || current.NativeSessionID != job.session.NativeSessionID {
+		current.ContextRevision != job.session.ContextRevision || current.NativeSessionID != job.session.NativeSessionID ||
+		current.BotRosterJSON != job.session.BotRosterJSON {
 		return data, domain.PreconditionFailed
 	}
 	member, err := r.Member(turn.Scope, turn.MemberID)

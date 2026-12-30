@@ -182,6 +182,9 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 				if !stoppedBeforeLaunch(t.Turn) {
 					return domain.PreconditionFailed
 				}
+				if err := p.roster.check(tx, domain.Scope{}, j.chat.BotID); err != nil {
+					return err
+				}
 				_, next, err := s.directSession(ctx, tx, j, p)
 				if err != nil {
 					return err
@@ -223,6 +226,9 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 		(stoppedBeforeLaunch(t.Turn) && (r.Process.PID == 0 || proof.absent && proof.process == r.Process) || ordinaryKernelTerminal(t.Turn, proof, &r)) {
 		if p.req.CWD == "" && runErr == branchCheckoutFailed {
 			return domain.RunNotStarted, branchCheckoutFailed.Message
+		}
+		if runErr == staleBotRoster {
+			return domain.RunNotStarted, "私聊未启动，Bot 的公开资料已变化"
 		}
 		return domain.RunNotStarted, "私聊未启动，请核对执行环境、账号和 Bot 设置"
 	}
@@ -296,7 +302,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
 			if t.State == domain.RunSucceeded && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
-					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
+					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough, BotRosterJSON: p.roster.encode()}
 			}
 			session.Sandboxed = j.chat.Session.Sandboxed
 			if err := tx.SaveDirectSession(t.ChatID, j.chat.Session, session); err != nil {

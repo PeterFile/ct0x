@@ -295,6 +295,40 @@ func TestBotRosterCroppedSession(t *testing.T) {
 	}
 }
 
+func TestBotRosterSkipsOmittedChannelPeer(t *testing.T) {
+	f := newRosterChat(t, "member")
+	task := openSubarea(t, f.fixture, "复审条目", f.owner.ID)
+	nextRun(t, f.p)
+	waitFor(t, func() bool {
+		state, err := f.s.Task(f.ctx, f.scope, task.ID)
+		return err == nil && state.Status == domain.TaskCompleted
+	})
+	f.joinReferenceBot(t, f.peer.ID)
+	f.changeBeforeLaunch(t, "")
+	msg := f.message(t, domain.MessageInput{SubareaID: task.ID, Content: "最近进展如何", RecipientMemberIDs: []domain.ID{f.owner.ID}}, key("follow")).Message
+	waitFor(t, func() bool {
+		page, err := f.s.AgentRuns(f.ctx, f.scope, f.owner.ID, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range page.Items {
+			if run.Trigger != nil && run.Trigger.ID == msg.ID {
+				if run.State == domain.RunNotStarted {
+					t.Fatalf("不含频道名册的首轮被拦截，原因 %s", run.Reason)
+				}
+				return run.State == domain.RunSucceeded
+			}
+		}
+		return false
+	})
+	req := nextRun(t, f.p)
+	peer, err := f.s.Bot(f.ctx, f.peer.ID)
+	if err != nil || peer.PublicRole != "" || req.NativeSessionID != "" || strings.Contains(req.Prompt, f.peer.Name) ||
+		strings.Contains(req.Prompt, f.peer.PublicRole) || strings.Contains(req.Prompt, "workspace_bots") {
+		t.Fatal("普通成员子区首轮带入了未获准的同事资料，或没有发生撤回")
+	}
+}
+
 func TestBotRosterSkipsDelegatedRun(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)

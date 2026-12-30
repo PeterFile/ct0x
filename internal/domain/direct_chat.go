@@ -76,12 +76,13 @@ type DirectChat struct {
 }
 
 type DirectSession struct {
-	ID         ID
-	Generation int64
-	Revision   string
-	NativeID   string
-	Delivered  int64
-	Sandboxed  bool `json:",omitempty"`
+	ID            ID
+	Generation    int64
+	Revision      string
+	NativeID      string
+	Delivered     int64
+	Sandboxed     bool   `json:",omitempty"`
+	BotRosterJSON string `json:",omitempty"`
 }
 
 type DirectMessageInput struct {

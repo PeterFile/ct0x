@@ -217,6 +217,7 @@ type Reader interface {
 	Bot(ID) (Bot, error)
 	PrimaryBot() (Bot, error)
 	BotRoster(ID, string) ([]BotRosterEntry, error)
+	BotRosterByID(ID, []ID) ([]BotRosterEntry, error)
 	ChannelBotPeers(Scope, ID) ([]ChannelBotPeer, error)
 	BotWorkLog(ID, BotWorkQuery) (Page[BotWorkEntry], error)
 	ActiveBotMembers(Scope, ID) ([]Member, error)
@@ -449,6 +450,7 @@ type Transaction interface {
 	RecordDeadLetterAction(DeadLetter, DeadLetterState, []ID, time.Time) error
 	RequeueDeadLetter(Wakeup, time.Time) error
 	SaveSession(Session) error
+	RecordSessionBotRoster(ID, string) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
 	RetryExecutorSwitch(TaskExecutorSwitch, ID, Attempt) error

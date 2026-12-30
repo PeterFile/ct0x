@@ -24,6 +24,9 @@ type deliveredContext struct {
 	AssignmentID domain.ID            `json:"assignment_id,omitempty"`
 	Sources      []contextpack.Source `json:"sources"`
 	WorkInputIDs []domain.ID          `json:"work_input_ids,omitempty"`
+
+	workspaceBots []domain.BotRosterEntry
+	teammates     map[domain.ID]bool
 }
 
 func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevision int64, assignment domain.ID) (deliveredContext, error) {
@@ -33,13 +36,24 @@ func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevisio
 		return deliveredContext{}, nil
 	}
 	var sent struct {
-		History    []contextpack.HistoryMessage `json:"history"`
-		Pending    []domain.Message             `json:"pending"`
-		Retained   []domain.Message             `json:"retained"`
-		WorkInputs []contextpack.WorkInput      `json:"work_inputs"`
+		Teammates     []contextpack.Teammate       `json:"teammates"`
+		TaskBoard     []contextpack.TaskCard       `json:"task_board"`
+		WorkspaceBots []domain.BotRosterEntry      `json:"workspace_bots"`
+		History       []contextpack.HistoryMessage `json:"history"`
+		Pending       []domain.Message             `json:"pending"`
+		Retained      []domain.Message             `json:"retained"`
+		WorkInputs    []contextpack.WorkInput      `json:"work_inputs"`
 	}
 	if err := json.Unmarshal(raw, &sent); err != nil {
 		return deliveredContext{}, err
+	}
+	out.workspaceBots = sent.WorkspaceBots
+	out.teammates = make(map[domain.ID]bool)
+	for _, task := range sent.TaskBoard {
+		sent.Teammates = append(sent.Teammates, task.Team...)
+	}
+	for _, member := range sent.Teammates {
+		out.teammates[member.ID] = true
 	}
 	parts := [][]domain.Message{sent.Pending}
 	if taskID == "" {
