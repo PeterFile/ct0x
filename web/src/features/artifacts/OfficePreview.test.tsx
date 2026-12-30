@@ -20,7 +20,7 @@ function word(text: string) {
   });
 }
 
-function slides(titles: string[]) {
+function slides(titles: string[], content = "") {
   const parts: Record<string, string> = {};
   const ids = titles.map((_, i) => titles.length - i);
   parts["ppt/presentation.xml"] = `<presentation xmlns:r="${rel}"><sldIdLst>
@@ -32,7 +32,7 @@ function slides(titles: string[]) {
     const i = ids[at];
     parts[`ppt/slides/slide${i}.xml`] = `<sld><spTree><sp><cNvPr id="1" name="标题"/>
       <xfrm><off x="0" y="0"/><ext cx="4200000" cy="460000"/></xfrm>
-      <p><r><t>${name}</t></r></p></sp></spTree></sld>`;
+      <p><r><t>${name}</t></r></p></sp>${content}</spTree></sld>`;
     parts[`ppt/slides/_rels/slide${i}.xml.rels`] = `<Relationships><Relationship Id="notes" Target="../notesSlides/n${i}.xml"/></Relationships>`;
     parts[`ppt/notesSlides/n${i}.xml`] = `<notes><sp><ph type="body"/><p><r><t>${name}的备注</t></r></p></sp>
       <sp><ph type="sldNum"/><p><r><t>不计入备注</t></r></p></sp></notes>`;
@@ -80,7 +80,9 @@ describe("审阅 Word 和演示文稿", () => {
   it("Word 选区按唯一原文重定位，重复或删去时不附到其他位置", async () => {
     const text = "<p><r><t>退款订单</t></r><r><t>单独列示。</t></r></p>";
     const { source } = fixtures({ "1": word(text), "2": word("<p><r><t>插入</t></r></p>" + text),
-      "3": word(text + text), "4": word("") });
+      "3": word(text + text), "4": word(""),
+      "5": word("<p><r><t>退款订单</t></r></p><p><r><t>单独列示。</t></r></p>"),
+      "6": word("<tbl><tr><tc><p><r><t>退款订单</t></r></p></tc><tc><p><r><t>单独列示。</t></r></p></tc></tr></tbl>") });
     const annotate = vi.fn(), location = vi.fn();
     const view = render(<OfficePreview {...source(1)} onAnnotate={annotate} />);
     const range = document.createRange();
@@ -93,12 +95,55 @@ describe("审阅 Word 和演示文稿", () => {
     fireEvent.click(screen.getByRole("button", { name: "批注选文" }));
     const anchor: Anchor = annotate.mock.calls[0][0];
     expect(anchor.quote).toBe("订单单独列示");
-    for (const v of [2, 3, 4]) {
+    for (const v of [2, 3, 4, 5, 6]) {
       location.mockClear();
       view.rerender(<OfficePreview {...source(v)} onAnnotate={annotate} onLocation={location}
         focus={{ id: "n", version_id: "1", anchor }} />);
       await waitFor(() => expect(location).toHaveBeenCalledWith(v === 2 ? "located" : "uncertain"));
       expect(Array.from(view.container.querySelectorAll("mark")).map(m => m.textContent).join("")).toBe(v === 2 ? anchor.quote : "");
+    }
+  });
+
+  it("幻灯片表格按单元格显示文字，整表批注不落到同文的普通形状", async () => {
+    const table = `<graphicFrame><cNvPr id="2" name="城市表"/><graphic><graphicData>
+      <a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tr>
+        <a:tc><a:txBody><a:p><a:r><a:t>上海</a:t></a:r></a:p></a:txBody></a:tc>
+        <a:tc><a:txBody><a:p><a:r><a:t>120</a:t></a:r></a:p></a:txBody></a:tc>
+      </a:tr></a:tbl></graphicData></graphic></graphicFrame>`;
+    const { source } = fixtures({ "1": slides(["概况"], table), "2": slides(["上海120"]) });
+    const annotate = vi.fn(), location = vi.fn();
+    const view = render(<OfficePreview {...source(1, "report.pptx")} onAnnotate={annotate} />);
+    const cells = within(await screen.findByRole("table")).getAllByRole("cell");
+    expect(cells.map(c => c.textContent)).toEqual(["上海", "120"]);
+    fireEvent.click(screen.getByRole("button", { name: "选择元素" }));
+    fireEvent.click(cells[0]);
+    const anchor: Anchor = annotate.mock.calls[0][0];
+    expect(anchor).toMatchObject({ kind: "element", quote: "上海120", page: 1 });
+    view.rerender(<OfficePreview {...source(2, "report.pptx")} onAnnotate={annotate}
+      focus={{ id: "n", version_id: "1", anchor }} onLocation={location} />);
+    await waitFor(() => expect(location).toHaveBeenCalledWith("uncertain"));
+  });
+
+  it("跨正文和演讲者备注的选文只在原版高亮", async () => {
+    const shape = "<sp><cNvPr id=\"2\"/><p><r><t>概况概况的备注</t></r></p></sp>";
+    const { source } = fixtures({ "1": slides(["概况"]), "2": slides(["新标题"], shape) });
+    const annotate = vi.fn(), location = vi.fn();
+    const view = render(<OfficePreview {...source(1, "report.pptx")} onAnnotate={annotate} />);
+    const range = document.createRange();
+    range.setStart((await screen.findByText("概况")).firstChild!, 0);
+    range.setEnd(screen.getByText("概况的备注").firstChild!, 5);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByRole("button", { name: "批注选文" }));
+    const anchor: Anchor = annotate.mock.calls[0][0];
+    expect(anchor.quote).toBe("概况概况的备注");
+    for (const v of [1, 2]) {
+      view.rerender(<OfficePreview {...source(v, "report.pptx")} onAnnotate={annotate}
+        focus={{ id: "n", version_id: "1", anchor }} onLocation={location} />);
+      await waitFor(() => expect(location).toHaveBeenCalledWith(v === 1 ? "original" : "uncertain"));
+      expect(Array.from(view.container.querySelectorAll("mark")).map(m => m.textContent).join("")).toBe(v === 1 ? anchor.quote : "");
     }
   });
 

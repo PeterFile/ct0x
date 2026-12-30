@@ -47,6 +47,20 @@ export function selectionAnchor(area: HTMLElement, page: number, label: string):
 
 type Location = { page: number; anchor: Anchor };
 
+function containingBlock(blocks: OfficeBlock[], start: number, end: number) {
+  let offset = 0;
+  for (const block of blocks) {
+    if (offset + block.text.length <= start) {
+      offset += block.text.length;
+      continue;
+    }
+    for (const paragraph of block.rows?.flat(2) ?? block.paragraphs) {
+      offset += paragraph.runs.reduce((length, run) => length + run.text.length, 0);
+      if (offset > start) return offset >= end ? block : undefined;
+    }
+  }
+}
+
 export function locateOffice(doc: OfficeDocument, anchor: Anchor, original: boolean): Location | undefined {
   if (original && anchor.page && doc.pages[anchor.page - 1]) return { page: anchor.page, anchor };
   if (anchor.kind === "region" || anchor.kind === "file") return;
@@ -68,13 +82,16 @@ export function locateOffice(doc: OfficeDocument, anchor: Anchor, original: bool
       if (start < 0) continue;
       if (hit || text.includes(quote, start + 1)) return;
       const end = start + quote.length;
+      const block = containingBlock(blocks, start, end);
+      if (!block || (block.id === "notes") !== (anchor.target === "notes")) return;
       if (quote.trim().length < 4 && (!anchor.before && !anchor.after ||
           !text.slice(0, start).endsWith(anchor.before ?? "") || !text.slice(end).startsWith(anchor.after ?? ""))) return;
-      hit = { page: pageNumber, anchor: { ...anchor, start, end } };
+      hit = { page: pageNumber, anchor: { ...anchor, target: block.id, start, end } };
     } else {
       for (const block of blocks) {
         if (block.text !== quote) continue;
-        if (hit || block.paragraphs.some(p => p.runs.some(r => r.image))) return;
+        if (hit || block.paragraphs.length !== 1 || block.paragraphs[0].runs.some(r => r.image) ||
+            (block.id === "notes") !== (anchor.target === "notes")) return;
         hit = { page: pageNumber, anchor: { ...anchor, target: block.id } };
       }
     }

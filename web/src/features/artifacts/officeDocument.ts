@@ -187,7 +187,10 @@ function readBlock(node: Element, links: Map<string, string>, index: number, wor
   const desc = first(node, "cNvPr");
   const table = node.localName === "tbl" ? node : first(node, "tbl");
   const parse = (p: Element) => paragraph(p, links, word?.ordinal || 1, slides, word?.styles);
-  const rows = table ? children(table, "tr").map(row => children(row, "tc").map(cell => children(cell, "p").map(parse))) : undefined;
+  const rows = table ? children(table, "tr").map(row => children(row, "tc").map(cell => {
+    const body = slides ? first(cell, "txBody") : cell;
+    return body ? children(body, "p").map(parse) : [];
+  })) : undefined;
   if (rows && rows.some(row => row.length > 256)) throw new Error(complex);
   const paragraphs = table ? [] : node.localName === "p" || node.localName === "pic" ? [parse(node)] : all(node, "p").map(parse);
   const items = rows?.flat(2) ?? paragraphs;
