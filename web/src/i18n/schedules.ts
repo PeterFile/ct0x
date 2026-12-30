@@ -104,6 +104,7 @@ export const t = translator({
   "选择私聊": "Select a direct chat",
   "原私聊暂不可用": "Original direct chat unavailable",
   "不关联项目": "No linked project",
+  "新建": "New",
   "新建计划": "New schedule",
   "编辑计划": "Edit schedule",
   "修改结果尚未确认": "Changes pending confirmation",

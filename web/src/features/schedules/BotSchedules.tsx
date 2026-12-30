@@ -72,7 +72,7 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
   return <section className="direct-plans" aria-label={t("定时工作")}>
     <div className="direct-plans-title">
       <h3>{t("定时工作")}</h3>
-      <Button type="button" variant="icon" disabled={locked} aria-label={t("新建计划")} data-tip={t("新建计划")}
+      <Button type="button" variant="icon" disabled={locked} aria-label={t("新建计划")} data-tip={t("新建")}
         aria-haspopup="dialog" onClick={event => setEdit({ trigger: event.currentTarget })}><Icon name="plus" size={16} /></Button>
     </div>
     <Data data={items} label={t("定时工作")} loading={loading} error={error} retry={refresh} skeleton="rows" empty={t("暂无定时工作")}>

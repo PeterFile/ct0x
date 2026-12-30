@@ -57,6 +57,11 @@ async page => {
       return { index, offset: rows[index].getBoundingClientRect().top - top };
     });
   };
+  const hoverTip = async (control, name) => {
+    await control.hover();
+    await by(page, "tooltip", name).waitFor();
+    await page.mouse.move(0, 0);
+  };
   const focus = async control => {
     if (!await control.evaluate(node => node === document.activeElement)) throw Error("键盘焦点错误");
   };
@@ -66,11 +71,13 @@ async page => {
   await feed.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await atBottom("展开前");
   await button("回到最新消息").waitFor({ state: "hidden" });
+  await hoverTip(trigger, "侧栏");
   await trigger.press("Enter");
   await row(review).filter({ hasText: "Asia/Tokyo" }).waitFor();
   await row("整理旧记录").filter({ hasText: "已暂停" }).waitFor();
   await row("频道简报").waitFor();
   await atBottom("展开后");
+  await hoverTip(button("新建计划", plans), "新建");
   const width = (await panel.boundingBox()).width;
   if (Math.abs(width - 331.2) > 1 || await panel.getByText("Computer").count()) throw Error("侧栏比例或页签错误");
   await capture("details-1440", toggle(review));
@@ -249,6 +256,7 @@ async page => {
   const english = by(page, "complementary", "Bot details");
   await by(english, "tab", "Library").waitFor();
   await by(english, "switch", updated).waitFor();
+  await hoverTip(button("New schedule", english), "New");
   await capture("english-1440", by(english, "tab", "Details"));
   if (errors.length) throw Error(errors.join("；"));
   return "bot-panel-e2e passed " + JSON.stringify({ width, before, after, opened, runs: 1 });

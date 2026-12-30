@@ -1218,7 +1218,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {scopeArchived && <Badge size="sm">{t("已归档")}</Badge>}
       </div>}
       {direct && <Button type="button" className="direct-panel-toggle" variant="icon" hidden={botPanel}
-        aria-label={t("Bot 侧栏")} data-tip={t("Bot 详情")} aria-expanded={botPanel} aria-controls="channel-context"
+        aria-label={t("Bot 侧栏")} data-tip={t("侧栏")} aria-expanded={botPanel} aria-controls="channel-context"
         onClick={() => { setPanel("direct"); setPane("chat"); }}><Icon name="panelRight" size={17} /></Button>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label={t("频道工具")}>
