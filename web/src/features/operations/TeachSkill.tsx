@@ -15,7 +15,6 @@ import { SkillDetail } from "./library";
 import { SkillEditor } from "./SkillForms";
 import { useSkillDraft } from "./skill-draft";
 import { id, useRead, type PanelContext, type Write } from "./shared";
-import "./teach-skill.css";
 
 type Props = {
   task: TaskDetails;
