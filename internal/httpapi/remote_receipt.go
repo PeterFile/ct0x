@@ -8,13 +8,17 @@ import (
 )
 
 func remoteReceipt[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, project func(R) V) Route {
+	return remoteReceiptFor(s, method, path, target, func(_ request, r R) V { return project(r) })
+}
+
+func remoteReceiptFor[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, project func(request, R) V) Route {
 	const suffix = "/receipt"
 	lookup := func(q request, body B, m domain.Mutation) (V, error) {
 		var out V
 		if m.Key == "" {
 			return out, domain.Invalid
 		}
-		if !remoteInputAllowed(q.scope, body) {
+		if !remoteInputAllowed(q, body) {
 			return out, domain.Forbidden
 		}
 		raw, err := s.ReadReceipt(q.ctx, target(q, body), m)
@@ -25,7 +29,7 @@ func remoteReceipt[B, R, V any](s domain.Service, method, path string, target fu
 		if json.Unmarshal(raw, &result) != nil {
 			return out, domain.Internal
 		}
-		return project(result), nil
+		return project(q, result), nil
 	}
 	return Route{http.MethodPost, path + suffix, changeHandler(method, suffix, "", http.StatusOK, lookup)}
 }
@@ -41,10 +45,10 @@ func remoteReceiptRoutes(s domain.Service) []Route {
 		remoteReceipt(s, http.MethodPut, "/api/v1/conversations/pin", func(_ request, body domain.ConversationPin) domain.ReceiptQuery {
 			return domain.ReceiptQuery{Operation: "set_conversation_pin", Scope: domain.Scope{ProjectID: body.ProjectID, ChannelID: body.ChannelID}, TargetID: body.DirectChatID}
 		}, func(pin domain.ConversationPin) domain.ConversationPin { return pin }),
-		remoteReceipt(s, http.MethodPost, "/api/v1/bots/{bot}/primary-chat", receiptTarget[struct{}]("open_primary_chat", "bot"), visibleChat),
-		remoteReceipt(s, http.MethodPost, directChatsPath+"/branches", func(_ request, body domain.BranchInput) domain.ReceiptQuery {
+		remoteReceiptFor(s, http.MethodPost, "/api/v1/bots/{bot}/primary-chat", receiptTarget[remotePrimaryInput]("open_primary_chat", "bot"), visibleBotChat),
+		remoteReceiptFor(s, http.MethodPost, directChatsPath+"/branches", func(_ request, body remoteBranchInput) domain.ReceiptQuery {
 			return domain.ReceiptQuery{Operation: "create_chat_branch", Source: body.Source}
-		}, visibleChat),
+		}, visibleBotChat),
 		remoteReceipt(s, http.MethodPost, directChatPath+"/read", receiptTarget[domain.DirectReadInput]("read_direct_chat", "chat"), visibleChat),
 		remoteReceipt(s, http.MethodPost, directChatPath+"/messages", receiptTarget[domain.DirectMessageInput]("send_direct_message", "chat"), visibleResult),
 		remoteReceipt(s, http.MethodPost, messagesPath, receiptTarget[domain.MessageInput]("send_message", ""), visibleResult),

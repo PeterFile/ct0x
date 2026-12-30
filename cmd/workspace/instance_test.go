@@ -311,3 +311,80 @@ func TestRemoteSettingsStartDisabled(t *testing.T) {
 	}
 	instance.stop(t, false)
 }
+
+func TestTeamWorkspaceStartup(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AW_PROVIDER_ADAPTERS", "")
+	root, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--team-workspace"},
+		{"--team-workspace", "--data-dir", filepath.Join(root, "agent-workspace")},
+	} {
+		if _, err := parseConfig(args, io.Discard); err == nil {
+			t.Fatal("未指定专用目录却进入团队模式")
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "team")
+	const flag = "--team-workspace"
+	const listen = "127.0.0.1:0"
+	reject := func(dir, reason string, args ...string) {
+		t.Helper()
+		child := launchInstance(t, dir, listen, args...)
+		select {
+		case <-child.done:
+			if child.err == nil || !strings.Contains(child.stderr.String(), reason) {
+				t.Fatalf("启动未按预期被拒绝，期望 %q，得到 %v %s", reason, child.err, &child.stderr)
+			}
+		case <-child.ready:
+			t.Fatal("意外允许切换工作区身份")
+		case <-time.After(10 * time.Second):
+			t.Fatal("启动没有及时返回")
+		}
+	}
+	busy := t.TempDir()
+	if err := os.Mkdir(filepath.Join(busy, "remote"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	reject(busy, "空目录", flag)
+	if _, err := os.Stat(filepath.Join(busy, "workspace.db")); !os.IsNotExist(err) {
+		t.Fatal("向非空目录写入了团队数据库")
+	}
+	open := func(dir string, args ...string) string {
+		t.Helper()
+		child := launchInstance(t, dir, listen, args...)
+		client := &http.Client{Timeout: 3 * time.Second}
+		res, err := client.Get(child.url(t) + "/api/v1/workspace")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var workspace struct {
+			Name       string `json:"name"`
+			TeamHostID string `json:"team_host_id"`
+		}
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&workspace) != nil ||
+			(len(args) > 0) != (workspace.Name == "团队工作区" && workspace.TeamHostID != "") {
+			t.Fatal("主机没有正确公开工作区身份")
+		}
+		child.stop(t, false)
+		return workspace.TeamHostID
+	}
+	host := open(dir, flag)
+	reject(dir, "--team-workspace")
+	if open(dir, flag) != host || open(t.TempDir(), flag) == host {
+		t.Fatal("重启后主机身份变化，或多个工作区复用了同一个主机身份")
+	}
+	personal := t.TempDir()
+	if open(personal) != "" {
+		t.Fatal("默认启动不应共享个人 Bot")
+	}
+	reject(personal, "个人工作区", flag)
+	if open(personal) != "" {
+		t.Fatal("拒绝转换后原个人工作区被修改")
+	}
+}

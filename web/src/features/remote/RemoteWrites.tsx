@@ -1,15 +1,17 @@
 import { t } from "../../i18n/remote";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { checkRemoteWrite, subscribeJournal, unconfirmedWrites } from "../../api/client";
+import { branchesPath } from "../../api/directChats";
 import { Button } from "../../ui/Button";
 import { clearSentDraft } from "../chat/draft";
 
-export function RemoteWrites({ online }: { online: boolean }) {
+export function RemoteWrites({ online, teamHostID }: { online: boolean; teamHostID?: string }) {
   const count = useSyncExternalStore(subscribeJournal, () => unconfirmedWrites().length);
   const [retry, setRetry] = useState(0);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
+    setChecking(false);
     if (!online) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -18,6 +20,8 @@ export function RemoteWrites({ online }: { online: boolean }) {
     function check() {
       for (const write of unconfirmedWrites()) {
         if (checked.has(write.key)) continue;
+        if ((write.path === branchesPath || write.path.endsWith("/primary-chat")) &&
+          (write.body as { team_host_id?: string } | undefined)?.team_host_id !== teamHostID) continue;
         checked.add(write.key);
         running++;
         setChecking(true);
@@ -33,7 +37,7 @@ export function RemoteWrites({ online }: { online: boolean }) {
     const unsubscribe = subscribeJournal(check);
     check();
     return () => { unsubscribe(); controller.abort(); };
-  }, [online, retry]);
+  }, [online, retry, teamHostID]);
 
   if (!count) return null;
   return <div className="client-writes">

@@ -11,8 +11,6 @@ import (
 	"syscall"
 )
 
-const instanceLockName = "workspace.lock"
-
 type instanceLock struct{ file *os.File }
 
 // This is coordination among cooperating local instances, not authentication or

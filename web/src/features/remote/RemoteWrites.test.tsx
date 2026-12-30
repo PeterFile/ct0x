@@ -186,3 +186,28 @@ it("实时连接未断时也在写失败后自动查一次，不抢在仍发送�
   await waitFor(() => expect(pendingWrites()).toEqual([]));
   expect(host.mock.calls.map(([url]) => url)).toEqual([message.path, message.path + "/receipt"]);
 });
+
+it("团队主会话丢响应后只向原主机查原键，身份或 Bot 不符时保留原请求", async () => {
+  const write = { path: "/api/v1/bots/assistant/primary-chat", method: "POST", key: "original", body: { team_host_id: "team-a" } } as const;
+  const chat = { id: "main", bot_id: "assistant", team_host_id: "team-a" };
+  host.mockRejectedValueOnce(new Error("断线"))
+    .mockResolvedValueOnce(Response.json({ ...chat, team_host_id: "team-b" }))
+    .mockResolvedValueOnce(Response.json({ ...chat, bot_id: "other" }))
+    .mockResolvedValueOnce(Response.json(chat));
+  await expect(request(write.path, write)).rejects.toThrow(/结果未知/);
+  const view = render(<RemoteWrites online teamHostID="team-b" />);
+  expect(host).toHaveBeenCalledTimes(1);
+  expect(pendingWrites()).toEqual([write]);
+  view.rerender(<RemoteWrites online teamHostID="team-a" />);
+  for (const calls of [2, 3]) {
+    await waitFor(() => expect(host).toHaveBeenCalledTimes(calls));
+    const retry = await screen.findByRole("button", { name: "核对结果" });
+    expect(pendingWrites()).toEqual([write]);
+    fireEvent.click(retry);
+  }
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([write.path, ...Array(3).fill(write.path + "/receipt")]);
+  expect(host).toHaveBeenLastCalledWith(write.path + "/receipt", expect.objectContaining({
+    method: "POST", body: JSON.stringify(write.body), headers: expect.objectContaining({ "Idempotency-Key": write.key }),
+  }));
+});

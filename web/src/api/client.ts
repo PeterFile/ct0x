@@ -357,7 +357,9 @@ function checkApplyReceipt(write: Write, result: unknown) {
 function checkConversationReceipt(write: Write, result: unknown) {
   if (write.method === "POST" && /^\/api\/v1\/bots\/[^/]+\/primary-chat$/.test(write.path)) {
     const chat = result as DirectChat | undefined;
-    if (!chat?.id || chat.branch || !chat.bot_id || write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
+    const host = (write.body as { team_host_id?: string } | undefined)?.team_host_id;
+    if (!validId(chat?.id) || chat.branch || !chat.bot_id || chat.team_host_id !== host ||
+        write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
       throw new ApiError(0, { code: "unavailable", message: "主会话回执与原请求不符，请在「写入待确认」核对。" });
     }
   }

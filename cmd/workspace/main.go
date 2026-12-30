@@ -26,6 +26,27 @@ import (
 	"agentworkspace/web"
 )
 
+const instanceLockName = "workspace.lock"
+
+func checkTeamDirectory(dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, "workspace.db")); !os.IsNotExist(err) {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("检查团队数据目录失败：%w", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != instanceLockName {
+			return errors.New("新团队工作区需要独立的空目录，请更换 --data-dir")
+		}
+	}
+	return nil
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:], os.Stdout)
@@ -47,6 +68,11 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("启动已取消：%w", err)
 	}
+	if cfg.teamWorkspace {
+		if err := checkTeamDirectory(cfg.dataDir); err != nil {
+			return err
+		}
+	}
 	providerDir := filepath.Join(cfg.dataDir, "providers")
 	adapter, err := provider.NewProductionRegistry(cfg.providerPaths, providerDir, os.Getenv("AW_PROVIDER_ADAPTERS"))
 	if err != nil {
@@ -60,7 +86,14 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	db, err := store.OpenWithOptions(filepath.Join(cfg.dataDir, "workspace.db"), store.OpenOptions{SyncMode: cfg.sqliteSync})
+	if cfg.teamWorkspace {
+		if err := checkTeamDirectory(cfg.dataDir); err != nil {
+			return err
+		}
+	}
+	db, err := store.OpenWithOptions(filepath.Join(cfg.dataDir, "workspace.db"), store.OpenOptions{
+		SyncMode: cfg.sqliteSync, TeamWorkspace: cfg.teamWorkspace,
+	})
 	if err != nil {
 		return fmt.Errorf("打开工作区数据库失败：%w", err)
 	}
@@ -131,6 +164,11 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	}
 	if _, err := fmt.Fprintf(output, "本地 HTTP 进程已启动： %s\n", baseURL); err != nil {
 		return fmt.Errorf("输出启动信息失败：%w", err)
+	}
+	if cfg.teamWorkspace {
+		if _, err := fmt.Fprintln(output, "团队专用主机：获准设备将按授权共享整个工作区，包括全部 Bot 和私聊记录。请使用独立的系统账号和服务商凭据。"); err != nil {
+			return fmt.Errorf("输出共享范围失败：%w", err)
+		}
 	}
 	return serve(ctx, server, listener)
 }

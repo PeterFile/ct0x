@@ -334,7 +334,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
-  const workspaceName = workspace.data?.id === "workspace-default" && workspace.data.name === "默认工作空间"
+  const workspaceName = workspace.data?.team_host_id ? t("团队工作区") : workspace.data?.id === "workspace-default" && workspace.data.name === "默认工作空间"
     ? t("默认工作空间") : workspace.data?.name;
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const settingsPanel = panel === "members";
@@ -1166,7 +1166,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
         updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "general" ? <GeneralSettings /> :
-      page === "remote" ? <RemoteAccess /> :
+      page === "remote" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}
