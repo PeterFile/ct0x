@@ -199,6 +199,17 @@
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
+.message.member-notice[data-bot-group] {
+  grid-template-columns: minmax(0, 1fr);
+  text-align: center;
+}
+.message.member-notice[data-bot-group] > .message-body,
+.message.member-notice[data-bot-group] > .message-actions {
+  grid-column: 1;
+}
+.message.member-notice[data-bot-group] .member-notice-text {
+  white-space: normal;
+}
 .message.member-notice > .member-notice-mark {
   grid-area: 2 / 1;
   justify-self: center;
@@ -676,6 +687,9 @@ button.message-decision:hover:not(:disabled) {
   }
   .message.member-notice > .message-body > .member-notice-text {
     padding-inline-end: 44px;
+  }
+  .message.member-notice[data-bot-group] > .message-body > .member-notice-text {
+    padding-inline-start: 44px;
   }
   .message.member-notice > .message-actions:not(:has([role=status], [role=alert])) {
     grid-row: 2;

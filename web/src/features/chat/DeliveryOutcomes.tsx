@@ -1,6 +1,7 @@
 import { t } from "../../i18n/chat";
 import type { RecipientDeliveryOutcome } from "../../api/types";
 import type { RecipientNames } from "./mentions";
+import { BotLink } from "./BotLink";
 
 const deliveryLabels = {
   delivered: "已投递",
@@ -27,7 +28,9 @@ export function DeliveryOutcomes({ outcomes, names }: { outcomes: RecipientDeliv
     {outcomes.map(({ recipient_member_id, status, reason }) => {
       const label = deliveryLabels[status] || "投递结果待核对";
       return <li key={recipient_member_id}>
-        {names.get(recipient_member_id)?.recipient || t("成员 {0}", recipient_member_id)} {t(label)}
+        <BotLink memberId={recipient_member_id}>
+          {names.get(recipient_member_id)?.recipient || t("成员 {0}", recipient_member_id)}
+        </BotLink> {t(label)}
         {reason && reason !== label && <span> · {reason}</span>}
       </li>;
     })}

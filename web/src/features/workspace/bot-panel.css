@@ -1,0 +1,138 @@
+.ws-shell[data-context=direct] .ws-main { --detail-width: clamp(322px, 23vw, 390px); }
+.ws-shell[data-context=direct] .im-context {
+  background: var(--color-panel);
+  scrollbar-gutter: auto;
+}
+.im-chat-header[data-direct] .direct-panel-toggle { margin-inline-start: auto; }
+.direct-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-small);
+  line-height: var(--leading-chat);
+}
+.direct-panel > header {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 42px var(--space-4) 0;
+}
+.direct-panel > header > button {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  width: 34px;
+  height: 34px;
+  border: var(--border-rule);
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+}
+.direct-panel > header h2 {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-heading);
+  font-size: var(--text-title);
+}
+.direct-panel[data-unavailable] .direct-panel-tabs { display: none; }
+.direct-panel-tabs { min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+.direct-panel .ui-tabs-strip { margin-inline: var(--space-1); }
+.direct-panel .ui-tabs-strip [role=tablist] { margin-inline: auto; background: transparent; }
+.direct-panel [role=tabpanel] {
+  padding: var(--space-1) var(--space-4) var(--space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: var(--text-small);
+}
+.direct-panel > :is(.direct-role, [role=status], .read-skeleton) { padding-inline: var(--space-4); }
+.direct-panel :is(.direct-role h3, .direct-plans-title h3, .direct-library h4) {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+}
+.direct-role p, .direct-library-text p {
+  white-space: pre-wrap;
+  user-select: text;
+  margin-top: var(--space-1);
+}
+.direct-role p { max-height: 9em; overflow: auto; }
+.direct-plans { margin-top: var(--space-4); container-type: inline-size; }
+.direct-plans-title, .direct-plan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.direct-plans > article + article, .direct-library > details + details { border-top: var(--border-rule); }
+.direct-plan > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border: 0;
+  border-radius: var(--radius-control);
+  text-align: start;
+  white-space: normal;
+  background: transparent;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-normal);
+  line-height: 1.5;
+}
+.direct-plan > button:is(:hover, :focus-visible, [aria-expanded=true]),
+.direct-library > details > summary:is(:hover, :focus-visible) { background: var(--color-hover); }
+.direct-plan strong {
+  color: var(--color-heading);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+}
+.direct-plan em { color: var(--color-warning); font-style: normal; }
+.direct-plans [data-state=auto_paused] em { color: var(--color-danger); }
+.direct-plan time { font-variant-numeric: tabular-nums; }
+.direct-plans .schedule-detail { font-size: var(--text-compact); }
+.direct-library > details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+}
+.direct-library > details > summary > svg { color: var(--color-secondary); }
+.direct-library > details > summary > .ui-accordion-chevron { margin-inline-start: auto; }
+.direct-library > details > div > div {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-2) var(--space-2) var(--space-4);
+}
+.direct-library .skill-body { overflow: auto; white-space: pre-wrap; }
+.ui-dialog.direct-plan-editor { width: min(610px, calc(100vw - 24px)); }
+@media (width < 44rem), (height < 32rem) {
+  .direct-panel { gap: var(--space-2); }
+  .direct-panel > header {
+    flex-direction: row;
+    gap: var(--space-1);
+    padding: var(--space-2) 56px 0 var(--space-3);
+  }
+  .direct-panel > header > button, .direct-plans-title > button { width: 44px; height: 44px; }
+  .direct-panel > header .avatar-art { flex: none; width: 52px; height: 52px; }
+  .direct-panel > header h2 { font-size: var(--text-body); }
+  .direct-plan { padding-inline-end: var(--space-1); }
+  .direct-plan > button { min-height: 48px; }
+  .direct-plan [role=switch] { position: relative; }
+  .direct-plan [role=switch]::before { content: ""; position: absolute; inset: -12px -4px; }
+  .direct-plan-editor .ui-dialog-body { padding: var(--space-3); }
+}

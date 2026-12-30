@@ -712,15 +712,30 @@ it("实时回复不渲染垂直引导线，头像与名称及图形管理员标�
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
 
+  const startedAt = header.querySelector("time")!.dateTime;
   const closedRun = { ...active.get("t1")!, closed: true };
   view.rerender(<MemberWork value={work}>
-    <LiveActivity {...props} activity={new Map([["t1", closedRun]])} />
+    <LiveActivity {...props} activity={new Map([["t1", closedRun]])} administratorId="m1" />
   </MemberWork>);
   const closedArticle = screen.getByRole("article");
   expect(closedArticle.querySelector(".message-rail")).toBeNull();
-  const closedArt = closedArticle.querySelector("header .message-heading > .avatar-art")!;
+  const closedHeader = closedArticle.querySelector("header")!;
+  expect(closedHeader.lastElementChild?.tagName).toBe("TIME");
+  expect(closedHeader.querySelector("time")).toHaveAttribute("datetime", startedAt);
+  const closedHeading = within(closedHeader.querySelector<HTMLElement>(".message-heading")!);
+  const sender = closedHeading.getByRole("button");
+  expect(sender).toHaveAccessibleName("查看成员 导出开发");
+  expect(sender).toHaveTextContent(/^导出开发$/);
+  expect(sender.querySelector("strong")).toHaveAttribute("data-member-tint", "gray");
+  expect(closedHeading.getByRole("img", { name: "管理员" })).toBeVisible();
+  const closedArt = sender.querySelector(".live-sender > .avatar-art")!;
   expect(closedArt).toHaveAttribute("width", "32");
   expect(closedArt).toHaveAttribute("height", "32");
+  fireEvent.click(sender);
+  const profile = screen.getByRole("menu", { name: "导出开发" });
+  fireEvent.keyDown(profile, { key: "Escape" });
+  expect(sender).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 
   const css = readFileSync(resolve(import.meta.dirname, "live.css"), "utf8");
   expect(css).toContain("grid-template-columns: minmax(0, 1fr);");

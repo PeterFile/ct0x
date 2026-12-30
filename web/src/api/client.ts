@@ -252,8 +252,9 @@ function checkQuickChannelReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || write.path !== quickChannelsPath) return;
   const input = write.body as QuickChannelInput;
   const channel = result as Channel | undefined;
-  if (!validId(channel?.id) || !validId(channel?.project_id) || channel.name !== "新频道" ||
-      !input || input.project_id && input.project_id !== channel.project_id) {
+  const name = input?.bot_group ? input.group_name?.trim() || "新群聊" : "新频道";
+  if (!validId(channel?.id) || !validId(channel?.project_id) || channel.name !== name ||
+      !input || !!channel.bot_group !== !!input.bot_group || input.project_id && input.project_id !== channel.project_id) {
     throw new ApiError(0, { code: "unavailable", message: "新建会话回执与原请求不符，请在「写入待确认」核对。" });
   }
 }

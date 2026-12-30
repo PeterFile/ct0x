@@ -7,6 +7,7 @@ import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { publicTool } from "../../api/liveActivity";
 import { Avatar } from "../../Avatar";
+import { BotLink } from "./BotLink";
 import { Toast } from "../../ui/Toast";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
@@ -130,7 +131,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
         {data.text && <StreamingMessage key={`${path}:${data.turn_id}`} active={state === "running" && !!data.turn_id && !waiting && !error}
           content={data.text} path={path} onPreview={onPreview} />}
         <div className="direct-step">
-          <Avatar id={chat.bot_id} size={40} mood={mood} />
+          <BotLink botId={chat.bot_id} plain><Avatar id={chat.bot_id} size={40} mood={mood} /></BotLink>
           <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : step || (phase && phases[phase]) || t(statuses[state])}</small>
         </div>
         {data.reason && <p role="alert" className="live-reason">{data.reason}</p>}

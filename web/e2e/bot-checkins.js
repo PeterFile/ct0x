@@ -58,11 +58,15 @@ async page => {
   await button("查看 小满 的资料", card).click();
   await role.fill("准备放弃的第一份草稿");
   await notice.click();
-  await button("查看原问题", dialog).click();
+  const check = "**/api/v1/bots/*/check-ins";
+  const [before] = await Promise.all([page.waitForResponse(check), button("查看原问题", dialog).click()]);
+  const prior = await before.json();
+  const original = prior.items.filter(item => item.kind === "direct");
+  if (!before.ok() || before.request().method() !== "GET" || !prior.bot_id ||
+      original.length !== 1 || !original[0].id || original[0].version !== 1) throw Error("没有核对原 Bot 的待答记录");
   await button("放弃修改", profile).waitFor();
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const check = "**/api/v1/bots/*/check-ins";
   await page.route(check, async route => {
     const response = await route.fetch();
     await gate;
@@ -80,7 +84,9 @@ async page => {
     const late = await done;
     if (late.status() !== 200 || late.request().method() !== "GET" || await late.finished()) throw Error("延迟核对未成功返回");
     const value = await late.json();
-    if (!value.bot_id || value.items.filter(item => item.kind === "direct" && item.version === 1).length !== 1) {
+    const active = value.items.filter(item => item.kind === "direct");
+    if (value.bot_id !== prior.bot_id || active.length !== 1 ||
+        active[0].id !== original[0].id || active[0].version !== original[0].version) {
       throw Error("未收到仍然存在的同一条待答记录");
     }
   }
@@ -89,6 +95,16 @@ async page => {
   await button("返回 Bot 列表", profile).click();
   await button("放弃修改", profile).click();
   await card.waitFor();
+  await button("查看 小满 的资料", card).click();
+  await role.fill("确认离开前的第三份草稿");
+  await notice.click();
+  await button("查看原问题", dialog).click();
+  await button("放弃修改", profile).click();
+  await page.getByRole("region", { name: "消息时间线" }).getByText(privateText, { exact: false }).first().waitFor();
+  if (await card.count() || await composer.inputValue()) throw Error("离开资料后打开了错误的会话");
+  await button("小满", rail).click();
+  await card.waitFor();
+  if (await composer.inputValue() !== draft) throw Error("从资料定位后主会话草稿丢失");
   await notice.click();
   await dismiss("知道了", "welcome");
   await dialog.getByText("私聊待答", { exact: true }).waitFor();
