@@ -23,9 +23,12 @@ const (
 	maxMaxActive         = 8
 )
 
+var errDefaultTeamDirectory = errors.New("团队工作区不能使用默认个人数据目录")
+
 type config struct {
 	listen        string
 	dataDir       string
+	teamWorkspace bool
 	webDir        string
 	devOrigin     string
 	maxActive     int
@@ -44,6 +47,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		fmt.Fprintf(output, "用法：workspace [选项]\n"+
 			"  --listen 地址       回环 IP 与端口（默认 %s，显式指定时可用端口 0）\n"+
 			"  --data-dir 路径     数据目录（默认用户配置目录下的 agent-workspace）\n"+
+			"  --team-workspace   团队专用主机（需显式指定独立 --data-dir，首次使用空目录，重启时保留此选项）\n"+
 			"  --web-dir 路径      网页构建目录（默认使用内嵌构建（若已打包））\n"+
 			"  --dev-origin 来源   单个 HTTP 回环开发来源，须含非零端口（默认禁用）\n"+
 			"  --max-active 数量   最大并发执行数（默认 %d，范围 %d..%d）\n"+
@@ -56,6 +60,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	var syncRaw string
 	flags.StringVar(&cfg.listen, "listen", defaultListenAddress, "监听地址")
 	flags.StringVar(&cfg.dataDir, "data-dir", "", "数据目录")
+	flags.BoolVar(&cfg.teamWorkspace, "team-workspace", false, "团队专用工作区")
 	flags.StringVar(&cfg.webDir, "web-dir", "", "网页构建目录")
 	flags.IntVar(&cfg.maxActive, "max-active", defaultMaxActive, "最大并发执行数")
 	flags.StringVar(&syncRaw, "sqlite-sync", string(store.SyncFull), "SQLite 同步模式")
@@ -118,6 +123,9 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		cfg.webDir = filepath.Clean(cfg.webDir)
 	}
 
+	if cfg.teamWorkspace && !set["data-dir"] {
+		return cfg, errors.New("团队工作区必须通过 --data-dir 指定独立的数据目录")
+	}
 	if !set["data-dir"] {
 		root, err := os.UserConfigDir()
 		if err != nil {
@@ -131,6 +139,11 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	cfg.dataDir, err = filepath.Abs(cfg.dataDir)
 	if err != nil {
 		return cfg, fmt.Errorf("解析数据目录失败：%w", err)
+	}
+	if cfg.teamWorkspace {
+		if root, err := os.UserConfigDir(); err == nil && cfg.dataDir == filepath.Join(root, "agent-workspace") {
+			return cfg, errDefaultTeamDirectory
+		}
 	}
 	return cfg, nil
 }

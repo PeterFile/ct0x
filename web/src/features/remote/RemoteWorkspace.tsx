@@ -6,6 +6,7 @@ import { directChatsPath, directPath } from "../../api/directChats";
 import { eventRevision, useEvents } from "../../api/events";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { BotConversation, ConversationIndex, DirectChat, InboxChannel, Project } from "../../api/types";
+import { Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -46,23 +47,32 @@ export type RemoteRow = { path: string; title: string; detail: string; pinned: b
   { chat: DirectChat; scope?: never } | { chat?: never; scope: { project_id: string; channel_id: string } }
 );
 
-function BotPicker({ bots, online, open, close }: {
+function BotPicker({ title, bots, online, open, close }: {
+  title: string;
   bots: BotConversation[]; online: boolean; open: (path: string) => void; close: () => void;
 }) {
   const dialog = useDialogExit(close);
   const [busy, setBusy] = useState("");
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [failure, setFailure] = useState("");
   async function choose(bot: BotConversation) {
     if (busy || !online || bot.primary_unavailable) return;
     const path = api + "/bots/" + encodeURIComponent(bot.id) + "/primary-chat";
-    if (!bot.primary_chat_id && pendingWrites().some(write => write.path === path)) {
+    if ((bot.team_host_id || !bot.primary_chat_id) && pendingWrites().some(write => write.path === path)) {
       setFailure(t("主会话写入待确认，请先核对结果。"));
       return;
     }
     setBusy(bot.id);
     setFailure("");
     try {
-      const id = bot.primary_chat_id || (await request<DirectChat>(path, { method: "POST", body: {} })).id;
+      const existing = !bot.team_host_id && bot.primary_chat_id;
+      const body = bot.team_host_id ? { team_host_id: bot.team_host_id } : {};
+      const id = existing || (await request<DirectChat>(path, { method: "POST", body })).id;
+      if (!active.current) return;
       dialog.onDismiss();
       open(directPath(id));
     } catch (error) {
@@ -71,18 +81,21 @@ function BotPicker({ bots, online, open, close }: {
       setBusy("");
     }
   }
-  return <Dialog {...dialog} title={t("打开 Bot 私聊")} icon={<Icon name="bots" size={18} />} busy={!!busy}>
+  return <Dialog {...dialog} title={title} icon={<Icon name="bots" size={18} />} busy={!!busy}>
     {!bots.length && <EmptyState compact title={t("暂无 Bot")} description={t("请先在主机上添加 Bot。")} />}
     {bots.map(bot => <Button key={bot.id} variant="link" className="client-row" disabled={!online || !!busy || bot.primary_unavailable}
       onClick={() => void choose(bot)}>
-      <Icon name="thread" size={16} /><span>{bot.name}{bot.primary_unavailable && <small>{t("主会话暂不可用")}</small>}</span>
+      {bot.team_host_id ? <Portrait appearance={storedAppearance(bot.id, bot.avatar)} seed={bot.id} size={28} />
+        : <Icon name="thread" size={16} />}
+      <span>{bot.name}{bot.primary_unavailable && <small>{t("主会话暂不可用")}</small>}</span>
       <Icon name="chevronRight" size={16} />
     </Button>)}
     {failure && <p role="alert">{failure}</p>}
   </Dialog>;
 }
 
-export function RemoteWorkspace({ renderHost, onHosts, verify }: {
+export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspended }: {
+  teamHostID?: string; suspended?: boolean;
   renderHost: (offline: boolean) => ReactNode; onHosts: () => void; verify: () => void;
 }) {
   useIconTips();
@@ -90,7 +103,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
   const [selection, select] = useState("");
   const events = useEvents(extractChannelScope(selection));
   const { status, changes } = events;
-  const online = status === "live";
+  const pickerTitle = teamHostID ? t("选择团队 Bot") : t("打开 Bot 私聊");
   const [revision, refresh] = useReducer(n => n + 1, 0);
   const subscribed = changes.reset > 0;
   const projectRevision = eventRevision(changes, "project");
@@ -99,9 +112,13 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
   const index = useQuery<ConversationIndex>(subscribed ? api + "/conversations" : "", Math.max(channelRevision, directRevision) + revision);
   const projects = useCatalog<ProjectSummary>(subscribed ? api + "/projects" : "", projectRevision + revision);
   const chats = useCatalog<DirectChat>(subscribed ? directChatsPath : "", directRevision + revision);
-  const data = useMemo(() => index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
-    [index.data, projects.data, chats.data, locale]);
-  const error = index.error || projects.error || chats.error;
+  const mismatch = index.data && (index.data.team_host_id !== teamHostID ||
+    index.data.bots?.some(bot => bot.team_host_id !== teamHostID));
+  const error = mismatch ? t("Bot 目录与当前主机不符，请重新连接。") : index.error || projects.error || chats.error;
+  const blocked = !!mismatch || !!teamHostID && (status !== "live" || !!suspended || !!error);
+  const online = status === "live" && !blocked;
+  const data = useMemo(() => !blocked && index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
+    [blocked, index.data, projects.data, chats.data, locale]);
   useEffect(() => {
     if (status === "offline" && !document.hidden) verify();
   }, [status, verify]);
@@ -109,6 +126,12 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
   const summary = useMemo(() => summarizeInbox(inbox.data), [inbox.data]);
   const [writes, setWrites] = useState(pendingWrites);
   const [picker, setPicker] = useState(false);
+  useEffect(() => {
+    if (blocked) {
+      setPicker(false);
+      select("");
+    }
+  }, [blocked]);
   const uploads = useChatUploads();
   const current = data?.rows.find(row => row.path === selection);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -120,18 +143,21 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
 
   const notice = status === "offline" ? t("连接中断，正在重连。当前内容可能已过期。") : error || inbox.error;
   return <main className="client-workspace client-active" data-selected={!!current}>
-    <RemoteWrites online={online} />
+    <RemoteWrites online={online} teamHostID={teamHostID} />
     <aside>
       <header>
         <h1>{t("会话")}</h1>
-        <Button variant="icon" aria-label={t("打开 Bot 私聊")} data-tip={t("开私聊")} disabled={!data || !online} onClick={() => setPicker(true)}>
+        {!teamHostID && <Button variant="icon" aria-label={pickerTitle} data-tip={t("开私聊")} disabled={!data || !online} onClick={() => setPicker(true)}>
           <Icon name="plus" size={16} />
-        </Button>
+        </Button>}
         {!current && <RemoteActions changes={changes} online={online} onSelect={select} />}
         <Button variant="link" onClick={onHosts}>{t("切换主机")}</Button>
       </header>
       {renderHost(status === "offline")}
       <nav aria-label={t("会话")}>
+        {teamHostID && <Button variant="link" className="client-row client-directory" disabled={!data || !online} onClick={() => setPicker(true)}>
+          <Icon name="bots" size={16} /><span>{pickerTitle}</span><Icon name="chevronRight" size={16} />
+        </Button>}
         {notice && data && <p role="status">{notice}</p>}
         {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: t("重试"), onClick: refresh }} />
           : !data ? <p role="status">{notice || t("正在读取会话…")}</p> : !data.rows.length ? <EmptyState compact title={t("暂无会话")} />
@@ -155,7 +181,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
         select("");
         requestAnimationFrame(() => trigger.current?.focus());
       }} /> : <div className="client-center"><EmptyState title={t("选择会话查看消息")} /></div>}
-    {picker && <BotPicker bots={data?.bots ?? []} online={online} close={() => setPicker(false)}
+    {picker && !blocked && <BotPicker title={pickerTitle} bots={data?.bots ?? []} online={online} close={() => setPicker(false)}
       open={path => { select(path); refresh(); }} />}
   </main>;
 }

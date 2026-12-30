@@ -359,7 +359,9 @@ function checkApplyReceipt(write: Write, result: unknown) {
 function checkConversationReceipt(write: Write, result: unknown) {
   if (write.method === "POST" && /^\/api\/v1\/bots\/[^/]+\/primary-chat$/.test(write.path)) {
     const chat = result as DirectChat | undefined;
-    if (!chat?.id || chat.branch || !chat.bot_id || write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
+    const host = (write.body as { team_host_id?: string } | undefined)?.team_host_id;
+    if (!validId(chat?.id) || chat.branch || !chat.bot_id || chat.team_host_id !== host ||
+        write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
       throw new ApiError(0, { code: "unavailable", message: "主会话回执与原请求不符，请在「写入待确认」核对。" });
     }
   }
@@ -695,13 +697,15 @@ function remoteCommand({ method, path }: Write) {
     /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/(messages|tasks|tasks\/[\w-]+\/(attempts|pause|resume|cancel))$/.test(path));
 }
 
-export async function checkRemoteWrite(write: Write, signal: AbortSignal) {
+export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHostID?: string) {
   const { body, key } = write;
   const path = write.path.split("?", 1)[0];
   const original = { ...write, path };
   const supported = isClient ? remoteCommand(original) : isTerminalWrite(write);
   if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
+  if ((path === branchesPath || path.endsWith("/primary-chat")) &&
+      (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
   const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));
   if (!unchanged()) return;
   const value = await fetchJSON(path + "/receipt" + write.path.slice(path.length), { method: "POST", key, body, signal });
