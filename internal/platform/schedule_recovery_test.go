@@ -156,8 +156,8 @@ func TestScheduleRestartSupersedesOnlyUndispatchedSlot(t *testing.T) {
 		name   string
 		offset time.Duration
 	}{
-		{"另一计划先到期", 30 * time.Second},
-		{"原计划先到期", 90 * time.Second},
+		{"另一计划先到期", 150 * time.Second},
+		{"原计划先到期", 450 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -167,14 +167,14 @@ func TestScheduleRestartSupersedesOnlyUndispatchedSlot(t *testing.T) {
 				first := time.Now().UTC().Add(time.Second)
 				otherAt := first.Add(tc.offset)
 				target := domain.ScheduleTarget{Kind: "memory", BotID: bot, AllowDuplicateRemoval: true}
-				p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1, At: &first})
+				p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5, At: &first})
 				target.BotID = f.documentBot(t, "另一计划")
 				other := f.schedule(t, target, domain.ScheduleRule{Kind: "once", At: &otherAt})
 				time.Sleep(time.Second)
 				old := domain.ScheduleRun{ID: "interrupted", ScheduleID: p.ID, Version: p.Version, Trigger: "scheduled",
 					State: domain.ScheduleRunning, StartedAt: first, ScheduledAt: first}
 				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-					next := first.Add(time.Minute)
+					next := first.Add(5 * time.Minute)
 					p.LastSlot, p.NextAt = &first, &next
 					if err := tx.UpdateSchedule(p); err != nil {
 						return err
@@ -183,7 +183,7 @@ func TestScheduleRestartSupersedesOnlyUndispatchedSlot(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(5 * time.Minute)
+				time.Sleep(25 * time.Minute)
 				f = restartDirectFixture(t, f)
 				synctest.Wait()
 				runs, err := f.s.ScheduleRuns(f.ctx, p.ID, domain.PageQuery{})
@@ -191,7 +191,7 @@ func TestScheduleRestartSupersedesOnlyUndispatchedSlot(t *testing.T) {
 					t.Fatal(runs, err)
 				}
 				latest, skipped := runs.Items[0], runs.Items[1]
-				if latest.State != domain.ScheduleSucceeded || !latest.ScheduledAt.Equal(first.Add(5*time.Minute)) || latest.RemovedCount != 1 || latest.Missed != 4 ||
+				if latest.State != domain.ScheduleSucceeded || !latest.ScheduledAt.Equal(first.Add(25*time.Minute)) || latest.RemovedCount != 1 || latest.Missed != 4 ||
 					skipped.ID != old.ID || skipped.State != domain.ScheduleSkipped || skipped.FinishedAt == nil || skipped.RemovedCount != 0 {
 					t.Fatalf("补跑未只执行最近一次 %+v", runs)
 				}

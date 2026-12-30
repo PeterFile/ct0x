@@ -96,6 +96,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 
 function isPrivateWrite(path: string, method?: string) {
   if (method === "POST" && path === schedulesPath) return true;
+  if (method === "PUT" && /^\/api\/v1\/schedules\/[^/]+$/.test(path)) return true;
   if (method === "PUT" && /^\/api\/v1\/projects\/[^/]+\/repositories\/[^/]+\/setup\/trust$/.test(path)) return true;
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
     method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/(actions|promotions)$/.test(path);

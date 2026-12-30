@@ -12,6 +12,7 @@ async page => {
   const field = name => settings(page).getByLabel(name, { exact: true });
   const select = name => by(settings(page), "combobox", name);
   const row = name => by(settings(page), "article", name);
+  const original = "周报初稿";
   const existing = "核对每周报表";
   const fresh = "每月读书清单";
   const memory = "复核完全重复的记忆";
@@ -21,7 +22,7 @@ async page => {
     client.on("pageerror", error => errors.push(error.message));
     client.on("request", request => {
       const path = new URL(request.url()).pathname;
-      if (request.method() !== "POST") return;
+      if (request.method() !== "POST" && request.method() !== "PUT") return;
       if ((path.startsWith(base) || path.startsWith("/api/v1/schedule-failures")) && !request.headers()["idempotency-key"]) {
         errors.push("计划请求缺少幂等键");
       }
@@ -49,9 +50,9 @@ async page => {
     await client.screenshot({ path: stage + "-" + width + ".png", animations: "disabled" });
     if (issue) throw Error(stage + " " + width + " " + issue);
   };
-  const send = async (path, control) => {
+  const send = async (path, control, method = "POST") => {
     const [response] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === path),
+      page.waitForResponse(r => r.request().method() === method && new URL(r.url()).pathname === path),
       control.click(),
     ]);
     if (!response.ok()) throw Error("操作失败 " + response.status());
@@ -110,7 +111,7 @@ async page => {
   await button("查看计划", failuresPanel).click();
   await button("立即执行", row(unavailable)).waitFor();
 
-  await begin(existing, "direct_chat");
+  await begin(original, "direct_chat");
   await select("已有私聊").selectOption({ label: "周报讨论" });
   await field("私聊消息").fill("核对海棠周报");
   await select("重复方式").selectOption("weekly");
@@ -122,12 +123,31 @@ async page => {
   }
   await settings(page).getByText(/预计执行时间/).waitFor();
   for (const width of [1440, 1200, 900, 390, 1440]) await capture(page, "weekly", button("创建计划"), width);
+  const triggers = settings(page).getByText("事件触发器", { exact: true });
+  await triggers.click();
+  const preview = by(settings(page), "region", "事件触发器");
+  await preview.getByText(/尚未接入/).waitFor();
+  for (const width of [390, 1200]) await capture(page, "triggers", triggers, width);
+  await triggers.click();
   await field("私聊消息").press("Escape");
   if (!await button("继续编辑").evaluate(node => document.activeElement === node)) throw Error("退出确认未聚焦继续编辑");
   await button("继续编辑").click();
   if (await field("私聊消息").inputValue() !== "核对海棠周报") throw Error("放弃退出后草稿丢失");
-  const existingPath = await create(existing);
-  const paused = await send(existingPath + "/actions", button("暂停", row(existing)));
+  const existingPath = await create(original);
+  const paused = await send(existingPath + "/actions", button("暂停", row(original)));
+  await button("编辑计划", row(original)).click();
+  if (!await select("执行 Bot").isDisabled() || !await select("已有私聊").isDisabled() ||
+      await field("私聊消息").inputValue() !== "核对海棠周报") throw Error("未保留原私聊的范围和消息");
+  await field("计划名称").fill(existing);
+  await field("私聊消息").fill("核对海棠周报，补充本月趋势");
+  await field("时区").fill("Asia/Shanghai");
+  for (const width of [390, 1440]) await capture(page, "edit", button("保存修改"), width);
+  const edited = await send(existingPath, button("保存修改"), "PUT");
+  if (edited.version !== paused.version + 1 || edited.state !== "paused" || edited.next_at ||
+      edited.rule.timezone !== "Asia/Shanghai" || edited.target.direct_chat_id !== paused.target.direct_chat_id ||
+      edited.target.content !== "核对海棠周报，补充本月趋势") throw Error("编辑改变了目标或意外恢复了原计划");
+  const mine = await page.evaluate(async id => (await (await fetch("/api/v1/bots/" + id + "/schedules?limit=50")).json()).items, edited.target.bot_id);
+  if (mine.length !== 1 || mine[0].id !== edited.id || mine[0].title !== existing) throw Error("Bot 计划没有同步修改");
   const resumed = await send(existingPath + "/actions", button("恢复", row(existing)));
   if (paused.state !== "paused" || paused.next_at || resumed.state !== "active" || !resumed.next_at) throw Error("暂停或恢复未生效");
   const reply = await execute(existing, existingPath);
@@ -164,7 +184,9 @@ async page => {
   await row(memory).getByText("移出 1 条完全重复的记忆").waitFor();
   for (const width of [1440, 1200, 900, 390, 1440]) await capture(page, "history", button("管理记忆", row(memory)), width);
   await button("管理记忆", row(memory)).click();
-  const entries = by(settings(page), "region", "记忆条目");
+  const home = by(page, "region", "Bot 工作区");
+  await by(home, "tab", "记忆").waitFor();
+  const entries = by(home, "region", "记忆条目");
   await by(entries, "article", "记忆 2").filter({ hasText: "上季度的旧排班。" }).filter({ hasText: "已过期" }).waitFor();
   await button("撤销上次操作", entries).click();
   await button("确认撤销", entries).click();

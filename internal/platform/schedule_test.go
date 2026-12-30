@@ -321,16 +321,16 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		f := newDirectFixture(t, true, nil)
 		bot := f.documentBot(t, "周期检查")
 		target := domain.ScheduleTarget{Kind: "memory", BotID: bot, AllowDuplicateRemoval: true}
-		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1})
+		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5})
 		synctest.Wait()
 		if err := f.s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(5*time.Minute + time.Second)
+		time.Sleep(25*time.Minute + time.Second)
 		f = restartDirectFixture(t, f)
 		synctest.Wait()
 		run := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded)
-		if run.Missed != 4 || !run.ScheduledAt.Equal(p.NextAt.Add(4*time.Minute)) {
+		if run.Missed != 4 || !run.ScheduledAt.Equal(p.NextAt.Add(20*time.Minute)) {
 			t.Fatal(run)
 		}
 		f = restartDirectFixture(t, f)
@@ -340,7 +340,7 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 1; i <= 3; i++ {
-			time.Sleep(time.Minute)
+			time.Sleep(5 * time.Minute)
 			synctest.Wait()
 			state, err := f.s.Schedule(f.ctx, p.ID)
 			if err != nil || state.ConsecutiveFailures != i {
@@ -358,7 +358,7 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		if _, err := f.s.RunSchedule(f.ctx, p.ID, p.Version, key("before-resume")); !errors.Is(err, domain.Conflict) {
 			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Minute)
+		time.Sleep(10 * time.Minute)
 		synctest.Wait()
 		f.waitSchedule(t, p.ID, 5, domain.ScheduleFailed)
 		server := libraryAPI(t, f)
@@ -385,7 +385,7 @@ func TestScheduleCatchupAndAutomaticFailure(t *testing.T) {
 		if err != nil || resumed.ConsecutiveFailures != 0 || resumed.NextAt == nil || !resumed.NextAt.After(time.Now()) {
 			t.Fatal(resumed, err)
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(5 * time.Minute)
 		synctest.Wait()
 		if done := f.waitSchedule(t, p.ID, 6, domain.ScheduleSucceeded); done.RemovedCount != 1 {
 			t.Fatal(done)

@@ -50,7 +50,7 @@ function mount(handle: (path: string, init: RequestInit, params: URLSearchParams
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const { pathname, searchParams } = new URL(url, "http://localhost");
     if (pathname === "/api/v1/bots") return readBots();
-    if (init.method === "POST") {
+    if (init.method === "POST" || init.method === "PUT") {
       attempts.push({ path: pathname, body: JSON.parse(String(init.body)), key: new Headers(init.headers).get("Idempotency-Key") });
     }
     return handle(pathname, init, searchParams);
@@ -270,7 +270,7 @@ it("单次与固定间隔只提交所选规则，拒绝错配的创建回执", a
   expect(attempts.at(-1)?.body).toEqual({ kind: "once", at: new Date(at).toISOString() });
   field("重复方式", "interval");
   field("间隔分钟数", "0");
-  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "1");
+  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "5");
   field("间隔分钟数", "90");
   field("首次执行时间", "");
   click("创建计划");
@@ -280,6 +280,71 @@ it("单次与固定间隔只提交所选规则，拒绝错配的创建回执", a
     rule: { kind: "interval", interval_minutes: 90 },
   });
   expect(pendingWrites()).toHaveLength(0);
+});
+
+it("事件触发器只展示接入计划，保留时间规则和待创建的消息", async () => {
+  const { attempts } = mount(path => path.endsWith("/preview") ? Response.json({ times: [stamp] }) : page([]));
+  await screen.findByText("暂无定时工作");
+  click("新建计划");
+  field("执行 Bot", "lin");
+  field("计划名称", "整理项目");
+  field("私聊消息", "核对今天的进度");
+  fireEvent.click(screen.getByText("事件触发器"));
+  const triggers = within(screen.getByRole("region", { name: "事件触发器" }));
+  expect(triggers.getByText(/未接入.*8 个触发器/)).toBeVisible();
+  expect(triggers.getByText(/Gmail.*Slack.*GitHub.*Linear/)).toBeVisible();
+  expect(triggers.getByText(/发件人.*认证/)).toBeVisible();
+  expect(triggers.getByText(/Bearer.*JSON/)).toBeVisible();
+  expect(triggers.getByText(/15 分钟.*5 个网页/)).toBeVisible();
+  expect(triggers.queryByRole("textbox")).toBeNull();
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("核对今天的进度");
+  expect(screen.getByLabelText("重复方式")).toHaveValue("daily");
+  expect(attempts.filter(item => !item.path.endsWith("/preview"))).toEqual([]);
+});
+
+it("编辑暂停中的计划锁定目标，回执不符时只重试原始版本和幂等键，不在本地写入正文", async () => {
+  const originalPlan: Schedule = { ...plan, state: "paused", next_at: undefined };
+  let saved = originalPlan;
+  let edits = 0;
+  const { attempts } = mount((path, init) => {
+    if (path.endsWith("/preview")) return Response.json({ times: [stamp] });
+    if (init.method === "GET") return page(path === base ? [saved] : []);
+    if (init.method !== "PUT") return failure("不能创建新计划");
+    const input = JSON.parse(String(init.body));
+    saved = { ...originalPlan, version: 2, title: input.title, rule: input.rule,
+      target: { kind: "direct_chat", bot_id: "lin", direct_chat_id: "weekly", content: input.content } };
+    if (++edits === 1) return Response.json({ ...saved, target: { ...saved.target, bot_id: "xia" } });
+    return Response.json(saved);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  click("编辑计划");
+  expect(screen.getByLabelText("计划名称")).toHaveValue(plan.title);
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("核对星河项目的每列总数");
+  expect(screen.getByLabelText("重复方式")).toHaveValue("monthly");
+  expect(screen.getByLabelText("时区")).toHaveValue("Asia/Shanghai");
+  expect(screen.getByLabelText("执行 Bot")).toBeDisabled();
+  expect(screen.getByLabelText("已有私聊")).toBeDisabled();
+  expect(screen.getByLabelText("执行内容")).toBeDisabled();
+  field("计划名称", "每日复核");
+  field("私聊消息", "调整后的私密消息");
+  field("重复方式", "daily");
+  click("保存修改");
+  await findButton("重新核对提交");
+  expect(screen.getByLabelText("私聊消息")).toBeDisabled();
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes") ?? "").not.toContain("调整后的私密消息");
+  click("重新核对提交");
+  expect(await findButton("每日复核")).toHaveAttribute("aria-expanded", "true");
+  await waitFor(() => expect(button("恢复")).toBeEnabled());
+  const changes = attempts.filter(item => item.path === base + "/" + plan.id);
+  expect(changes).toHaveLength(2);
+  expect(changes[0]).toEqual(changes[1]);
+  expect(changes[0].key).toBeTruthy();
+  expect(changes[0].body).toEqual({
+    title: "每日复核", version: 1, content: "调整后的私密消息",
+    rule: { kind: "daily", time: "12:00", timezone: "Asia/Shanghai" },
+  });
 });
 
 it("手动执行遇到丢失回执，阻止重新发起，待确认列表沿用原键", async () => {
@@ -784,5 +849,35 @@ it("频道创建回执逐项核对权限，计划结果只允许匹配的子区�
   expect(scheduleSource(fresh, delivered)).toBeUndefined();
   expect(scheduleSource(fresh, { ...delivered, channel_result: { ...result, task_id: "fresh" } })).toEqual({
     ...scope, subarea_id: "fresh", message_id: "sent",
+  });
+});
+
+it("绑定 Bot 的频道收件人适用同一间隔，修改只提交消息和规则", async () => {
+  let saved = { ...channelPlan, executor_bot_id: "lin" };
+  const { attempts } = mount((path, init) => {
+    if (path === base) return page([saved]);
+    if (path.endsWith("/members")) return page([member, { ...reviewer, bot_id: "lin" }]);
+    if (init.method === "PUT") {
+      const input = JSON.parse(String(init.body));
+      saved = { ...saved, rule: input.rule, version: 2, target: { ...scope, kind: "channel", member_id: reviewer.id, content: input.content } };
+      return Response.json(saved);
+    }
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  click("编辑计划");
+  await screen.findByText(/只发送给「白露」/);
+  expect(screen.getByLabelText("执行项目")).toBeDisabled();
+  expect(screen.getByLabelText("收件人")).toBeDisabled();
+  expect(screen.getByLabelText("频道消息")).toHaveValue("核查总数");
+  field("重复方式", "interval");
+  field("间隔分钟数", "1");
+  expect(screen.getByLabelText("间隔分钟数")).toHaveAttribute("aria-valuenow", "5");
+  field("频道消息", "复核本月汇总");
+  click("保存修改");
+  await screen.findByText("最近 20 条");
+  expect(attempts.find(item => item.path === base + "/" + plan.id)?.body).toEqual({
+    title: plan.title, version: 1, content: "复核本月汇总", rule: { kind: "interval", interval_minutes: 5 },
   });
 });

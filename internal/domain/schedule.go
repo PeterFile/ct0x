@@ -35,6 +35,14 @@ type ScheduleInput struct {
 	Target ScheduleTarget `json:"target"`
 }
 
+type ScheduleEdit struct {
+	Version               int64        `json:"version"`
+	Title                 string       `json:"title"`
+	Content               string       `json:"content,omitempty"`
+	Rule                  ScheduleRule `json:"rule"`
+	AllowDuplicateRemoval bool         `json:"allow_duplicate_removal,omitempty"`
+}
+
 type ScheduleState string
 
 const (
@@ -49,6 +57,7 @@ type Schedule struct {
 	LastSlot *time.Time `json:"-"`
 	ScheduleInput
 	ID                  ID            `json:"id"`
+	ExecutorBotID       ID            `json:"executor_bot_id,omitempty"`
 	Version             int64         `json:"version"`
 	State               ScheduleState `json:"state"`
 	NextAt              *time.Time    `json:"next_at,omitempty"`
@@ -128,6 +137,8 @@ type ScheduleFailure struct {
 type ScheduleService interface {
 	PreviewSchedule(context.Context, ScheduleRule) (SchedulePreview, error)
 	CreateSchedule(context.Context, ScheduleInput, Mutation) (Schedule, error)
+	EditSchedule(context.Context, ID, ScheduleEdit, Mutation) (Schedule, error)
+	BotSchedules(context.Context, ID, PageQuery) (Page[Schedule], error)
 	Schedules(context.Context, PageQuery) (Page[Schedule], error)
 	Schedule(context.Context, ID) (Schedule, error)
 	ChangeSchedule(context.Context, ID, ScheduleAction, Mutation) (Schedule, error)
@@ -139,8 +150,10 @@ type ScheduleService interface {
 
 type ScheduleReader interface {
 	Schedules(PageQuery) (Page[Schedule], error)
+	BotSchedules(ID, PageQuery) (Page[Schedule], error)
+	BotScheduleCount(ID) (int, error)
 	Schedule(ID) (Schedule, error)
-	ScheduleRuns(ID, PageQuery) (Page[ScheduleRun], error)
+	ScheduleRuns(Schedule, PageQuery) (Page[ScheduleRun], error)
 	ScheduleRun(ID) (ScheduleRun, error)
 	ScheduledDirectTurn(ID) (ScheduleRun, error)
 	RunningScheduledInspections() ([]ScheduleRun, error)
@@ -152,6 +165,7 @@ type ScheduleReader interface {
 
 type ScheduleTransaction interface {
 	InsertSchedule(Schedule) error
+	EditSchedule(Schedule) error
 	UpdateSchedule(Schedule) error
 	InsertScheduleRun(ScheduleRun, string) error
 	CoalesceScheduledInspection(ScheduleRun, string) error

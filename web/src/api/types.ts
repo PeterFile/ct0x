@@ -1490,9 +1490,11 @@ export type REST = {
   "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/schedules": Paged<import("./schedules").Schedule>;
+  "GET /api/v1/bots/{bot}/schedules": Paged<import("./schedules").Schedule>;
   "POST /api/v1/schedules/preview": Command<import("./schedules").ScheduleRule, { times: Timestamp[] }>;
   "POST /api/v1/schedules": Command<import("./schedules").ScheduleInput, import("./schedules").Schedule>;
   "GET /api/v1/schedules/{schedule}": Response<import("./schedules").Schedule>;
+  "PUT /api/v1/schedules/{schedule}": Command<import("./schedules").ScheduleEdit, import("./schedules").Schedule>;
   "POST /api/v1/schedules/{schedule}/actions": Command<{ action: keyof typeof import("./schedules").scheduleActions; version: number }, import("./schedules").Schedule>;
   "GET /api/v1/schedules/{schedule}/runs": Paged<import("./schedules").ScheduleRun>;
   "POST /api/v1/schedules/{schedule}/runs": Command<{ version: number }, import("./schedules").ScheduleRun>;

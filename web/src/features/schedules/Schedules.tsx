@@ -133,7 +133,8 @@ export function Schedules({
   const [tab, setTab] = useState<ScheduleTab>(entry !== undefined ? "plans" : urlInitial.tab);
   const [activeId, setActiveId] = useState(typeof entry === "string" ? entry : urlInitial.scheduleId);
   const [failureState, setFailureState] = useState<FailureFilterState>(urlInitial.failureState);
-  const [editing, setEditing] = useState<boolean | InspectionGrant>(entry === undefined && urlInitial.editing);
+  const [editing, setEditing] = useState<boolean | InspectionGrant | Schedule>(entry === undefined && urlInitial.editing);
+  const editedPlan = typeof editing === "object" && "target" in editing ? editing : undefined;
   const [reportView, setReportView] = useState<InspectionReference>();
   const exit = useContext(SettingsExit);
   const plans = useCatalog<Schedule>(schedulesPath, revision);
@@ -181,7 +182,7 @@ export function Schedules({
         setEditing(next.editing);
         setActiveId(next.scheduleId);
       }
-      if (!editing || next.editing || !exit?.current) return apply();
+      if (!editing || next.editing && !editedPlan || !exit?.current) return apply();
       let deferred = false;
       let accepted = false;
       exit.current(() => {
@@ -191,12 +192,12 @@ export function Schedules({
       });
       if (!accepted) {
         deferred = true;
-        linkScheduleUrl("plans", undefined, true, failureState);
+        linkScheduleUrl("plans", editedPlan?.id, !editedPlan, failureState);
       }
     };
     window.addEventListener("popstate", sync, true);
     return () => window.removeEventListener("popstate", sync, true);
-  }, [editing, failureState, exit]);
+  }, [editing, editedPlan, failureState, exit]);
 
   useEffect(() => {
     if (editing || reportView || loading) return;
@@ -258,9 +259,10 @@ export function Schedules({
   }
 
   function closeCreate() {
-    pendingFocus.current = "create";
+    pendingFocus.current = editedPlan ? "plan" : "create";
     setEditing(false);
     linkScheduleUrl("plans", activeId, false, failureState);
+    if (editedPlan) refresh();
   }
 
   function changeTab(next: ScheduleTab) {
@@ -294,8 +296,8 @@ export function Schedules({
     window.dispatchEvent(new PopStateEvent("popstate"));
   }
 
-  if (editing) return <ScheduleEditor choices={choices} created={plan => showPlan(plan.id)}
-    initialInspection={typeof editing === "object" ? editing : undefined}
+  if (editing) return <ScheduleEditor choices={choices} created={plan => showPlan(plan.id)} plan={editedPlan}
+    initialInspection={typeof editing === "object" && !("target" in editing) ? editing : undefined}
     close={closeCreate} />;
 
   const emptyPlans = plans.data !== undefined && plans.data.length === 0 && !plans.error;
@@ -377,7 +379,7 @@ export function Schedules({
                   disabled={!!plans.error || loading} revision={revision}
                   refresh={() => { pendingFocus.current = "plan"; refresh(); }}
                   refreshTarget={() => { refresh(); refreshBots(); }}
-                  openSource={openSource} openMemory={openMemory}
+                  openSource={openSource} openMemory={openMemory} edit={() => setEditing(plan)}
                   onOpenReport={(report, trigger) => {
                     reportTrigger.current = trigger;
                     setReportView(report);
@@ -391,7 +393,7 @@ export function Schedules({
   </>;
 }
 
-function Details({ plan, bot, targetRevision, disabled, revision, refresh, refreshTarget, openSource, openMemory, onOpenReport }: {
+function Details({ plan, bot, targetRevision, disabled, revision, refresh, refreshTarget, openSource, openMemory, onOpenReport, edit }: {
   plan: Schedule;
   bot?: Bot;
   targetRevision: number;
@@ -399,6 +401,7 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   revision: number;
   refresh: () => void;
   refreshTarget: () => void;
+  edit: () => void;
   openSource: (source: BranchSource) => void;
   openMemory: (bot: Pick<Bot, "id" | "name">) => void;
   onOpenReport: (report: InspectionReference, trigger: HTMLButtonElement) => void;
@@ -412,7 +415,8 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
   const stop = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const write = useWrite(request, refresh);
-  const page = useQuery<Page<ScheduleRun>>(query(path + "/runs", { limit: 15, before: cursors.at(-1) }), revision);
+  const routine = !!(plan.executor_bot_id || plan.target.bot_id);
+  const page = useQuery<Page<ScheduleRun>>(query(path + "/runs", { limit: routine ? 20 : 15, before: cursors.at(-1) }), revision);
   const loading = !("revision" in page) || page.revision !== revision;
   const items = page.data?.items ?? [];
   const wrong = items.some(item => item.schedule_id !== plan.id || !matchesInspectionRun(plan.target, item));
@@ -485,17 +489,19 @@ function Details({ plan, bot, targetRevision, disabled, revision, refresh, refre
       </div>
     </AlertBanner> : <div className="button-row">
       {canRun && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || inProgress || !!error || loading}
-        aria-description={t("手动执行一次，不改变原计划时间")}
+        title={t("试跑会实际执行一次，不改变原计划时间")}
         onClick={() => void run()}><Icon name="resume" size={14} />{t("立即执行")}</Button>}
       {plan.state === "active" && <Button size="sm" variant="secondary" disabled={locked}
         onClick={() => void change("pause")}><Icon name="pause" size={14} />{t("暂停")}</Button>}
       {canResume && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || inProgress}
         onClick={() => void change("resume")}>{t("恢复")}</Button>}
+      {routine && plan.state !== "completed" && !inspection.blocked &&
+        <Button size="sm" variant="secondary" disabled={locked || inProgress || !!error || loading} onClick={edit}>{t("编辑计划")}</Button>}
       <Button size="sm" variant="ghost" className="schedule-stop" ref={stop} disabled={locked} onClick={() => setConfirm(plan.version)}>{t("停用")}</Button>
     </div>)}
     {unconfirmed && !write.busy && <AlertBanner size="sm" variant="warning" title={t("操作尚未确认，请先到「写入待确认」核对原请求。")} />}
     {write.feedback}
-    <h3>{t("执行历史")}</h3>
+    <h3>{t("执行历史")}{routine && <span className="schedule-history-limit">{t("最近 20 条")}</span>}</h3>
     <Data label={t("执行历史")} skeleton="rows" data={page.data && items} error={error} loading={loading} retry={refresh}
       empty={<EmptyState compact variant="no-results" announce={false} title={t("暂无执行记录")} />}>
       {!wrong && visibleRuns.map(run => {

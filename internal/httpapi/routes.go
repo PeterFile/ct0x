@@ -610,6 +610,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read("/api/v1/schedules", pageFields, func(q request) (domain.Page[domain.Schedule], error) {
 			return s.Schedules(q.ctx, q.page)
 		})),
+		localAccountRoute(read("/api/v1/bots/{bot}/schedules", pageFields, func(q request) (domain.Page[domain.Schedule], error) {
+			return s.BotSchedules(q.ctx, q.id("bot"), q.page)
+		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/schedules/preview", "", http.StatusOK, func(q request, in domain.ScheduleRule, _ domain.Mutation) (domain.SchedulePreview, error) {
 			return s.PreviewSchedule(q.ctx, in)
 		})),
@@ -618,6 +621,9 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read("/api/v1/schedules/{schedule}", "", func(q request) (domain.Schedule, error) {
 			return s.Schedule(q.ctx, q.id("schedule"))
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/schedules/{schedule}", "", http.StatusOK, func(q request, in domain.ScheduleEdit, m domain.Mutation) (domain.Schedule, error) {
+			return s.EditSchedule(q.ctx, q.id("schedule"), in, m)
 		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/schedules/{schedule}/actions", "", http.StatusOK, func(q request, in domain.ScheduleAction, m domain.Mutation) (domain.Schedule, error) {
 			return s.ChangeSchedule(q.ctx, q.id("schedule"), in, m)

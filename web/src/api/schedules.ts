@@ -6,6 +6,7 @@ import type { BranchSource } from "./types";
 export const schedulesPath = "/api/v1/schedules";
 export const failuresPath = "/api/v1/schedule-failures";
 export const schedulePath = (id: string) => schedulesPath + "/" + encodeURIComponent(id);
+export const botSchedulesPath = (id: string) => "/api/v1/bots/" + encodeURIComponent(id) + "/schedules";
 
 type Calendar = { time: string; timezone: string };
 export type ScheduleRule =
@@ -39,8 +40,10 @@ export type ScheduleChannelResult = {
 };
 
 export type ScheduleInput = { title: string; rule: ScheduleRule; target: ScheduleTarget };
+export type ScheduleEdit = { version: number; title: string; rule: ScheduleRule; content?: string; allow_duplicate_removal?: true };
 export type Schedule = ScheduleInput & {
   id: string;
+  executor_bot_id?: string;
   version: number;
   state: "active" | "paused" | "auto_paused" | "completed" | "disabled";
   next_at?: string;
@@ -116,6 +119,13 @@ export function confirmedSchedule(input: ScheduleInput, saved: Schedule) {
   if (!("channel_id" in result) || target.channel_id !== result.channel_id || target.member_id !== result.member_id) return false;
   return target.kind !== "subarea" || result.kind === "subarea" && target.task_id === result.task_id &&
     validId(result.assignment_id) && result.assignment_id === target.assignment_id;
+}
+
+export function confirmedScheduleEdit(plan: Schedule, input: ScheduleInput, saved: Schedule) {
+  if (!confirmedSchedule(input, saved) || saved.id !== plan.id || saved.version !== plan.version + 1) return false;
+  const state = plan.state === "auto_paused" && input.rule.kind === "once" ? "paused" : plan.state;
+  if (saved.state !== state || (saved.executor_bot_id ?? saved.target.bot_id) !== (plan.executor_bot_id ?? plan.target.bot_id)) return false;
+  return plan.target.kind !== "direct_chat" || saved.target.kind === "direct_chat" && saved.target.project_id === plan.target.project_id;
 }
 
 export function scheduleSource(target: ScheduleTarget, run: ScheduleRun): BranchSource | undefined {
