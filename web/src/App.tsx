@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, restoreDirectReadReceipts, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import type { BranchSource } from "./api/types";
 import type { InspectionGrant } from "./api/suggestions";
@@ -495,7 +495,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
-  useEffect(() => subscribeJournal(updateJournal), []);
+  useEffect(() => {
+    const unsubscribe = subscribeJournal(updateJournal);
+    const controller = new AbortController();
+    void restoreDirectReadReceipts(controller.signal);
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, []);
 
   function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
     const next = { projectId: project_id, subareaId: targetSubareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
