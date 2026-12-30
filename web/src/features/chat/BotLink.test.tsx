@@ -118,3 +118,32 @@ it("同一角色在频道和工作区的名称均可定位，退出后保留历�
   fireEvent.click(screen.getByRole("button", { name: "查看成员 校对" }));
   expect(screen.getByRole("menu", { name: "校对" })).toHaveTextContent("已退出");
 });
+
+it.each([
+  ["请核对", true],
+  ["请 @小圆 核对", true],
+  ["请小圆核对", false],
+] as const)("名册刷新后保留资料卡和原入口的焦点 %s", (content, directed) => {
+  const view = (role: string, id = member.id) => {
+    const current = { ...member, id, bot_id: undefined, role };
+    return <BotLinks members={[current]} onOpen={vi.fn()}>
+      <MessageContent path="/chat" content={content} recipients={directed ? [id] : undefined}
+        names={recipientNames([current])} members={new Map([[id, current]])} hoverPreviews />
+    </BotLinks>;
+  };
+  const { rerender } = render(view("初审"));
+  const trigger = screen.getByRole("button", { name: "查看成员 小圆" });
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menu", { name: "小圆 初审" })).toBeVisible();
+  rerender(view("复审"));
+  fireEvent.keyDown(screen.getByRole("menu", { name: "小圆 复审" }), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  rerender(view("复审"));
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menu", { name: "小圆 复审" })).toBeVisible();
+  rerender(view("接任", "replacement"));
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看成员 小圆" }));
+  expect(screen.getByRole("menu", { name: "小圆 接任" })).toBeVisible();
+});

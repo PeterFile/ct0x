@@ -5,8 +5,11 @@ async page => {
   const views = page.getByRole("group", { name: "会话导航" });
   await button("Bot", views).click();
   await button("林星", page.locator("#project-list")).click();
-  await page.getByRole("heading", { name: "十二月数据", exact: true }).waitFor();
-  await page.getByText("林星 · 月报项目", { exact: true }).waitFor();
+  const heading = page.getByRole("heading", { name: "十二月数据", exact: true });
+  await heading.waitFor();
+  if ((await heading.innerText()) !== "林星" || await heading.getAttribute("aria-description") !== "林星 · 月报项目") {
+    throw Error("应显示 Bot 名称，并保留关联项目说明");
+  }
   await page.screenshot({ path: "bind-1440.png", animations: "disabled" });
   await button("会话", views).click();
   const response = await page.request.get(new URL("/api/v1/direct-chats", page.url()).href);

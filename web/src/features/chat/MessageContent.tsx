@@ -1,12 +1,12 @@
 import { useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
-import { isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Root } from "hast";
 import type { Nodes } from "mdast";
 import { unified } from "unified";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -155,17 +155,61 @@ function animateStreamTail(tail: string) {
   };
 }
 
-export const MessageContent = memo(function MessageContent({
-  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
-}: {
-  streamTail?: string;
+type InlineLinks = {
   staticLinks?: boolean;
-  discussion?: boolean;
-  recipients?: readonly string[];
   names?: RecipientNames;
-  references?: readonly MessageReference[];
   members?: ReadonlyMap<string, Member>;
   tasks?: ReadonlyMap<string, Task>;
+};
+
+const InlineData = createContext<InlineLinks & {
+  showPreviews: boolean;
+  taskReferences: ReadonlyMap<string, TaskReferenceItem>;
+}>({ showPreviews: false, taskReferences: new Map() });
+
+const inlineComponents: Components = {
+  mark: function MemberMention({ node: _node, children, ...props }) {
+    const { staticLinks, members, names, showPreviews } = useContext(InlineData);
+    const memberId = (props as Record<string, unknown>)["data-member-id"];
+    const member = !staticLinks && typeof memberId === "string" ? members?.get(memberId) : undefined;
+    if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
+    const trigger = <mark {...props}><BotLink member={member}>{children}</BotLink></mark>;
+    if (!showPreviews) return trigger;
+    const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
+    return <MemberHoverCard member={member} displayName={displayName} trigger={trigger} />;
+  },
+  span: function MessageSpan({ node: _node, children, ...props }) {
+    const { staticLinks, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);
+    const data = props as Record<string, unknown>;
+    const botName = data["data-bot-name"];
+    if (!staticLinks && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
+    const memberId = data["data-recipient-id"];
+    if (!staticLinks && typeof memberId === "string") return <span {...props}>
+      <BotLink member={members?.get(memberId)}>{children}</BotLink>
+    </span>;
+    const taskId = data["data-task-id"];
+    if (!showPreviews || typeof taskId !== "string") return <span {...props}>{children}</span>;
+    const task = tasks?.get(taskId);
+    const reference = taskReferences.get(taskId);
+    if (!task && !reference) return <span {...props}>{children}</span>;
+    return (
+      <TaskHoverCard
+        task={task}
+        reference={reference}
+        names={names}
+        trigger={<span {...props} tabIndex={0}>{children}</span>}
+      />
+    );
+  },
+};
+
+export const MessageContent = memo(function MessageContent({
+  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
+}: InlineLinks & {
+  streamTail?: string;
+  discussion?: boolean;
+  recipients?: readonly string[];
+  references?: readonly MessageReference[];
   hoverPreviews?: boolean;
   content: string;
   path: string;
@@ -191,67 +235,39 @@ export const MessageContent = memo(function MessageContent({
     return [...base, ...mentionPlugin, ...taskPlugin, ...botPlugin, ...tailPlugin];
   }, [isPlan, recipients, names, taskReferences.size, references, matchName, staticLinks, streamTail]);
 
-  return <div className="chat-markdown">
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
-      urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}
-      components={{
-        a: ({ href, children, node }) => {
-          const preview = previewURL(path, href);
-          if (preview) {
-            const name = typeof children === "string" && children !== href ? children : t("附件");
-            return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
-          }
-          if (staticLinks) return <span>{children}</span>;
-          if (href?.startsWith("#")) return <a href={href}>{children}</a>;
-          if (!href) return <>{children}</>;
-          if (showPreviews && webURL(href)) return (
-            <LinkHoverCard href={href} inPlan={node?.properties.dataPlanLink === true}>{children}</LinkHoverCard>
-          );
-          return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-        },
-        mark: ({ node: _node, children, ...props }) => {
-          const memberId = (props as Record<string, unknown>)["data-member-id"];
-          const member = !staticLinks && typeof memberId === "string" ? members?.get(memberId) : undefined;
-          if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
-          const trigger = <mark {...props}><BotLink member={member}>{children}</BotLink></mark>;
-          if (!showPreviews) return trigger;
-          const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
-          return <MemberHoverCard member={member} displayName={displayName} trigger={trigger} />;
-        },
-        span: ({ node: _node, children, ...props }) => {
-          const data = props as Record<string, unknown>;
-          const botName = data["data-bot-name"];
-          if (!staticLinks && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
-          const memberId = data["data-recipient-id"];
-          if (!staticLinks && typeof memberId === "string") return <span {...props}>
-            <BotLink member={members?.get(memberId)}>{children}</BotLink>
-          </span>;
-          const taskId = data["data-task-id"];
-          if (!showPreviews || typeof taskId !== "string") return <span {...props}>{children}</span>;
-          const task = tasks?.get(taskId);
-          const reference = taskReferences.get(taskId);
-          if (!task && !reference) return <span {...props}>{children}</span>;
-          return (
-            <TaskHoverCard
-              task={task}
-              reference={reference}
-              names={names}
-              trigger={<span {...props} tabIndex={0}>{children}</span>}
-            />
-          );
-        },
-        img: ({ src, alt }) => {
-          const name = alt || t("图片");
-          const preview = previewURL(path, typeof src === "string" ? src : undefined);
-          if (preview && onPreview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
-          return <span>{name}</span>;
-        },
-        pre: CopyableCodeBlock,
-        table: MessageTable,
-      }}>
-      {content}
-    </ReactMarkdown>
-  </div>;
+  return <InlineData value={{ staticLinks, members, names, showPreviews, tasks, taskReferences }}>
+    <div className="chat-markdown">
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
+        urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}
+        components={{
+          a: ({ href, children, node }) => {
+            const preview = previewURL(path, href);
+            if (preview) {
+              const name = typeof children === "string" && children !== href ? children : t("附件");
+              return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
+            }
+            if (staticLinks) return <span>{children}</span>;
+            if (href?.startsWith("#")) return <a href={href}>{children}</a>;
+            if (!href) return <>{children}</>;
+            if (showPreviews && webURL(href)) return (
+              <LinkHoverCard href={href} inPlan={node?.properties.dataPlanLink === true}>{children}</LinkHoverCard>
+            );
+            return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+          },
+          ...inlineComponents,
+          img: ({ src, alt }) => {
+            const name = alt || t("图片");
+            const preview = previewURL(path, typeof src === "string" ? src : undefined);
+            if (preview && onPreview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
+            return <span>{name}</span>;
+          },
+          pre: CopyableCodeBlock,
+          table: MessageTable,
+        }}>
+        {content}
+      </ReactMarkdown>
+    </div>
+  </InlineData>;
 });
 
 type PreviewData = { url: string; text?: string; image: boolean; cropped: boolean };

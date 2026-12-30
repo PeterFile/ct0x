@@ -105,11 +105,13 @@ type DirectReconcileResult struct {
 }
 
 type DirectActivity struct {
-	MessageID ID       `json:"message_id,omitempty"`
-	TurnID    ID       `json:"turn_id,omitempty"`
-	State     RunState `json:"state,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
+	MessageID ID                `json:"message_id,omitempty"`
+	TurnID    ID                `json:"turn_id,omitempty"`
+	State     RunState          `json:"state,omitempty"`
+	Phase     LivePhase         `json:"phase,omitempty"`
+	Tool      *LiveToolActivity `json:"tool,omitempty"`
+	Text      string            `json:"text,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
 }
 
 const DirectQueued RunState = "queued"

@@ -1195,7 +1195,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></Button>
     </section> : null)}
     </>}
-    header={<header className="im-chat-header">
+    header={<header className="im-chat-header" data-direct={!!directId || undefined}>
       {!bot && expandSidebar}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? t("项目")}</h2>}

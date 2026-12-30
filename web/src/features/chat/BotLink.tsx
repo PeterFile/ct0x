@@ -58,7 +58,7 @@ export function BotLink({ plain, children, ...target }: LinkProps & Target) {
   if (!entry) return <>{children}</>;
   const bot = "channel_id" in entry ? entry.bot_id && index?.byID.get(entry.bot_id) : entry;
   if (!bot || !index) return "channel_id" in entry
-    ? <ChannelLink member={entry} plain={plain}>{children}</ChannelLink> : <>{children}</>;
+    ? <ChannelLink key={entry.id} member={entry} plain={plain}>{children}</ChannelLink> : <>{children}</>;
   const member = "channel_id" in entry ? index.recipients.get(entry.id) : undefined;
   const visible = typeof children === "string" ? children.replace(/^@/, "") : member?.recipient;
   const identity = member?.shared && member.name === bot.name && visible === member.recipient
