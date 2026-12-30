@@ -40,6 +40,7 @@ import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
+import { DirectTeamCard } from "./DirectTeamCard";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -1504,6 +1505,8 @@ export function Chat({
                   {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
                     <p>{notice.counts}</p>
                   </Disclosure>}
+                  {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}
+                    chat={direct.id} message={message.id} revision={messageRevision} readOnly={readOnly} list={branchList} />}
                   {!combined && references}
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
@@ -1805,6 +1808,15 @@ export function Chat({
                     }]}
                     footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label={t("引用上限")}>{t("文件和任务合计最多 {0} 项，请先移除一个来源。", maxReferences)}</small> : undefined}
                   />}
+                  {direct && !direct.branch && !readOnly && !answering && !pending && !reviewingMemory && plain &&
+                    !uploads.length && <Button type="button" variant="icon" className="composer-add-button"
+                      aria-label={t("dr eggbot · 规划 Bot 团队")} data-tip={t("组队")} disabled={writing}
+                      onClick={() => {
+                        if (!/^\s*\/?dr\s+eggbot\b/i.test(draft.content)) {
+                          storeDraft({ ...draft, content: t("dr eggbot，帮我规划一组 Bot，目标是") + draft.content });
+                        }
+                        textarea.current?.focus();
+                      }}><Icon name="members" size={17} /></Button>}
                 </div>
                 <input ref={fileInput} type="file" multiple hidden aria-label={t("选择附件文件")} onChange={event => {
                   const input = event.currentTarget;

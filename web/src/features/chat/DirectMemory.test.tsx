@@ -49,12 +49,16 @@ it("私聊先核对保密范围和正文，断线后只用原请求核对，记�
     if (writes.length === 1) throw new Error("disconnect");
     return Response.json({ ...identity, preview_id: "proof", revision: "after", action: "add" });
   });
+  const planner = { name: "dr eggbot · 规划 Bot 团队" };
+  expect(screen.getByRole("button", planner)).toBeEnabled();
   await send(input, content);
   expect(await screen.findByRole("region", { name: "私聊记忆" })).toHaveTextContent("仅私聊可用");
+  expect(screen.queryByRole("button", planner)).toBeNull();
   expect(writes).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "保存记忆" }));
   fireEvent.click(await screen.findByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("已记住")).toBeVisible();
+  expect(screen.getByRole("button", planner)).toBeEnabled();
   expect(input).toHaveValue("");
   expect(writes).toHaveLength(2);
   expect(writes[0].body).toEqual({ content, base_revision: "before", preview_id: "proof" });
