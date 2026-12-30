@@ -113,3 +113,27 @@ func checkCatalogSchema(t *testing.T, name string, raw json.RawMessage, full too
 	}
 	check(name, schema, full)
 }
+
+func TestToolGuideLimits(t *testing.T) {
+	for _, tc := range []struct {
+		tool  domain.ToolName
+		field string
+		size  int
+	}{
+		{domain.ToolDelegateWork, "question", 4096},
+		{domain.ToolHandbackWork, "report", 8192},
+		{domain.ToolProposeMemory, "content", 8192},
+		{domain.ToolProposeMemory, "source", 2048},
+		{domain.ToolReadHistory, "query", 2048},
+	} {
+		_, raw := fetchToolGuide(t, tc.tool)
+		var input toolSchema
+		if err := json.Unmarshal(raw, &input); err != nil || input.Properties == nil {
+			t.Fatalf("%s 工具字段无效 %v", tc.tool, err)
+		}
+		field := (*input.Properties)[tc.field]
+		if !strings.Contains(field.Description, fmt.Sprintf("%d UTF-8 bytes", tc.size)) || bytes.Contains(raw, []byte(`"maxLength"`)) {
+			t.Errorf("%s.%s 需按 UTF-8 字节说明上限，实际为 %q", tc.tool, tc.field, field.Description)
+		}
+	}
+}

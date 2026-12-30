@@ -36,7 +36,7 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 		return nil, domain.Problem{Code: domain.Invalid, Message: "协作成员使用独立目录，请将文件交给总负责人，在分工中说明接口和交付要求"}
 	}
 	req := domain.DelegationInput{DependsOn: in.DependsOn, DelegateMemberID: in.AssigneeMemberID, Question: strings.TrimSpace(in.Title + "\n" + in.Handoff)}
-	if len(req.Question) > 4096 {
+	if len(req.Question) > domain.MaxDelegationQuestionBytes {
 		return nil, domain.Invalid
 	}
 	prior, err := assignmentRequests(tx, source.Scope, task.Assignment.ID)

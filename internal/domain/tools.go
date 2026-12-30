@@ -182,6 +182,14 @@ type ExperienceSources struct {
 	RetirementReportID    ID         `json:"retirement_report_id,omitempty"`
 }
 
+const (
+	MaxHistoryQueryBytes = 2048
+	MaxHistoryQueryTerms = 16
+	MaxHistoryAround     = 10
+	MaxHistoryLimit      = 50
+	DefaultHistoryLimit  = 12
+)
+
 type ToolReadHistoryInput struct {
 	ToolPage
 	AfterSequence int64  `json:"after_sequence,omitempty"`
@@ -237,6 +245,11 @@ type ToolProposeDecisionInput struct {
 	Options     []DecisionOption `json:"options,omitempty"`
 	Recommended *int             `json:"recommended,omitempty"`
 }
+
+const (
+	MaxDelegationQuestionBytes = 4096
+	MaxHandbackReportBytes     = 8192
+)
 
 type ToolDelegateInput struct {
 	ToolWrite

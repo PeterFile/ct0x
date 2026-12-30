@@ -115,11 +115,11 @@ func schemaFor(t reflect.Type, descriptions bool) toolSchema {
 			}
 			switch name {
 			case "around":
-				child.Minimum, child.Maximum = 1, 10
+				child.Minimum, child.Maximum = 1, domain.MaxHistoryAround
 			case "limit":
 				child.Minimum, child.Maximum = 1, 200
 				if t == reflect.TypeFor[domain.ToolReadHistoryInput]() {
-					child.Maximum = 50
+					child.Maximum = domain.MaxHistoryLimit
 				}
 			case "before", "after":
 				child.validate = validateCursorField
@@ -178,7 +178,7 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 		}
 	case reflect.TypeFor[domain.ToolDelegateInput]():
 		if name == "question" {
-			field.Description = "Describe the request in at most 4096 UTF-8 bytes and cite shared files relative to task_artifacts.read_dir."
+			field.Description = fmt.Sprintf("Use at most %d UTF-8 bytes. Cite files relative to task_artifacts.read_dir.", domain.MaxDelegationQuestionBytes)
 		}
 	case reflect.TypeFor[domain.ToolHandbackInput]():
 		switch name {
@@ -189,25 +189,34 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 			field.serviceValues = []string{string(domain.TaskReview)}
 			field.Description = "Task owners only: partial, blocked, or completed (omitted means partial). Delegates must omit outcome."
 		case "report":
-			field.Description = "Concise conclusion, evidence, and paths relative to task_artifacts.read_dir. Limited to 8192 UTF-8 bytes (not characters)."
+			field.Description = fmt.Sprintf("Conclusion, evidence and paths relative to task_artifacts.read_dir. Limit %d UTF-8 bytes.", domain.MaxHandbackReportBytes)
 		}
 	case reflect.TypeFor[domain.ToolReadHistoryInput]():
 		switch name {
+		case "query":
+			field.Description = fmt.Sprintf("At most %d UTF-8 bytes and %d whitespace-separated terms.", domain.MaxHistoryQueryBytes, domain.MaxHistoryQueryTerms)
 		case "after_sequence":
 			field.Description = "Only return public messages with a higher sequence number. Omit source_id and message_id."
 		case "kind":
 			field.Enum = []string{"message", "task", "report", "execution", "experience"}
 			field.Description = "Filter by source type. Omit to search all types with query."
 		case "around":
-			field.Description = "For a message or execution record, include 1 to 10 entries on each side in the same conversation or run."
+			field.Description = "Include nearby entries for a message or execution in the same conversation or run."
 		case "limit":
-			field.Description = "Maximum records per page from 1 to 50 (default 12)."
+			field.Description = fmt.Sprintf("Records per page. Defaults to %d.", domain.DefaultHistoryLimit)
 		case "source_id":
 			field.Description = "Exact record identifier in <kind>:<id> format (message:<id>, task:<id>, report:<id>, execution:<id>, or experience:<id>). Omit query and before."
 		case "message_id":
 			field.Description = "Shortcut to read one message record by ID. Omit source_id, query, and before."
 		case "offset":
 			field.Description = "Rune offset for continuing a truncated record read with source_id or message_id."
+		}
+	case reflect.TypeFor[domain.ToolProposeMemoryInput]():
+		switch name {
+		case "content":
+			field.Description = fmt.Sprintf("Proposed reference, up to %d UTF-8 bytes.", domain.MaxMemoryCandidateBytes)
+		case "source":
+			field.Description = fmt.Sprintf("Origin of this reference, up to %d UTF-8 bytes.", domain.MaxMemorySourceBytes)
 		}
 	case reflect.TypeFor[domain.ToolProposeDecisionInput]():
 		switch name {

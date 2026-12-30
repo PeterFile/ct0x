@@ -169,10 +169,10 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if strings.TrimSpace(in.Question) == "" {
 		return out, domain.Problem{Code: domain.Invalid, Message: "参数 question 不能为空，请明确说明需要受托成员解决的问题与上下文"}
 	}
-	if len(in.Question) > 4096 {
+	if len(in.Question) > domain.MaxDelegationQuestionBytes {
 		return out, domain.Problem{
 			Code:    domain.Invalid,
-			Message: fmt.Sprintf("参数 question 超过 4096 UTF-8 字节上限（当前 %d 字节，%d 字符），请精简问题或将长上下文写入任务产物目录（task_artifacts.write_dir）后引用相对路径", len(in.Question), utf8.RuneCountInString(in.Question)),
+			Message: fmt.Sprintf("参数 question 超过 %d UTF-8 字节上限（当前 %d 字节，%d 字符），请精简问题或将长上下文写入任务产物目录（task_artifacts.write_dir）后引用相对路径", domain.MaxDelegationQuestionBytes, len(in.Question), utf8.RuneCountInString(in.Question)),
 		}
 	}
 	a.policy = delegationPolicy(a.policy, a.task)
@@ -308,10 +308,10 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 	if strings.TrimSpace(in.Report) == "" {
 		return out, domain.Problem{Code: domain.Invalid, Message: "参数 report 不能为空，请填写简明结论、关键证据及产物相对路径"}
 	}
-	if len(in.Report) > 8192 {
+	if len(in.Report) > domain.MaxHandbackReportBytes {
 		return out, domain.Problem{
 			Code:    domain.Invalid,
-			Message: fmt.Sprintf("参数 report 超过 8192 UTF-8 字节上限（当前 %d 字节，%d 个 Unicode 码点）。请将详细设计、分析过程、日志或截图写入任务产物目录（task_artifacts.write_dir），在 report 中仅保留简明结论、关键证据和产物相对路径后重试。", len(in.Report), utf8.RuneCountInString(in.Report)),
+			Message: fmt.Sprintf("参数 report 超过 %d UTF-8 字节上限（当前 %d 字节，%d 个 Unicode 码点）。请将详细设计、分析过程、日志或截图写入任务产物目录（task_artifacts.write_dir），在 report 中仅保留简明结论、关键证据和产物相对路径后重试。", domain.MaxHandbackReportBytes, len(in.Report), utf8.RuneCountInString(in.Report)),
 		}
 	}
 	if in.ReadyForDependents && (delegationID != "" || in.Outcome == domain.TaskBlocked) {

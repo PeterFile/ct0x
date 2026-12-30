@@ -103,14 +103,14 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 	if in.Offset < 0 {
 		return out, invalidHistory("参数 offset 不能为负数，当前值为 %d", in.Offset)
 	}
-	if in.Around < 0 || in.Around > 10 {
-		return out, invalidHistory("参数 around 超出允许范围：当前值为 %d，允许范围为 0 到 10", in.Around)
+	if in.Around < 0 || in.Around > domain.MaxHistoryAround {
+		return out, invalidHistory("参数 around 超出允许范围：当前值为 %d，允许范围为 0 到 %d", in.Around, domain.MaxHistoryAround)
 	}
-	if len(in.Query) > 2048 {
-		return out, invalidHistory("参数 query 超过 2048 UTF-8 字节上限（当前 %d 字节），请缩短检索词", len(in.Query))
+	if len(in.Query) > domain.MaxHistoryQueryBytes {
+		return out, invalidHistory("参数 query 超过 %d UTF-8 字节上限（当前 %d 字节），请缩短检索词", domain.MaxHistoryQueryBytes, len(in.Query))
 	}
-	if in.Limit < 0 || in.Limit > 50 {
-		return out, invalidHistory("参数 limit 超出允许范围：当前值为 %d，允许范围为 1 到 50", in.Limit)
+	if in.Limit < 0 || in.Limit > domain.MaxHistoryLimit {
+		return out, invalidHistory("参数 limit 超出允许范围：当前值为 %d，允许范围为 1 到 %d", in.Limit, domain.MaxHistoryLimit)
 	}
 	fromMessageID := in.MessageID != ""
 	if fromMessageID {
@@ -143,8 +143,8 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 	if !exact && in.Kind == "" && len(terms) == 0 {
 		in.Kind = "message"
 	}
-	if len(terms) > 16 {
-		return out, invalidHistory("参数 query 包含 %d 个检索词，超过最多 16 个词的限制，请精简关键词", len(terms))
+	if len(terms) > domain.MaxHistoryQueryTerms {
+		return out, invalidHistory("参数 query 包含 %d 个检索词，超过最多 %d 个词的限制，请精简关键词", len(terms), domain.MaxHistoryQueryTerms)
 	}
 	var sources []string
 	if in.Kind == "" || in.Kind == "message" {
@@ -222,9 +222,9 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 	}
 	n := in.Limit
 	if n <= 0 {
-		n = 12
+		n = domain.DefaultHistoryLimit
 	}
-	n = min(n, 50)
+
 	page := domain.PageQuery{Limit: n, Before: in.Before}
 	for {
 		rows, err := readPage(r, scanHistoryRow, page, historyKey, query, "created_at, kind, id", args...)
