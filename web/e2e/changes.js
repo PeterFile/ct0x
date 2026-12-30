@@ -61,7 +61,7 @@ async page => {
   await page.locator('input[type="file"]').setInputFiles(names.map(name => ({
     name, mimeType: "text/plain", buffer: Buffer.from("待核对"),
   })));
-  const attachments = page.getByRole("list", { name: "随消息发送的附件" });
+  const attachments = page.getByRole("list", { name: "聊天框文件与附件", exact: true });
   const checkDraft = async () => {
     for (const name of names) await attachments.getByRole("button", { name, exact: true }).waitFor();
     if (await input.inputValue() !== draft || await attachments.getByRole("button", { name: /^移除附件 .+/ }).count() !== 2) {
