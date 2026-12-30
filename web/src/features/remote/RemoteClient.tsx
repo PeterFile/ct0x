@@ -1,3 +1,6 @@
+import { errorMessage, t } from "../../i18n/remote";
+import { useLocale } from "../../i18n";
+import { LanguagePicker } from "../../shell/GeneralSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "../../api/client";
 import { flushClientState } from "../../api/clientState";
@@ -28,18 +31,18 @@ async function readAccess(signal: AbortSignal) {
 }
 
 function pathLabel(status: Status, checking: boolean) {
-  if (status.path === "unreachable") return "主机不可达";
-  if (checking || status.path === "connecting") return "正在重连";
-  if (status.path === "lan") return "局域网";
-  if (status.path_error) return "路径待确认";
-  if (status.path === "direct") return "公网直连";
-  if (status.path === "relay") return "自管中继";
-  return "路径待确认";
+  if (status.path === "unreachable") return t("主机不可达");
+  if (checking || status.path === "connecting") return t("正在重连");
+  if (status.path === "lan") return t("局域网");
+  if (status.path_error) return t("路径待确认");
+  if (status.path === "direct") return t("公网直连");
+  if (status.path === "relay") return t("自管中继");
+  return t("路径待确认");
 }
 
 function Connection({ status, checking }: { status: Status; checking: boolean }) {
   if (!status.path) return null;
-  const reason = status.path_error || (status.path === "unreachable" ? "请检查主机是否在线，或回到局域网更新配置。" : "");
+  const reason = status.path_error ? errorMessage(status.path_error) : (status.path === "unreachable" ? t("请检查主机是否在线，或回到局域网更新配置。") : "");
   return <>
     <span className="client-path" role="status">{pathLabel(status, checking)}</span>
     {reason && <span className="client-path-detail">{reason}</span>}
@@ -55,16 +58,17 @@ function Workspace({ host, status, checking, onHosts }: {
     <Connection status={status} checking={checking || offline || !!error} />
   </div>;
   if (!data) return <main className="client-center">
-    <EmptyState title={error || "正在连接主机…"} variant={error ? "error" : undefined}
+    <EmptyState title={error || t("正在连接主机…")} variant={error ? "error" : undefined}
       description={status.path && <Connection status={status} checking={checking || !!error} />}
-      primaryAction={error ? { label: "重试", onClick: refresh } : undefined}
-      secondaryAction={{ label: "切换主机", onClick: onHosts }} />
+      primaryAction={error ? { label: t("重试"), onClick: refresh } : undefined}
+      secondaryAction={{ label: t("切换主机"), onClick: onHosts }} />
   </main>;
   return data.workspace === true ? <RemoteWorkspace renderHost={renderHost} onHosts={onHosts} verify={refresh} />
     : <ReadOnlyWorkspace renderHost={renderHost} onHosts={onHosts} />;
 }
 
 export function RemoteClient() {
+  useLocale();
   const [settings, setSettings] = useState(false);
   const [busy, setBusy] = useState<Action>();
   const [switching, setSwitching] = useState(false);
@@ -141,24 +145,26 @@ export function RemoteClient() {
   }
 
   if (!data) return <main className="client-center">
-    <EmptyState title={error ? "无法读取主机列表" : "正在读取主机…"} description={error} variant={error ? "error" : undefined}
-      primaryAction={error ? { label: "重试", onClick: refresh } : undefined} />
+    <EmptyState title={error ? t("无法读取主机列表") : t("正在读取主机…")} description={error} variant={error ? "error" : undefined}
+      primaryAction={error ? { label: t("重试"), onClick: refresh } : undefined} />
   </main>;
   if (current && !settings && !data.pending && !busy) {
     return <Workspace key={current.id} host={current.name} status={data} checking={checking || !!error}
       onHosts={() => setSettings(true)} />;
   }
   const disabled = !!busy || !name.trim();
+  const problem = failure || error || data.error;
   return <main className="client-center">
-    <section className="client-pair" aria-label="局域网配对">
+    <section className="client-pair" aria-label={t("局域网配对")}>
       <div className="client-brand"><Icon name="providers" size={18} />ct0x</div>
       {data.pending ? <>
-        <h1>请在主机上确认</h1>
-        <p>核对设备名称和完整的公钥指纹。两端一致时，再在主机上允许访问。</p>
+        <h1>{t("请在主机上确认")}</h1>
+        <p>{t("核对设备名称和完整的公钥指纹。两端一致时，再在主机上允许访问。")}</p>
         <div className="client-fingerprint"><strong>{data.pending.name}</strong><code>{data.pending.id}</code></div>
-        <Button variant="outline" disabled={!!busy} onClick={() => void send("cancel")}>取消配对</Button>
-      </> : switching || busy === "switch" ? <h1 role="status">正在切换主机…</h1> : <>
-        <h1>连接主机</h1>
+        <Button variant="outline" disabled={!!busy} onClick={() => void send("cancel")}>{t("取消配对")}</Button>
+      </> : switching || busy === "switch" ? <h1 role="status">{t("正在切换主机…")}</h1> : <>
+        <h1>{t("连接主机")}</h1>
+        <LanguagePicker persist={!!current} />
         {!!data.hosts?.length && <div className="client-hosts">
           {data.hosts.map(host => <Button key={host.id} variant="link" className="client-row" disabled={!!busy}
             onClick={() => host === current ? setSettings(false) : void send("switch", { id: host.id })}>
@@ -166,14 +172,14 @@ export function RemoteClient() {
             {host === current && data.path ? <Connection status={data} checking={checking || !!error} /> : <Icon name="chevronRight" size={15} />}
           </Button>)}
         </div>}
-        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。</p>
-        <Input id="device-name" label="本机名称" placeholder="例如，随身平板" maxLength={64} autoComplete="off"
+        <p>{t("在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。")}</p>
+        <Input id="device-name" label={t("本机名称")} placeholder={t("例如，随身平板")} maxLength={64} autoComplete="off"
           value={name} disabled={!!busy} onValueChange={setName} />
         <div className="client-actions">
-          {data.camera && <Button disabled={disabled} loading={busy === "scan"} onClick={() => void send("scan", { name: name.trim() })}>扫码配对</Button>}
+          {data.camera && <Button disabled={disabled} loading={busy === "scan"} onClick={() => void send("scan", { name: name.trim() })}>{t("扫码配对")}</Button>}
           <Button disabled={disabled} loading={busy === "import"} variant={data.camera ? "outline" : "primary"}
-            onClick={() => image.current?.click()}>导入二维码图片</Button>
-          <input hidden type="file" ref={image} aria-label="选择二维码图片" accept="image/png,image/jpeg" disabled={disabled}
+            onClick={() => image.current?.click()}>{t("导入二维码图片")}</Button>
+          <input hidden type="file" ref={image} aria-label={t("选择二维码图片")} accept="image/png,image/jpeg" disabled={disabled}
             onChange={event => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
@@ -181,7 +187,7 @@ export function RemoteClient() {
             }} />
         </div>
       </>}
-      {(failure || error || data.error) && <p role="alert">{failure || error || data.error}</p>}
+      {problem && <p role="alert">{errorMessage(problem)}</p>}
     </section>
   </main>;
 }

@@ -24,8 +24,18 @@ type nativeFileID struct {
 	root, path string
 }
 
+type nativeIdentity struct {
+	device, inode uint64
+	modified      int64
+}
+
+type nativeSample struct {
+	identity nativeIdentity
+	body     *bytes.Buffer
+}
+
 type NativeSamples struct {
-	files map[nativeFileID]*bytes.Buffer
+	files map[nativeFileID]nativeSample
 	size  int64
 }
 
@@ -42,15 +52,20 @@ func privateChangePath(path string) bool {
 	return false
 }
 
-func (s *NativeSamples) capture(digest io.Writer, root, path string, size int64) io.Writer {
-	if s == nil || size > maxSampleBytes || size > maxSamplesBytes-s.size || privateChangePath(path) {
+func (s *NativeSamples) capture(digest io.Writer, root, path string, size int64, identity nativeIdentity) io.Writer {
+	if s == nil || privateChangePath(path) {
 		return digest
 	}
 	if s.files == nil {
-		s.files = make(map[nativeFileID]*bytes.Buffer)
+		s.files = make(map[nativeFileID]nativeSample)
+	}
+	key := nativeFileID{root, path}
+	if size > maxSampleBytes || size > maxSamplesBytes-s.size {
+		s.files[key] = nativeSample{identity: identity}
+		return digest
 	}
 	body := bytes.NewBuffer(make([]byte, 0, size))
-	s.files[nativeFileID{root, path}] = body
+	s.files[key] = nativeSample{identity: identity, body: body}
 	s.size += size
 	return io.MultiWriter(digest, body)
 }
@@ -59,7 +74,10 @@ func (s *NativeSamples) content(root string, e *NativeInventoryEntry) ([]byte, b
 	if e == nil {
 		return nil, true
 	}
-	b := s.files[nativeFileID{root, e.Path}]
+	if s == nil {
+		return nil, false
+	}
+	b := s.files[nativeFileID{root, e.Path}].body
 	if b == nil || int64(b.Len()) != e.Size {
 		return nil, false
 	}
@@ -67,10 +85,10 @@ func (s *NativeSamples) content(root string, e *NativeInventoryEntry) ([]byte, b
 	return b.Bytes(), hex.EncodeToString(digest[:]) == e.SHA256
 }
 
-func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior, current *NativeSamples) ([]domain.FileChange, bool, error) {
+func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior, current *NativeSamples) ([]domain.FileChange, bool, []ArtifactFiles, error) {
 	changes, err := CompareNativeInventory(before, after)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	prefix := make(map[string]string)
 	if len(before.data.Roots) > 1 {
@@ -78,13 +96,29 @@ func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior
 			prefix[tree.Root.ResourceKey] = "目录 " + strconv.Itoa(i+1) + "/"
 		}
 	}
-	return nativePatches(ctx, changes, prefix, prior, current)
+	sources := make([]ArtifactFiles, 0, len(after.data.Roots))
+	byKey := make(map[string]*ArtifactFiles)
+	for _, tree := range after.data.Roots {
+		sources = append(sources, ArtifactFiles{Root: tree.Root, entries: tree.Entries, samples: current})
+		byKey[tree.Root.ResourceKey] = &sources[len(sources)-1]
+	}
+	files, partial, err := nativePatches(ctx, changes, prefix, prior, current, byKey)
+	return files, partial, sources, err
 }
 
-func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix map[string]string, prior, current *NativeSamples) ([]domain.FileChange, bool, error) {
+func sameNativeFile(prior, current *NativeSamples, root string, a, b *NativeInventoryEntry) bool {
+	if prior == nil || current == nil || a.Size == 0 {
+		return false
+	}
+	before := prior.files[nativeFileID{root, a.Path}].identity
+	after := current.files[nativeFileID{root, b.Path}].identity
+	return before.inode != 0 && before == after
+}
+
+func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix map[string]string, prior, current *NativeSamples, sources map[string]*ArtifactFiles) ([]domain.FileChange, bool, error) {
 	type move struct {
-		removed       *NativeInventoryEntry
-		adds, deletes int
+		removed, added *NativeInventoryEntry
+		adds, deletes  int
 	}
 	moves := make(map[nativeFileID]move)
 	files := changes[:0]
@@ -110,6 +144,7 @@ func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix 
 				m.removed = a
 				m.deletes++
 			} else {
+				m.added = b
 				m.adds++
 			}
 			moves[key] = m
@@ -128,7 +163,7 @@ func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix 
 		if a == nil || b == nil {
 			m := moves[nativeFileID{change.ResourceKey, firstHash(a, b)}]
 			switch {
-			case m.adds == 1 && m.deletes == 1:
+			case m.adds == 1 && m.deletes == 1 && sameNativeFile(prior, current, change.ResourceKey, m.removed, m.added):
 				if b == nil {
 					continue
 				}
@@ -140,11 +175,26 @@ func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix 
 				w.code = 'D'
 			}
 		}
+		item := domain.FileChange{WorktreeDiffFile: w.file()}
+		if source := sources[change.ResourceKey]; source != nil {
+			artifact := ArtifactChange{WorktreeDiffFile: item.WorktreeDiffFile}
+			artifact.Path = change.Path
+			if a != nil {
+				artifact.PreviousDigest = a.SHA256
+				if w.code == 'R' {
+					artifact.OldPath = a.Path
+				}
+			}
+
+			source.Changes = append(source.Changes, artifact)
+		}
 		if len(out) == maxChangeFiles {
 			partial = true
-			break
+			if sources == nil {
+				break
+			}
+			continue
 		}
-		item := domain.FileChange{WorktreeDiffFile: w.file()}
 		old, oldOK := prior.content(change.ResourceKey, a)
 		next, newOK := current.content(change.ResourceKey, b)
 		switch {

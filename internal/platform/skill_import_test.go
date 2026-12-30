@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -492,7 +493,11 @@ func TestSkillImportGitRevertedContentRetainsSelectedAndPinnedCommits(t *testing
 		current := libraryResponse[domain.SkillSnapshot](t, libraryRequest(t, server, "GET", path, "", "", nil), 200)
 		list := libraryResponse[domain.Page[domain.SkillSnapshot]](t, libraryRequest(t, server, "GET", "/api/v1/skills", "", "", nil), 200)
 		versions := libraryResponse[domain.SkillVersions](t, libraryRequest(t, server, "GET", path+"/versions", "", "", nil), 200)
-		if current.Commit != want.Commit || len(list.Items) != 1 || list.Items[0].Commit != want.Commit ||
+		if len(list.Items) != 3 || list.NextCursor != "" {
+			t.Fatalf("重启后应列出两个内置技能和一个当前导入版本，得到 %d 个", len(list.Items))
+		}
+		list.Items = slices.DeleteFunc(list.Items, func(skill domain.SkillSnapshot) bool { return skill.Source == domain.BuiltinSkill })
+		if current.Commit != want.Commit || len(list.Items) != 1 || list.Items[0].ID != want.ID || list.Items[0].Commit != want.Commit ||
 			versions.CurrentCommit != want.Commit || versions.CurrentID != want.ID || len(versions.Items) != 2 ||
 			versions.Items[0].Commit != b.Commit || versions.Items[1].Commit != a.Commit {
 			t.Fatalf("所选提交和历史首次归档混淆，期望 %s，列表 %+v，历史 %+v", want.Commit, list, versions)

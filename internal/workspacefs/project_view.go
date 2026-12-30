@@ -361,6 +361,10 @@ func (v *ProjectView) AppliedChange(file domain.FileChange, before *ProjectFile,
 	if sameProjectFile(before, result.Current) {
 		return file
 	}
+	change := v.changes[file.Path]
+	change.Before = artifactViewEntry(file.Path, result.Current)
+	change.After = artifactViewEntry(file.Path, result.Result)
+	v.changes[file.Path] = change
 	v.budget.remaining += len(file.Patch)
 	return v.budget.projectChange(file.Path, result.Current, result.Result, file.Preexisting)
 }

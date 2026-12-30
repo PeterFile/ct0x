@@ -40,6 +40,13 @@ type BotDefaults struct {
 	Tools      []ToolName `json:"tools,omitempty"`
 }
 
+type ChannelBotPeer struct {
+	MemberID ID     `json:"member_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Former   bool   `json:"former,omitempty"`
+}
+
 type BotRosterEntry struct {
 	ID      ID     `json:"id"`
 	Name    string `json:"name"`

@@ -148,6 +148,9 @@ const errors = {
 };
 
 export const t = translator({
+  "本轮产物": "Run artifacts",
+  "项目产物": "Project artifacts",
+  "查看产物": "View artifact",
   ...errors,
   "委派未登记。{0}": "Delegation was not recorded. {0}",
   "查看成员": "View members",

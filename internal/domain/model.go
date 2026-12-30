@@ -163,6 +163,7 @@ type MemberInput struct {
 }
 
 type Member struct {
+	BotPublicRole   string        `json:"-"`
 	Avatar          *BotAvatar    `json:"avatar,omitempty"`
 	AssignedAccount AccountPolicy `json:"-"`
 	ToolRevision    int64         `json:"-"`

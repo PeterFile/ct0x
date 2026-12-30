@@ -56,16 +56,20 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 }
 
 type preparedRun struct {
-	request          domain.RunRequest
-	discussion       discussionStage
-	canAsk           bool
-	nativeBaseline   domain.NativeInventoryReference
-	sequence         int64
-	revision         string
-	session          domain.Session
-	delivered        deliveredContext
-	reportDeliveries []domain.ID
-	referenceRoots   []string
+	feedbackKey       domain.ID
+	feedbackTransfers map[domain.ID]string
+	feedbackConfirm   map[domain.ID][]domain.ID
+	feedbackPaged     bool
+	request           domain.RunRequest
+	discussion        discussionStage
+	canAsk            bool
+	nativeBaseline    domain.NativeInventoryReference
+	sequence          int64
+	revision          string
+	session           domain.Session
+	delivered         deliveredContext
+	reportDeliveries  []domain.ID
+	referenceRoots    []string
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
@@ -361,7 +365,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					}
 					for _, member := range team.Items {
 						if member.TaskID == task.ID && member.ID != job.member.ID && policyWorkerAllowed(p, member.ID) && len(input.TaskTeam) < 12 {
-							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)})
+							peer := publicMember(member)
+							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(peer.Name, 100), Role: textExcerpt(peer.Role, 200)})
 						}
 					}
 				}
@@ -476,6 +481,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if input.TaskArtifacts != nil {
 			artifactReadDir, artifactWriteDir = input.TaskArtifacts.ReadDir, input.TaskArtifacts.WriteDir
 		}
+		peers, err := tx.ChannelBotPeers(scope, job.member.BotID)
+		if err != nil {
+			return err
+		}
+		for i := range peers {
+			peers[i].Name = publicBotText(peers[i].Name)
+			peers[i].Role = publicBotText(peers[i].Role)
+		}
 		serialized, err := json.Marshal(struct {
 			Policy           domain.ID
 			Coordinator      domain.ID               `json:"coordinator,omitempty"`
@@ -500,7 +513,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Worktree         *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
 			ArtifactReadDir  string                      `json:"artifact_read_dir,omitempty"`
 			ArtifactWriteDir string                      `json:"artifact_write_dir,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir})
+			BotPeers         []domain.ChannelBotPeer     `json:"bot_peers,omitempty"`
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir, peers})
 		if err != nil {
 			return err
 		}
@@ -510,6 +524,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		} else if input.TaskID != "" {
 			req.SystemPrompt += " Report any work_inputs still awaiting confirmation."
 		}
+		feedbackInstructions, err := prepareArtifactFeedback(tx, job, &input, &plan)
+		if err != nil {
+			return err
+		}
+		turnInstructions += feedbackInstructions
 		var next sessionContinuation
 		build := func(channelContext string) ([]byte, error) {
 			next = prepared.continuation(channelContext)
@@ -549,11 +568,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			plan.sequence, err = confirmedContextThrough(packed, input.AfterSequence, deliveredThrough)
 			return packed, err
 		}
-		packed, err := build(string(serialized))
+		channelContext := string(serialized)
+		packed, err := build(channelContext)
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
 			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
-			packed, err = build("without compaction summary\n" + string(serialized))
+			channelContext = "without compaction summary\n" + channelContext
+			packed, err = build(channelContext)
+		}
+		if errors.As(err, &budget) && plan.feedbackKey != "" && !plan.feedbackPaged && slices.Contains(input.AvailableTools, domain.ToolReadAttachment) {
+			if err := pageArtifactFeedback(tx, job.turn.ID, &input, &plan); err != nil {
+				return err
+			}
+			packed, err = build(channelContext)
 		}
 		if err != nil {
 			return err

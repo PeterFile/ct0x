@@ -71,6 +71,15 @@ func decisionRoute(route Route) Route {
 
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		localAccountRoute(read(artifactsPath+"/notes", pageFields+" artifact_id", func(q request) (domain.Page[domain.ArtifactNote], error) {
+			if q.query.Has("artifact_id") && (q.query.Get("artifact_id") == "" || !bounded(q.query.Get("artifact_id"), 256)) {
+				return domain.Page[domain.ArtifactNote]{}, domain.Invalid
+			}
+			return s.ArtifactNotes(q.ctx, q.id("project"), domain.ID(q.query.Get("artifact_id")), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, artifactsPath+"/notes", "", http.StatusOK, func(q request, in domain.ArtifactNoteAction, m domain.Mutation) (domain.ArtifactNoteResult, error) {
+			return s.ChangeArtifactNotes(q.ctx, q.id("project"), in, m)
+		})),
 		localAccountRoute(read("/api/v1/me/routing", "", func(q request) (domain.RoutingReport, error) { return s.Routing(q.ctx) })),
 		localAccountRoute(change(http.MethodPut, "/api/v1/me/routing", "", http.StatusOK, func(q request, body domain.RoutingPolicy, m domain.Mutation) (domain.RoutingReport, error) {
 			return s.SaveRouting(q.ctx, body, m)
@@ -277,6 +286,12 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read(repositoryPath+"/setup", "", func(q request) (domain.RepositorySetupPreview, error) {
 			return s.RepositorySetup(q.ctx, q.id("project"), q.id("repository"))
 		})),
+		listArtifacts(s),
+		localAccountRoute(read(artifactVersionPath, "", func(q request) (domain.ArtifactVersion, error) {
+			return s.ArtifactVersion(q.ctx, q.id("project"), q.id("version"))
+		})),
+		localAccountRoute(Route{http.MethodGet, artifactContentPath, downloadArtifact(s)}),
+		localAccountRoute(Route{http.MethodHead, artifactContentPath, downloadArtifact(s)}),
 		read(projectPath+"/changes", pageFields+" channel_id task_id run_id message_ids", func(q request) (domain.Page[domain.RunChanges], error) {
 			query := domain.ChangesQuery{PageQuery: q.page, TaskID: domain.ID(q.query.Get("task_id")), RunID: domain.ID(q.query.Get("run_id"))}
 			for _, key := range []string{"task_id", "run_id"} {

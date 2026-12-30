@@ -76,6 +76,17 @@ func (r repository) BotRoster(self domain.ID, message string) ([]domain.BotRoste
 		self, defaultWorkspaceID, message)
 }
 
+func (r repository) ChannelBotPeers(scope domain.Scope, self domain.ID) ([]domain.ChannelBotPeer, error) {
+	return readList(r, func(row scanner) (p domain.ChannelBotPeer, err error) {
+		err = row.Scan(&p.MemberID, &p.Name, &p.Role, &p.Former)
+		return
+	}, `SELECT DISTINCT CASE WHEN m.status='active' THEN m.id ELSE '' END AS peer_id,
+		CASE WHEN m.status='active' THEN m.name ELSE '' END,
+		CASE WHEN m.status='active' THEN COALESCE(b.defaults_json->>'$.public_role','') ELSE '' END, m.status='left'
+		FROM channel_members m JOIN bot_members bm ON bm.member_id=m.id JOIN bots b ON b.id=bm.bot_id
+		WHERE m.project_id=? AND m.channel_id=? AND bm.bot_id<>? ORDER BY peer_id`, scope.ProjectID, scope.ChannelID, self)
+}
+
 func (r repository) PrimaryBot() (domain.Bot, error) {
 	return readOne(r, scanBot, botSelect+` AND p.bot_id IS NOT NULL`, defaultWorkspaceID)
 }

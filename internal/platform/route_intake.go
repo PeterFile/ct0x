@@ -204,6 +204,11 @@ func (s *Service) routeUserMessage(ctx context.Context, intent domain.DispatchIn
 			eval.Failure, finish = "模型路由多次中断，已重新核对可用成员", true
 			return nil
 		}
+		if intent.Attempts > 0 {
+			if err := snapshot.checkBotCards(tx, source.Scope); err != nil {
+				return err
+			}
+		}
 		request, err = snapshot.modelRequest(source.Content)
 		if err != nil {
 			return err
