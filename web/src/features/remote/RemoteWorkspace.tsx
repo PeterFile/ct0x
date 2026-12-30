@@ -17,11 +17,12 @@ import { useChatUploads } from "../chat/uploads";
 import { summarizeInbox } from "../inbox/inboxData";
 import { RemoteActions } from "./RemoteActions";
 import { RemoteConversation } from "./RemoteConversation";
+import { TeamGroupDialog, type TeamHost } from "./TeamGroupDialog";
 import { RemoteWrites } from "./RemoteWrites";
 
 type ProjectSummary = Pick<Project, "id" | "name" | "archived_at">;
 
-function conversations(index: ConversationIndex, projects: ProjectSummary[], chats: DirectChat[]) {
+function conversations(index: ConversationIndex, projects: ProjectSummary[], chats: DirectChat[], team?: TeamHost) {
   const byProject = new Map(projects.map(p => [p.id, p]));
   const direct = new Map(chats.map(chat => [chat.id, chat]));
   const rows: RemoteRow[] = [];
@@ -30,8 +31,9 @@ function conversations(index: ConversationIndex, projects: ProjectSummary[], cha
       const scope = { project_id: channel.project_id, channel_id: channel.id };
       const project = byProject.get(channel.project_id);
       const readOnly = !project || !!(project.archived_at || channel.archived_at);
-      const detail = [project?.name, !project ? t("项目不可用") : readOnly ? t("已归档") : t("频道")].filter(Boolean).join(" · ");
-      rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly });
+      const group = channel.bot_group ? team : undefined;
+      const detail = [group ? t("团队群聊") : project?.name, !project ? t("项目不可用") : readOnly ? t("已归档") : group ? "" : t("频道")].filter(Boolean).join(" · ");
+      rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly, group });
     } else {
       const chat = direct.get(direct_chat_id);
       if (!chat) continue;
@@ -43,7 +45,7 @@ function conversations(index: ConversationIndex, projects: ProjectSummary[], cha
   return { rows, bots: index.bots ?? [] };
 }
 
-export type RemoteRow = { path: string; title: string; detail: string; pinned: boolean; readOnly: boolean } & (
+export type RemoteRow = { path: string; title: string; detail: string; pinned: boolean; readOnly: boolean; group?: TeamHost } & (
   { chat: DirectChat; scope?: never } | { chat?: never; scope: { project_id: string; channel_id: string } }
 );
 
@@ -94,8 +96,8 @@ function BotPicker({ title, bots, online, open, close }: {
   </Dialog>;
 }
 
-export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspended }: {
-  teamHostID?: string; suspended?: boolean;
+export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, team, suspended }: {
+  teamHostID?: string; team?: TeamHost; suspended?: boolean;
   renderHost: (offline: boolean) => ReactNode; onHosts: () => void; verify: () => void;
 }) {
   useIconTips();
@@ -117,8 +119,8 @@ export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspe
   const error = mismatch ? t("Bot 目录与当前主机不符，请重新连接。") : index.error || projects.error || chats.error;
   const blocked = !!mismatch || !!teamHostID && (status !== "live" || !!suspended || !!error);
   const online = status === "live" && !blocked;
-  const data = useMemo(() => !blocked && index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
-    [blocked, index.data, projects.data, chats.data, locale]);
+  const data = useMemo(() => !blocked && index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data, team) : undefined,
+    [blocked, index.data, projects.data, chats.data, locale, team]);
   useEffect(() => {
     if (status === "offline" && !document.hidden) verify();
   }, [status, verify]);
@@ -126,9 +128,11 @@ export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspe
   const summary = useMemo(() => summarizeInbox(inbox.data), [inbox.data]);
   const [writes, setWrites] = useState(pendingWrites);
   const [picker, setPicker] = useState(false);
+  const [creating, setCreating] = useState(false);
   useEffect(() => {
     if (blocked) {
       setPicker(false);
+      setCreating(false);
       select("");
     }
   }, [blocked]);
@@ -158,6 +162,9 @@ export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspe
         {teamHostID && <Button variant="link" className="client-row client-directory" disabled={!data || !online} onClick={() => setPicker(true)}>
           <Icon name="bots" size={16} /><span>{pickerTitle}</span><Icon name="chevronRight" size={16} />
         </Button>}
+        {team && <Button variant="link" className="client-row client-directory" disabled={!data || !online} onClick={() => setCreating(true)}>
+          <Icon name="members" size={16} /><span>{t("新建团队群聊")}</span><Icon name="plus" size={16} />
+        </Button>}
         {notice && data && <p role="status">{notice}</p>}
         {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: t("重试"), onClick: refresh }} />
           : !data ? <p role="status">{notice || t("正在读取会话…")}</p> : !data.rows.length ? <EmptyState compact title={t("暂无会话")} />
@@ -165,7 +172,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspe
             const unread = row.chat ? row.chat.unread : summary.channelUnread.get(row.path);
             return <Button key={row.path} variant="link" className="client-row" aria-current={row === current ? "page" : undefined}
               onClick={event => { trigger.current = event.currentTarget; select(row.path); }}>
-              <Icon name={row.scope ? "hash" : row.chat.branch ? "reply" : "thread"} size={16} />
+              <Icon name={row.group ? "members" : row.scope ? "hash" : row.chat.branch ? "reply" : "thread"} size={16} />
               <span>{row.title}<small>{row.detail}</small></span>
               <span className="client-count">
                 {!!unread && <small aria-label={t("{0} 条未读", unread)}>{unread}</small>}
@@ -181,6 +188,8 @@ export function RemoteWorkspace({ renderHost, onHosts, verify, teamHostID, suspe
         select("");
         requestAnimationFrame(() => trigger.current?.focus());
       }} /> : <div className="client-center"><EmptyState title={t("选择会话查看消息")} /></div>}
+    {creating && team && data && online && <TeamGroupDialog team={team} bots={data.bots} writes={writes} close={() => setCreating(false)}
+      saved={result => { select(channelPath(result)); refresh(); }} />}
     {picker && !blocked && <BotPicker title={pickerTitle} bots={data?.bots ?? []} online={online} close={() => setPicker(false)}
       open={path => { select(path); refresh(); }} />}
   </main>;

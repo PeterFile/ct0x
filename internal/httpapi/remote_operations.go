@@ -10,6 +10,7 @@ import (
 )
 
 type remoteBot struct {
+	PublicRole string                 `json:"public_role,omitempty"`
 	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
 	ID         domain.ID              `json:"id"`
 	Name       string                 `json:"name"`
@@ -92,12 +93,20 @@ func remoteOperations(s domain.Service) []Route {
 		remoteRead("/api/v1/bots", pageFields, func(q request) (domain.Page[remoteBot], error) {
 			page, err := s.Bots(q.ctx, q.page)
 			return remotePage(page, func(b domain.Bot) remoteBot {
-				return remoteBot{TeamHostID: remoteTeamHost(q.ctx), ID: b.ID, Name: b.Name, BotModel: b.BotModel}
+				bot := remoteBot{TeamHostID: remoteTeamHost(q.ctx), ID: b.ID, Name: b.Name, BotModel: b.BotModel}
+				if bot.TeamHostID != "" {
+					bot.Name = domain.PublicBotText(b.Name)
+					bot.PublicRole = domain.PublicBotText(b.PublicRole)
+				}
+				return bot
 			}), err
 		}),
 		remoteRead(channelPath+"/members", pageFields, func(q request) (domain.Page[remoteMember], error) {
 			page, err := s.Members(q.ctx, q.scope, q.page)
 			return remotePage(page, func(m domain.Member) remoteMember {
+				if remoteTeamHost(q.ctx) != "" && m.BotID != "" {
+					m.Name = domain.PublicBotText(m.Name)
+				}
 				return remoteMember{Scope: q.scope, ID: m.ID, BotID: m.BotID, TaskID: m.TaskID, Name: m.Name, Status: m.Status}
 			}), err
 		}),
@@ -119,7 +128,7 @@ func remoteOperations(s domain.Service) []Route {
 			}
 			page, err := s.InboxMessages(q.ctx, q.scope, domain.ID(q.query.Get("subarea_id")), mentions == "true", q.page)
 			return remotePage(page, func(m domain.InboxMessage) remoteInboxMessage {
-				return remoteInboxMessage{remoteMessage: visibleMessage(m.Message), SenderName: m.SenderName}
+				return remoteInboxMessage{remoteMessage: visibleMessage(m.Message), SenderName: domain.PublicBotText(m.SenderName)}
 			}), err
 		}),
 		remoteRead("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {

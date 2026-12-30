@@ -49,6 +49,7 @@ type nativeModelEgress struct {
 	oauthBlock  atomic.Bool
 	piLocal     atomic.Pointer[piLocalGateway]
 	piAuth      atomic.Value
+	browser     http.Handler
 	mu          sync.Mutex
 	closed      bool
 	pending     int
@@ -193,14 +194,16 @@ func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Reques
 		}
 	}
 	destination := egress.destination(req)
-	if destination == "" && gateway == nil {
+	egress.mu.Lock()
+	browser := egress.browser
+	if destination == "" && gateway == nil && browser == nil {
+		egress.mu.Unlock()
 		if addr := nativeModelTunnelAddress(req); egress.modelOnly && (addr == "auth.openai.com:443" || addr == "oauth2.googleapis.com:443") {
 			egress.oauthBlock.Store(true)
 		}
 		http.Error(w, "代理出口未授权", http.StatusForbidden)
 		return
 	}
-	egress.mu.Lock()
 	if egress.closed || egress.pending == nativeModelEgressMaxHandlers {
 		egress.mu.Unlock()
 		http.Error(w, "代理出口暂不可用", http.StatusServiceUnavailable)
@@ -216,6 +219,10 @@ func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Reques
 		egress.handlers.Done()
 	}()
 
+	if browser != nil {
+		browser.ServeHTTP(w, req)
+		return
+	}
 	if gateway != nil {
 		gateway.serve(w, req)
 		return
@@ -242,7 +249,7 @@ func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Reques
 	defer client.Close()
 	tunnel := &nativeModelTunnel{client: client, upstream: upstream}
 	egress.mu.Lock()
-	if egress.closed {
+	if egress.closed || egress.browser != nil {
 		egress.mu.Unlock()
 		return
 	}
@@ -317,6 +324,21 @@ func (egress *nativeModelEgress) quiesce() {
 	egress.mu.Lock()
 	defer egress.mu.Unlock()
 	egress.closed = true
+	egress.closeTunnels()
+}
+
+func (egress *nativeModelEgress) onlyBrowser(browser http.Handler) bool {
+	egress.mu.Lock()
+	defer egress.mu.Unlock()
+	if egress.closed || egress.browser != nil || !egress.modelOnly || browser == nil {
+		return false
+	}
+	egress.browser = browser
+	egress.closeTunnels()
+	return true
+}
+
+func (egress *nativeModelEgress) closeTunnels() {
 	for tunnel := range egress.active {
 		_ = tunnel.client.Close()
 		_ = tunnel.upstream.Close()

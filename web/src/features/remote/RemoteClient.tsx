@@ -22,12 +22,13 @@ type Status = {
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
 
-type Access = { workspace: boolean; team_workspace?: boolean; team_host_id?: string };
+type Access = { workspace: boolean; team_workspace?: boolean; team_host_id?: string; team_groups?: boolean; team_name?: string };
 
 async function readAccess(signal: AbortSignal): Promise<Access> {
   try {
     const access = await request<Access>("/api/v1/remote-access", { signal });
-    if (access.team_workspace && access.workspace ? !validId(access.team_host_id) : access.team_host_id !== undefined) {
+    if ((access.team_workspace && access.workspace ? !validId(access.team_host_id) : access.team_host_id !== undefined) ||
+        access.team_groups && (!access.workspace || !access.team_workspace || !access.team_host_id)) {
       throw new ApiError(409, { code: "conflict", message: "无法确认团队主机身份，请重新连接。" });
     }
     return access;
@@ -60,11 +61,14 @@ function Workspace({ host, status, checking, onHosts }: {
   host: string; status: Status; checking: boolean; onHosts: () => void;
 }) {
   const { data, error, refresh } = useForeground(readAccess, 0, true);
+  const team = data?.team_groups && data.team_host_id
+    ? { id: data.team_host_id, label: [data.team_name, host].filter(Boolean).join(" · ") } : undefined;
   const renderHost = (offline: boolean) => <div className="client-host">
     <Icon name="providers" size={14} /><span>{host}</span>
     <Connection status={status} checking={checking || offline || !!error} />
     {data?.team_workspace && <span className="client-team">
       <strong>{t("团队专用主机")}</strong>
+      {team && data.team_name && <span>{data.team_name}</span>}
       {data.workspace ? t("获准设备共享整个工作区，包括所有 Bot 和私聊记录。本设备可管理任务和处理单次审批。")
         : t("获准设备共享整个工作区，包括所有私聊记录。本设备仅可查看。")}
     </span>}
@@ -75,7 +79,7 @@ function Workspace({ host, status, checking, onHosts }: {
       primaryAction={error ? { label: t("重试"), onClick: refresh } : undefined}
       secondaryAction={{ label: t("切换主机"), onClick: onHosts }} />
   </main>;
-  return data.workspace === true ? <RemoteWorkspace key={data.team_host_id} teamHostID={data.team_host_id}
+  return data.workspace === true ? <RemoteWorkspace key={data.team_host_id} teamHostID={data.team_host_id} team={team}
     suspended={checking || !!error || status.path === "unreachable" || status.path === "connecting"}
     renderHost={renderHost} onHosts={onHosts} verify={refresh} />
     : <ReadOnlyWorkspace renderHost={renderHost} onHosts={onHosts} />;

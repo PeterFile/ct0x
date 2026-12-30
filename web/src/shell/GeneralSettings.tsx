@@ -1,3 +1,4 @@
+import { BrowserSettings } from "../features/browser/BrowserDevice";
 import { useState } from "react";
 import { getLocale, setLocale, useLocale, type Locale } from "../i18n";
 import { t } from "../i18n/shell";
@@ -21,7 +22,7 @@ export function LanguagePicker({ persist = true }: { persist?: boolean }) {
   </div>;
 }
 
-export function GeneralSettings() {
+export function GeneralSettings({ browserSharing }: { browserSharing?: boolean }) {
   return <div>
     <PageHeader title={t("通用设置")} />
     <div className="settings-language">
@@ -31,5 +32,6 @@ export function GeneralSettings() {
       </div>
       <LanguagePicker />
     </div>
+    {browserSharing && <BrowserSettings />}
   </div>;
 }

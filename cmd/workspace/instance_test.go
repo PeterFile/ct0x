@@ -344,7 +344,8 @@ func TestTeamWorkspaceStartup(t *testing.T) {
 		t.Helper()
 		child := launchInstance(t, dir, listen, args...)
 		client := &http.Client{Timeout: 3 * time.Second}
-		res, err := client.Get(child.url(t) + "/api/v1/workspace")
+		base := child.url(t)
+		res, err := client.Get(base + "/api/v1/workspace")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -356,6 +357,30 @@ func TestTeamWorkspaceStartup(t *testing.T) {
 		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&workspace) != nil ||
 			(len(args) > 0) != (workspace.Name == "团队工作区" && workspace.TeamHostID != "") {
 			t.Fatal("主机没有正确公开工作区身份")
+		}
+		if workspace.TeamHostID != "" {
+			for _, action := range []string{"status", "start"} {
+				req, err := http.NewRequest(http.MethodPost, base+"/api/v1/me/browser-device", strings.NewReader(`{"action":"`+action+`"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Origin", base)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", "team-browser-"+action)
+				response, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var state struct {
+					Running bool
+					Reason  string
+				}
+				decode := json.NewDecoder(response.Body).Decode(&state)
+				response.Body.Close()
+				if action == "status" && (response.StatusCode != 200 || decode != nil || state.Running || !strings.Contains(state.Reason, "个人主机")) || action == "start" && response.StatusCode != http.StatusForbidden {
+					t.Fatalf("团队主机不应开放专用浏览器，操作 %s 返回 %d", action, response.StatusCode)
+				}
+			}
 		}
 		child.stop(t, false)
 		return workspace.TeamHostID

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
+import { isClient } from "./api/clientState";
 import type { BranchSource } from "./api/types";
 import type { InspectionGrant } from "./api/suggestions";
 import { directChatsPath, directPath } from "./api/directChats";
@@ -339,6 +340,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
+  const browserSharing = !isClient && !workspace.error && !!workspace.data?.id && !workspace.data.team_host_id;
   const workspaceName = workspace.data?.team_host_id ? t("团队工作区") : workspace.data?.id === "workspace-default" && workspace.data.name === "默认工作空间"
     ? t("默认工作空间") : workspace.data?.name;
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
@@ -1083,7 +1085,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const chat = direct ? <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
-      messageRevision={directMessageRevision} resetRevision={changes.reset} activityFresh={status === "live"}
+      messageRevision={directMessageRevision} browserSharing={browserSharing} resetRevision={changes.reset} activityFresh={status === "live"}
       decisionsByMessage={directQuestions.pending} answersByMessage={directQuestions.history} onAnswer={refreshDecisions}
       questionError={directHistory.error || directList.error || decisions.error}
       questionChecking={!directReady || !decisionsReady || directHistory.revision !== directQuestionRevision}
@@ -1209,7 +1211,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
       page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
         updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "general" ? <GeneralSettings /> :
+      page === "general" ? <GeneralSettings browserSharing={browserSharing} /> :
       page === "remote" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}

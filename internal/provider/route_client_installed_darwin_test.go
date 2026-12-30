@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,6 +35,7 @@ import (
 )
 
 type darwinModelFixtureReply struct {
+	browserModel    string
 	proposal        string
 	schemaFields    []string
 	expectedContent []string
@@ -210,7 +212,11 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 	if err := os.Mkdir(zone, 0700); err != nil {
 		t.Fatal(err)
 	}
-	c := routeControl{dir: zone, home: filepath.Join(zone, "home"), cwd: filepath.Join(zone, "cwd"), tmp: filepath.Join(zone, "tmp"),
+	host.browserModel = reply.browserModel
+	if host.browserModel != "" && !verifiedBrowser.allows(p.spec, runtime.GOOS, host.executable.version, host.browserModel) {
+		t.Fatal("installed CLI is outside the verified model set")
+	}
+	c := routeControl{browser: host.browserModel != "", dir: zone, home: filepath.Join(zone, "home"), cwd: filepath.Join(zone, "cwd"), tmp: filepath.Join(zone, "tmp"),
 		profile: filepath.Join(zone, "codex"), auth: host.auth, alias: filepath.Join(zone, "codex", "auth.json"), executable: host.executable}
 	if err := c.prepare(); err != nil {
 		t.Fatal(err)
@@ -230,22 +236,30 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 		if err != nil {
 			return routeLaunch{}, err
 		}
-		cmd, err := c.command(ctx, proxy.listener.Addr().String(), "app-server", "--strict-config", "--listen", "stdio://")
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(syntheticCA) {
+			t.Fatal("invalid loopback CA")
+		}
+		l, err := c.modelLaunch(ctx, host, proxy, roots)
 		if err != nil {
 			_ = proxy.Close()
 			return routeLaunch{}, err
 		}
-		return routeLaunch{command: cmd, dir: c.cwd, current: host.current, kernel: true, cleanup: func() {
-			_ = proxy.Close()
-		}}, nil
+		l.cleanup = func() {}
+		return l, nil
 	}
 	if err := run(ctx, prepare); err != nil {
 		t.Fatalf("installed model turn: %v", err)
 	}
-	if connects.Load() < 1 || posts.Load() < 1 || (mode == "sse-retry" && posts.Load() != 2) {
+	if connects.Load() < 1 || posts.Load() < 1 || (mode == "sse-retry" && posts.Load() != 2) || (reply.browserModel != "" && posts.Load() != 1) {
 		t.Fatalf("unexpected fixture transport mode=%s CONNECT=%d model_attempts=%d", mode, connects.Load(), posts.Load())
 	}
 
+	if reply.browserModel != "" {
+		if _, err := os.Lstat(c.alias); !os.IsNotExist(err) {
+			t.Fatal("authentication reload alias survived dispatch")
+		}
+	}
 	after, err := os.ReadFile(host.auth)
 	if err != nil || !bytes.Equal(after, auth) {
 		t.Fatalf("synthetic original login changed: %v", err)
@@ -281,6 +295,15 @@ func darwinRouteModelFixture(t *testing.T, access, mode string, reply darwinMode
 	cert, ca := darwinRouteFixtureTLS(t)
 	var posts atomic.Int32
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var n int32
+		if reply.browserModel != "" {
+			if r.Method == http.MethodPost {
+				n = posts.Add(1)
+			}
+			if r.Header.Get(browserChannelHeader) != "" || r.Method == http.MethodPost && r.Header.Get("Authorization") != "Bearer "+access {
+				t.Error("unexpected local binding or model account")
+			}
+		}
 		if r.Header.Get("Authorization") != "Bearer "+access {
 			http.Error(w, "expected synthetic login", http.StatusUnauthorized)
 			return
@@ -320,11 +343,23 @@ func darwinRouteModelFixture(t *testing.T, access, mode string, reply darwinMode
 			http.Error(w, "invalid fixture request body", http.StatusBadRequest)
 			return
 		}
-		if !darwinRouteStrictModelRequest(t, body, reply) {
+		if reply.browserModel != "" {
+			var data struct {
+				Model string
+				Tools []json.RawMessage
+			}
+			if json.Unmarshal(body, &data) != nil || data.Model != reply.browserModel || len(data.Tools) != 0 || !bytes.Contains(body, []byte("controlled-selection")) || r.URL.Path != "/backend-api/codex/responses" {
+				t.Errorf("unexpected request model=%t tools=%d input=%t path=%t", data.Model == reply.browserModel, len(data.Tools), bytes.Contains(body, []byte("controlled-selection")), r.URL.Path == "/backend-api/codex/responses")
+				http.Error(w, "invalid browser request", http.StatusBadRequest)
+				return
+			}
+		} else if !darwinRouteStrictModelRequest(t, body, reply) {
 			http.Error(w, "unexpected fixture model request shape", http.StatusBadRequest)
 			return
 		}
-		n := posts.Add(1)
+		if reply.browserModel == "" {
+			n = posts.Add(1)
+		}
 		if len(reply.inputSequence) > 0 {
 			if n > int32(len(reply.inputSequence)) || !bytes.Contains(body, []byte(reply.inputSequence[n-1])) {
 				t.Error("routing request lost its source")
@@ -339,16 +374,27 @@ func darwinRouteModelFixture(t *testing.T, access, mode string, reply darwinMode
 				}
 			}
 		}
+		if reply.browserModel != "" {
+			switch mode {
+			case "redirect-307", "redirect-308", "not-modified":
+				status := map[string]int{"redirect-307": 307, "redirect-308": 308, "not-modified": 304}[mode]
+				w.Header().Set("Location", "/backend-api/codex/responses")
+				w.WriteHeader(status)
+				return
+			}
+		}
 		if mode == "unauthorized" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, `{"error":{"message":"synthetic authorization rejected","code":"invalid_api_key"}}`)
 			return
 		}
-		t.Logf("synthetic HTTPS model received %s %s with structured response schema", r.Method, r.URL.Path)
+		if reply.browserModel == "" {
+			t.Logf("synthetic HTTPS model received %s %s with structured response schema", r.Method, r.URL.Path)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		events := darwinRouteResponseEvents(fmt.Sprintf("synthetic-sse-%d", n), reply.proposal)
-		if mode == "sse-retry" && n == 1 {
+		if (mode == "sse-retry" || mode == "browser-lost") && n == 1 {
 			events = events[:1]
 			t.Log("synthetic SSE inference ended before completion")
 		}

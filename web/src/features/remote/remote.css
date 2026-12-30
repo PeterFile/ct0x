@@ -203,3 +203,27 @@ button.client-row.button-link:is([aria-current], :focus-visible) { background: v
   .client-active .client-reader > [role="region"] { padding-inline: var(--space-3); scrollbar-gutter: auto; }
   .client-active .discussion-composer { padding-inline: var(--space-2); }
 }
+.client-group-choices { display: grid; gap: var(--space-1); }
+.client-group-choices .client-row[aria-pressed="true"] { background: var(--select-soft); color: var(--select-text); }
+.client-group-choices .client-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.client-group-choices small { color: var(--color-secondary); font-size: var(--text-meta); }
+.client-active .client-reader article[data-team-group] { padding-right: 4rem; }
+.client-group-date {
+  text-align: center;
+  margin-top: var(--space-3);
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.client-active .client-group-reply { position: absolute; top: 0; right: 2rem; }
+.client-group-quote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-left: 2px solid var(--color-muted);
+  color: var(--color-secondary);
+  padding-left: var(--space-2);
+  font-size: var(--text-compact);
+  margin-block: var(--space-1);
+}
+.client-group-quote span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -133,7 +133,7 @@ func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Even
 		return nil, nil, nil
 	}
 	target, err := s.newDirectTarget(tx, j.chat.DirectChatInput)
-	if err != nil || !target.bot.UpdatedAt.Equal(j.bot.UpdatedAt) || j.turn.Origin != domain.DirectLocalInput {
+	if err != nil || !target.bot.UpdatedAt.Equal(j.bot.UpdatedAt) || j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput {
 		return decline("私聊或 Bot 配置已变化，未创建 Bot。请重新规划。")
 	}
 	if err := teamNameAvailable(tx, bots); err != nil {
@@ -219,9 +219,14 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 				return plan, err
 			}
 			turn, err := tx.DirectTurn(plan.SourceTurnID)
-			if err != nil || turn.Origin != domain.DirectLocalInput || turn.ChatID != c.ID || turn.State != domain.RunSucceeded ||
+			if err != nil || turn.BrowserRead != nil || turn.Origin != domain.DirectLocalInput || turn.ChatID != c.ID || turn.State != domain.RunSucceeded ||
 				turn.ReplyMessageID != message || c.Branch != nil {
 				return plan, domain.Forbidden
+			}
+			source, err := tx.DirectMessage(c.ID, turn.MessageID)
+			if err != nil || source.SourceKind != domain.SourceUser || source.SenderID != c.OwnerID ||
+				source.ReplyToMessageID != "" || source.InheritedAuthor != "" || reportedBotRequest(source.Content) {
+				return plan, domain.Problem{Code: domain.Forbidden, Message: "无法核实原始组队指令，请在私聊中直接说明你的要求。"}
 			}
 			target, err := s.newDirectTarget(tx, c.DirectChatInput)
 			if err != nil {
