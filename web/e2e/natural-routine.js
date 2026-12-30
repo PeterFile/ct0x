@@ -40,6 +40,13 @@ async page => {
     return times[0];
   };
   const capture = async (name, control) => {
+    await page.mouse.move(1, 1);
+    await frame();
+    await button("写入待确认").waitFor({ state: "hidden" });
+    if (await panel.isVisible()) {
+      await button("新建计划", panel).and(panel.locator("button:enabled")).waitFor();
+      if (name !== "new-1440") await text(panel, "花店例行工作").waitFor();
+    }
     await control.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
     await frame();
     const bad = await control.evaluate(node => {
