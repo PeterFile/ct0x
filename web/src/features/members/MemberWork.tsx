@@ -15,6 +15,7 @@ import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
+import type { ChatAuthor } from "../chat/authorNames";
 import { statuses } from "../chat/liveStatus";
 import { questionSummary } from "../inbox/inboxData";
 import { taskStates } from "../operations/task-status";
@@ -179,12 +180,16 @@ function ProfileSkills({ skills }: { skills: string[] }) {
   </div>;
 }
 
-export function WorkMenu({ member, recipientTarget, onRecipient, close }: { member: Member; recipientTarget?: string; onRecipient: () => void; close: () => void }) {
+export function WorkMenu({ member, author, recipientTarget, onRecipient, close }: {
+  member: Member; author?: ChatAuthor; recipientTarget?: string; onRecipient: () => void; close: () => void;
+}) {
   const context = useContext(MemberWork);
   const { actions, fallback, decisions } = useMemberActivity();
   const identity = useIdentity(member.id);
   const action = actions.get(member.id) ?? fallback;
   const name = member.name || t("成员");
+  const suffix = author ? undefined : identity.suffix;
+  const title = author?.name ?? name;
   const questions = decisions.filter(item => decisionMember(item) === member.id);
   const canEdit = member.status === "active" && context?.onEdit && !context.readOnly;
   const botId = member.bot_id;
@@ -280,14 +285,14 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       </div>
       <div className="profile-heading" role="presentation">
         <div className="profile-name-row" role="presentation">
-          <MemberName id={member.id} distinguish>{name}</MemberName>
+          <MemberName id={member.id} distinguish={!author}>{title}</MemberName>
           {isAdmin && <Badge size="sm">{t("管理员")}</Badge>}
         </div>
         <small className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>{statusText}</small>
       </div>
     </div>
     <div className="profile-body" role="presentation">
-      {member.role && member.role !== identity.suffix && <ProfileRole role={member.role} />}
+      {member.role && member.role !== suffix && <ProfileRole role={member.role} />}
       {(member.provider_id || member.model) && <div className="profile-config">
         {member.provider_id && <ProfileValue label="Agent" value={member.provider_id} />}
         {member.model && <ProfileValue label={t("模型")} value={member.model} />}
@@ -317,7 +322,8 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       </Button>}
     </div>}
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
-      data-member-popup-sub="true" role="menu" aria-label={t("{0}{1}的更多操作", name, identity.suffix ? " " + identity.suffix : "")}
+      data-member-popup-sub="true" role="menu" aria-label={t("{0}{1}的更多操作", title, suffix ? " " + suffix : "")}
+      aria-description={author?.description}
       onKeyDown={event => handleMenuKey(event, key => {
         if (key === "Escape") closeMore(true);
         else {

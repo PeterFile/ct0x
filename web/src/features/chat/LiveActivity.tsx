@@ -19,7 +19,7 @@ import type { AgentRun, Attempt, Member, Message, ReplySteps, RunChanges } from 
 import { StreamingMessage } from "./StreamingMessage";
 import type { PreviewReference } from "./MessageContent";
 import { toolAction } from "../toolAction";
-import { recipientNames } from "./mentions";
+import { chatNames } from "./authorNames";
 import { BotLink } from "./BotLink";
 import { useDecisionExpiry } from "../inbox/Inbox";
 import { duration } from "../trace/trace";
@@ -290,13 +290,14 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
   steerEnabled?: boolean;
 }) {
   const locale = useLocale();
-  const labels = useMemo(() => recipientNames([...names.values()]), [names, locale]);
+  const { recipients, authors } = useMemo(() => chatNames([...names.values()]), [names, locale]);
   const active = [...activity?.values() ?? []].filter(run => !run.closed);
   if (!active.length) return null;
   return <section className="live-controls" aria-label={t("回复进度")}>
     {active.map(run => {
       const record = names.get(run.member_id);
-      const member = labels.get(run.member_id)?.recipient ?? t("成员");
+      const author = authors.get(run.member_id);
+      const member = author?.name ?? recipients.get(run.member_id)?.recipient ?? t("成员");
       const parallel = active.some(other => other !== run && other.member_id === run.member_id);
       const target = runTarget(run, member, parallel);
       const assignment = run.attempt_id;
@@ -309,8 +310,8 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const stopLabel = stopping === "pending" ? t("正在请求停止…") : t("停止运行");
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
-        <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
-        <BotLink member={record} plain>{identity}</BotLink>
+        <ActiveAvatar member={record} author={author} id={run.member_id} name={member} size={22} />
+        <BotLink member={record} author={author} plain>{identity}</BotLink>
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <Button type="button" variant="ghost" size="xs" aria-label={stopLabel} aria-description={target}
@@ -343,10 +344,11 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
 }) {
   const work = useContext(MemberWork);
   const locale = useLocale();
-  const labels = useMemo(() => recipientNames([...names.values()]), [names, locale]);
+  const { recipients, authors } = useMemo(() => chatNames([...names.values()]), [names, locale]);
   function renderRun({ run, first, text, tools, receipt }: Segment) {
     const record = names.get(run.member_id);
-    const member = labels.get(run.member_id)?.recipient ?? t("成员");
+    const author = authors.get(run.member_id);
+    const member = author?.name ?? recipients.get(run.member_id)?.recipient ?? t("成员");
     const identity = text ? <MemberName id={run.member_id} tinted>{member}</MemberName> : member;
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     const result = receipt && liveReceipt(run, receipt.reason);
@@ -358,9 +360,9 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
       <div>
         <header>
           <span className="message-heading">
-            {text && !run.closed && <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />}
+            {text && !run.closed && <ActiveAvatar member={record} author={author} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />}
             <span className="message-author">
-              <BotLink member={record} plain={!!text}>
+              <BotLink member={record} author={author} plain={!!text}>
                 {text && run.closed ? <span className="live-sender"><Avatar id={run.member_id} size={32} />{identity}</span> : identity}
               </BotLink>
               {text && administratorId === run.member_id && <AdminMark />}
