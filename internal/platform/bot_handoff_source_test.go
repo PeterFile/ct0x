@@ -114,11 +114,26 @@ func TestBotHandoffReportedClaim(t *testing.T) {
 	}
 	msg := localHandoff(t, f, source.ID, plainHandoffSource, "queued")
 	delivery := handoffReceiver(t, f, recipient)
-	f.directState(t, delivery.ID, domain.DirectQueued)
+	queued := f.directState(t, delivery.ID, domain.DirectQueued)
 	markHandoffSource(t, f, source.ID)
 	close(release)
 	f.directState(t, busy.ID, domain.RunSucceeded)
-	f.directState(t, delivery.ID, domain.RunNotStarted)
+	failed := f.directState(t, delivery.ID, domain.RunFailed)
+	if queued.TurnID == "" || failed.TurnID != queued.TurnID {
+		t.Fatal("交接失败时更换了排队轮次")
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		turn, err := r.DirectTurn(queued.TurnID)
+		if err != nil {
+			return err
+		}
+		if turn.ChatID != delivery.ID || turn.State != domain.RunNotStarted || turn.ClaimToken != "" || turn.AcceptedAt != nil || turn.Receipt != nil {
+			t.Fatal("旧交接被领取或执行")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if len(f.p.runs) != 0 {
 		t.Fatal("旧转述在领取时传给了收件人")
 	}
