@@ -22,7 +22,10 @@ async page => {
   await button("Bot", nav).click();
   await button("总管", page.locator("#project-list")).click();
   await composer.fill("产品发布");
-  await button("dr eggbot · 规划 Bot 团队").click();
+  const planner = button("dr eggbot · 规划 Bot 团队");
+  await planner.hover();
+  await page.getByRole("tooltip", { name: "组队", exact: true }).waitFor();
+  await planner.click();
   if (!(await composer.inputValue()).startsWith("dr eggbot") || !(await composer.inputValue()).endsWith("产品发布")) {
     throw Error("引导入口丢失草稿");
   }

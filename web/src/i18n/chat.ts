@@ -1,6 +1,7 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "组队": "Plan team",
   "dr eggbot · 规划 Bot 团队": "dr eggbot · Plan a Bot team",
   "dr eggbot，帮我规划一组 Bot，目标是": "dr eggbot, plan a team of Bots to ",
   "正在核对组队结果，请稍候。": "Checking the team setup. Please wait.",
@@ -17,6 +18,8 @@ export const t = translator({
   "仅创建 Bot，默认不分配任务或开通新权限。": "Only create the Bots. No tasks are assigned or extra permissions granted.",
   "创建 {0} 个 Bot": "Create Bots ({0})",
   "忽略": "Dismiss",
+  "任务产物": "Task artifacts",
+  "频道产物": "Channel artifacts",
   "频道成员": "Channel member",
   "你": "You",
   "成员": "Member",

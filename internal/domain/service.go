@@ -141,6 +141,8 @@ type ModelAccountProvider interface {
 }
 
 type Service interface {
+	ArtifactNotes(context.Context, ID, ID, PageQuery) (Page[ArtifactNote], error)
+	ChangeArtifactNotes(context.Context, ID, ArtifactNoteAction, Mutation) (ArtifactNoteResult, error)
 	ReadReceipt(context.Context, ReceiptQuery, Mutation) (json.RawMessage, error)
 	Conversations(context.Context) (Conversations, error)
 	SetConversationPin(context.Context, ConversationPin, Mutation) (ConversationPin, error)
@@ -214,6 +216,9 @@ type Service interface {
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
+	ArtifactVersions(context.Context, Scope, ArtifactQuery) (Page[ArtifactVersion], error)
+	ArtifactVersion(context.Context, ID, ID) (ArtifactVersion, error)
+	ArtifactContent(context.Context, ID, ID, string) (ArtifactContent, error)
 	Changes(context.Context, Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(context.Context, ID, ID, string) (WorktreeDiffPage, error)
 	ChangeFileContent(context.Context, ID, ID, string) (ChangeFilePage, error)

@@ -383,6 +383,9 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes {
 			return nil, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 length 超出允许范围：当前值为 %d，允许范围为 1 到 %d 字节", in.Length, domain.MaxWorkspaceReadChunkBytes)}
 		}
+		if strings.HasPrefix(string(in.AttachmentID), artifactPacketPrefix) {
+			return s.readArtifactFeedback(ctx, id, in)
+		}
 		return s.readAttachment(ctx, id, in)
 	case domain.ToolReadHistory:
 		in, ok := call.Input.(domain.ToolReadHistoryInput)
