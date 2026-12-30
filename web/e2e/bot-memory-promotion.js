@@ -188,7 +188,7 @@ async page => {
     await timeline.getByText(notice, { exact: true }).waitFor();
     for (const { record, source, fields } of saved) {
       await button("频道侧栏").click();
-      await button("项目经验").click();
+      await button("资料库").click();
       await page.getByRole("button", { name: new RegExp(fields.problem) }).click();
       const detail = by(page, "region", "经验详情");
       const link = button(source.system_receipt ? "查看系统确认记录" : "查看原始消息", detail);

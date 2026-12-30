@@ -73,6 +73,12 @@ async page => {
     const replies = (await read("/" + target.id + "/messages")).items.filter(m => m.source_kind === "member");
     if (reports.length !== 1 || replies.length !== 1 || reports[0].sender_id !== target.bot_id ||
         replies[0].sender_id !== target.bot_id || reports[0].content !== replies[0].content) throw Error("回报与收件会话不符");
+    const { bots } = await (await fetch("/api/v1/conversations")).json();
+    const origin = bots.find(bot => bot.id === source.bot_id);
+    const peer = bots.find(bot => bot.id === target.bot_id);
+    if (!origin?.primary || origin.primary_chat_id !== source.id || !peer || peer.primary_chat_id || peer.primary) {
+      throw Error("交接改变了工作区主 Bot 或收件人主聊");
+    }
     return { sender: source.bot_id, recipient: request.recipient_id, delivery: target.id, reply: replies[0].sender_id, report: reports[0].sender_id };
   }, { source, request });
   await page.setViewportSize({ width: 1440, height: 900 });

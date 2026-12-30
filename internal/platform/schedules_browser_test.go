@@ -17,7 +17,7 @@ func TestSchedulesBrowser(t *testing.T) {
 	}
 	f := newDirectFixture(t, false, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
 		switch {
-		case strings.Contains(req.Prompt, "核对海棠周报"):
+		case strings.Contains(req.Prompt, "核对海棠周报，补充本月趋势"):
 			return "海棠周报已核对。"
 		case strings.Contains(req.Prompt, "整理本月读书清单"):
 			return "本月读书清单已分组。"

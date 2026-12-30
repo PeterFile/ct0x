@@ -35,10 +35,10 @@ async page => {
   await page.mouse.wheel(0, 165);
   await page.waitForFunction(() => document.querySelector(".task-panel > .ops").scrollTop > 40);
   const position = await panel.evaluate(el => el.scrollTop);
-  await button("频道设置").focus();
+  await button("成员").focus();
   if (await panel.evaluate(el => el.scrollTop) !== position) throw Error("固定标题栏获取焦点时改变了表单滚动");
   await page.keyboard.press("Enter");
-  await button("任务").click();
+  await button("详情").click();
   await title.waitFor();
   if (await panel.evaluate(el => el.scrollTop) !== position || !await title.evaluate(el => el.selectionStart === 1 && el.selectionEnd === 3)) {
     throw Error("切回任务未恢复表单滚动和选区");

@@ -2,7 +2,9 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -57,6 +59,77 @@ func TestBotHandoffMemoryAndPrimary(t *testing.T) {
 	}
 	if len(f.readBotMemory(t, sender).Items) != 1 || len(f.readBotMemory(t, recipient).Items) != 0 {
 		t.Fatal("权限规则或回报写入了 Bot 记忆")
+	}
+}
+
+func TestBotHandoffRosterAndBudget(t *testing.T) {
+	reply := "清单开头" + strings.Repeat("甲", 10000) + "清单结论"
+	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if req.SingleUse {
+			return reply
+		}
+		return "已整理"
+	})
+	sender := f.documentBot(t, "小云")
+	role := "校对名单"
+	peer, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "小圆", Role: "内部校验步骤", PublicRole: &role, ProviderID: "test"}, key("peer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := f.directChat(t, sender, "", "发送方主聊")
+	private := true
+	const memory = "留在发件方的工作日偏好"
+	f.applyBotMemory(t, f.readBotMemory(t, sender), domain.MemoryAction{Action: "save", Private: &private, Content: memory}, "preference")
+	in := localHandoff(t, f, origin.ID, "发给小圆：核对三月名单", "delegate")
+	first := nextRun(t, f.p)
+	if !first.SingleUse || first.MCPURL != "" || first.MCPToken != "" || first.OpenQuestion != nil ||
+		strings.Contains(first.Prompt+first.SystemPrompt, "workspace_bots") || strings.Contains(first.Prompt, memory) ||
+		!strings.Contains(first.Prompt, "内部校验步骤") || !strings.Contains(first.Prompt, "核对三月名单") {
+		t.Fatal("单次交接丢失收件人自己的配置，或继承了原聊资料和名册")
+	}
+	delivery := handoffReceiver(t, f, peer.ID)
+	f.directState(t, delivery.ID, domain.RunSucceeded)
+	if _, err := f.s.SetPrimaryBot(f.ctx, peer.ID, key("switch")); err != nil {
+		t.Fatal(err)
+	}
+	index, err := f.s.Conversations(f.ctx)
+	if err != nil || len(index.Bots) != 2 || !index.Bots[0].Primary || index.Bots[0].ID != peer.ID ||
+		index.Bots[0].PrimaryChatID != "" || index.Bots[1].PrimaryChatID != origin.ID {
+		t.Fatal("切换工作区主 Bot 时把只读交接当成了主会话", err)
+	}
+	target := domain.ScheduleTarget{Kind: "direct_chat", BotID: peer.ID, DirectChatID: delivery.ID, Content: "核对四月名单"}
+	if _, err := f.s.CreateSchedule(f.ctx, domain.ScheduleInput{Title: "不能定时", Target: target,
+		Rule: domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5}}, key("schedule")); !errors.Is(err, domain.Forbidden) {
+		t.Fatal("交接会话可以被定时任务继续使用", err)
+	}
+	longRole := strings.Repeat("公开", 40)
+	for i := range 20 {
+		name := fmt.Sprintf("同事%02d", i)
+		if _, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: name, Role: "私有职责", PublicRole: &longRole, ProviderID: "test"}, key(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	question := "小圆的结论是什么？" + strings.Repeat("乙", 16000)
+	f.directSend(t, origin.ID, question)
+	second := nextRun(t, f.p)
+	var packet struct {
+		Bots     []domain.BotRosterEntry `json:"workspace_bots"`
+		Reports  []domain.Message        `json:"handoff_reports"`
+		Messages []domain.Message        `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(second.Prompt), &packet); err != nil || second.SingleUse || len(second.Prompt) > 64<<10 ||
+		len(packet.Messages) != 1 || packet.Messages[0].Content != question || len(packet.Bots) < 3 || packet.Bots[2].Role != longRole || !packet.Bots[0].Self ||
+		packet.Bots[0].ID != sender || !packet.Bots[1].Primary || packet.Bots[1].ID != peer.ID || packet.Bots[1].Role != role ||
+		strings.Contains(second.Prompt, "内部校验步骤") || strings.Contains(second.Prompt, "私有职责") || !strings.Contains(second.Prompt, memory) {
+		t.Fatal("原聊未在预算内保留实际请求、本人记忆和公开名册", err)
+	}
+	if len(packet.Reports) != 1 || packet.Reports[0].SenderID != peer.ID || packet.Reports[0].ReplyToMessageID != in.ID ||
+		!strings.HasPrefix(packet.Reports[0].Content, "清单开头") || !strings.HasSuffix(packet.Reports[0].Content, "清单结论") {
+		t.Fatal("缺少已核验回报的两端内容或引用关系")
+	}
+	done := f.directState(t, origin.ID, domain.RunSucceeded)
+	if used := previewMemory(t, f, origin.ID, "你这次调用了哪些记忆？"); used.ReplyID != done.MessageID || len(used.References) != 1 || used.References[0].Content != memory {
+		t.Fatal("合并名册和回报后，记忆回执与真实输入不符")
 	}
 }
 
