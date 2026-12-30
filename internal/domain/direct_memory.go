@@ -65,7 +65,8 @@ type MemoryReferenceKey struct {
 
 type DirectMemoryReference struct {
 	MemoryReferenceKey
-	Content string `json:"content"`
+	Content   string     `json:"content"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 type DirectMemoryRecord struct {

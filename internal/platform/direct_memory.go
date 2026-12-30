@@ -101,13 +101,14 @@ func (s *Service) directMemoryReferences(ctx context.Context, c domain.DirectCha
 			return domain.DirectMemoryPreview{}, err
 		}
 		out.ReplyID = record.ReplyID
-		current := make(map[domain.MemoryReferenceKey]string)
+		current := make(map[domain.MemoryReferenceKey]domain.DirectMemoryReference)
 		for _, item := range docs.references(r, ref, domain.Scope{ProjectID: c.ProjectID}, now()) {
-			current[item.key()] = item.Content
+			key := item.key()
+			current[key] = domain.DirectMemoryReference{MemoryReferenceKey: key, Content: item.Content, ExpiresAt: item.ExpiresAt}
 		}
 		for _, key := range record.References {
-			if content, ok := current[key]; ok {
-				out.References = append(out.References, domain.DirectMemoryReference{MemoryReferenceKey: key, Content: content})
+			if source, ok := current[key]; ok {
+				out.References = append(out.References, source)
 			} else {
 				out.Hidden++
 			}

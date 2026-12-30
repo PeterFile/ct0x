@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText } from "../../api/client";
-import { applyDirectMemory, type DirectMemory } from "../../api/directMemory";
+import { applyDirectMemory, previewDirectMemory, type DirectMemory, type MemorySources } from "../../api/directMemory";
 import type { DirectChat } from "../../api/types";
 import { t } from "../../i18n/chat";
 import { Button } from "../../ui/Button";
@@ -15,7 +15,65 @@ export type MemoryNotice = DirectMemory | { action: "saved"; operation: keyof ty
 
 type Attempt = { key: string; id?: string };
 
-export function DirectMemoryCard({ memory, chat, stale, dismiss, done, locate }: {
+function ReferenceList({ memory, chat, visible, botRevision }: {
+  memory: MemorySources; chat: DirectChat; visible: boolean; botRevision: number;
+}) {
+  const [verified, setVerified] = useState(memory.references);
+  const previous = useRef({ memory, chat, visible, botRevision });
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = { memory, chat, visible, botRevision };
+    const original = memory.references;
+    if (prior.memory !== memory) setVerified(original);
+    if (!memory.reply_id || !original?.length) return;
+    let pending: AbortController | undefined;
+    const check = async () => {
+      pending?.abort();
+      setVerified([]);
+      if (!visible || document.hidden) return;
+      const controller = new AbortController();
+      pending = controller;
+      const latest = await previewDirectMemory(chat, {
+        content: "你这次调用了哪些记忆？", reply_to_message_id: memory.reply_id,
+      }, controller.signal).catch(() => undefined);
+      if (controller.signal.aborted || latest?.action !== "references") return;
+      setVerified(original.filter(ref => latest.references?.some(item =>
+        item.kind === ref.kind && item.item_id === ref.item_id && item.revision === ref.revision &&
+        item.content === ref.content && item.expires_at === ref.expires_at)));
+    };
+    if (!visible || document.hidden || !prior.visible || prior.botRevision !== botRevision || prior.chat !== chat) void check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      pending?.abort();
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [memory, chat, visible, botRevision]);
+
+  const [lastTick, setLastTick] = useState(Date.now);
+  const now = Math.max(lastTick, Date.now());
+  const sources = (verified ?? []).filter(ref => !ref.expires_at || Date.parse(ref.expires_at) > now);
+  const deadline = sources.reduce((next, ref) => ref.expires_at ? Math.min(next, Date.parse(ref.expires_at)) : next, Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    const timer = window.setTimeout(() => setLastTick(Date.now()), Math.min(deadline - Date.now(), 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [deadline, lastTick]);
+
+  const hidden = (memory.hidden ?? 0) + (memory.references?.length ?? 0) - sources.length;
+  return <>
+    {!!memory.reply_id && !sources.length && !hidden && <p>{t("这次请求没有附带记忆或 Bot 文档。")}</p>}
+    {sources.map(ref => <details key={ref.item_id ?? ref.kind}>
+      <summary>{documents[ref.kind]} · {ref.content.slice(0, 48)}{ref.content.length > 48 && "…"}</summary>
+      <p>{ref.content}</p>
+    </details>)}
+    {!!hidden && <small role="status">{t("{0} 条参考已变更、失效或暂时无法核对，已隐藏原文。", hidden)}</small>}
+  </>;
+}
+
+export function DirectMemoryCard({ memory, chat, stale, dismiss, done, locate, visible = true, botRevision = 0 }: {
+  visible?: boolean; botRevision?: number;
   memory: MemoryNotice; chat: DirectChat; stale: boolean; dismiss: () => void; done: () => void; locate: (id: string) => void;
 }) {
   const [selected, select] = useState<string>();
@@ -30,19 +88,13 @@ export function DirectMemoryCard({ memory, chat, stale, dismiss, done, locate }:
     </div>
   </div>;
   if (memory.action === "references") {
-    const sources = memory.references ?? [];
     return <section className="composer-notice direct-memory" aria-label={t("本轮记忆来源")}>
       <div className="direct-memory-heading">
         <strong role="status">{memory.reply_id ? t("本次请求附带的记忆") : t("这段私聊还没有可核对的回复")}</strong>
         <Button type="button" variant="link" size="sm" onClick={dismiss}>{t("关闭")}</Button>
       </div>
       {memory.reply_id && <Button type="button" variant="link" size="sm" onClick={() => memory.reply_id && locate(memory.reply_id)}>{t("查看对应回复")}</Button>}
-      {!!memory.reply_id && !sources.length && !memory.hidden && <p>{t("这次请求没有附带记忆或 Bot 文档。")}</p>}
-      {sources.map(ref => <details key={ref.item_id ?? ref.kind}>
-        <summary>{documents[ref.kind]} · {ref.content.slice(0, 48)}{ref.content.length > 48 && "…"}</summary>
-        <p>{ref.content}</p>
-      </details>)}
-      {!!memory.hidden && <small>{t("{0} 条参考已变更、失效或暂时无法核对，已隐藏原文。", memory.hidden)}</small>}
+      <ReferenceList memory={memory} chat={chat} visible={visible} botRevision={botRevision} />
     </section>;
   }
   const { action, matches = [] } = memory;

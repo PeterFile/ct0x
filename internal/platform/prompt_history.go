@@ -398,6 +398,13 @@ func loadTaskHistory(r domain.Reader, job run, assignment domain.ID, input *cont
 			if !found {
 				continue
 			}
+			if _, trigger := pending[message.ID]; !trigger && strings.HasPrefix(message.Content, artifactRequestPrefix) {
+				if _, err := r.ArtifactFeedbackProgress(job.turn.Scope, message.ID); err == nil {
+					continue
+				} else if !errors.Is(err, domain.NotFound) {
+					return nil, err
+				}
+			}
 			input.WorkInputs = append(input.WorkInputs, contextpack.WorkInput{ID: item.ID, SourceMessageID: item.SourceMessageID})
 			if _, exists := pending[message.ID]; !exists {
 				pending[message.ID] = struct{}{}

@@ -33,6 +33,8 @@ export const t = translator({
   "确认忘掉": "Confirm removal",
   "保存记忆": "Save memory",
   "草稿已修改，请取消后重新发送。": "The draft changed. Cancel and send it again.",
+  "任务产物": "Task artifacts",
+  "频道产物": "Channel artifacts",
   "频道成员": "Channel member",
   "你": "You",
   "成员": "Member",

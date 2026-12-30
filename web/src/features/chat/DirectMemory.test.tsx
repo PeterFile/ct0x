@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
 import { directMemoryCandidate } from "../../api/directMemory";
@@ -6,6 +6,7 @@ import { directPath } from "../../api/directChats";
 import type { DirectChat } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
+import { DirectMemoryCard } from "./DirectMemory";
 
 stubDialogMethods();
 
@@ -18,11 +19,12 @@ const identity = { bot_id: chat.bot_id, chat_id: chat.id };
 const before = { ...identity, preview_id: "proof", base_revision: "before" };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
 
-function open(respond: (path: string, init: RequestInit) => Response) {
+function open(respond: (path: string, init: RequestInit) => Response | Promise<Response>) {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
     init.method === "POST" ? respond(url, init) : Response.json({ items: [] }));
   render(<Chat direct={chat} path={path} messageRevision={0} visible members={[]} uploads={[]}
@@ -92,6 +94,72 @@ it("回查只渲染本次返回的资料，旧条目只显示隐藏数量", asyn
   expect(card).toHaveTextContent("2 条参考已变更");
   expect(input).toHaveValue("");
   expect(pendingWrites()).toEqual([]);
+});
+
+it("记忆来源到期后移除摘要和已展开的原文，保留其他有效来源", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  render(<DirectMemoryCard memory={{ ...identity, action: "references", reply_id: "reply", hidden: 1, references: [
+    { kind: "memory", item_id: "x", revision: "r1", content: "周报摘要", expires_at: "2030-01-01T00:00:01Z" },
+    { kind: "memory", item_id: "y", revision: "r2", content: "月报摘要", expires_at: "2030-01-01T00:00:02Z" },
+    { kind: "user", revision: "r3", content: "长期资料" },
+  ] }} chat={chat} stale={false} dismiss={vi.fn()} done={vi.fn()} locate={vi.fn()} />);
+  const card = screen.getByRole("region", { name: "本轮记忆来源" });
+  fireEvent.click(screen.getByText("MEMORY.md · 周报摘要"));
+  act(() => vi.advanceTimersByTime(999));
+  expect(screen.getByText("周报摘要")).toBeVisible();
+  act(() => vi.advanceTimersByTime(1));
+  expect(card).not.toHaveTextContent("周报摘要");
+  expect(card).toHaveTextContent("2 条参考已变更");
+  expect(card).toHaveTextContent("MEMORY.md · 月报摘要");
+  act(() => vi.advanceTimersByTime(1000));
+  expect(card).not.toHaveTextContent("月报摘要");
+  expect(card).toHaveTextContent("3 条参考已变更");
+  expect(card).toHaveTextContent("USER.md · 长期资料");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("切回私聊只核对原回复的记忆来源，迟到的回查不能恢复已撤销原文或消费新草稿", async () => {
+  const requests: { url: string; body: unknown }[] = [];
+  const original = { ...identity, action: "references", reply_id: "reply", references: [
+    { kind: "memory", item_id: "x", revision: "r1", content: "已经撤销" },
+    { kind: "user", revision: "r2", content: "仍然可用" },
+  ] };
+  let finish!: (response: Response) => void;
+  const input = open((url, init) => {
+    requests.push({ url, body: JSON.parse(String(init.body)) });
+    if (requests.length === 1) return Response.json(original);
+    if (requests.length === 2) return new Promise<Response>(resolve => { finish = resolve; });
+    return Response.json({ ...original, references: original.references.slice(1), hidden: 1 });
+  });
+  await send(input, "你这次调用了哪些记忆？");
+  const card = await screen.findByRole("region", { name: "本轮记忆来源" });
+  expect(card).toHaveTextContent("已经撤销");
+  fireEvent.change(input, { target: { value: "忘掉周报" } });
+  fireEvent(window, new Event("focus"));
+  expect(card).not.toHaveTextContent("已经撤销");
+  expect(card).not.toHaveTextContent("仍然可用");
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(card).toHaveTextContent("仍然可用"));
+  await act(async () => finish(Response.json(original)));
+  expect(card).not.toHaveTextContent("已经撤销");
+  expect(card).toHaveTextContent("1 条参考已变更");
+  const check = { url: path + "/memory/preview", body: { content: "你这次调用了哪些记忆？", reply_id: "reply" } };
+  expect(requests.slice(1)).toEqual([check, check]);
+  expect(input).toHaveValue("忘掉周报");
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("私聊记忆来源的到期时间无效时不展示原文，保留查询草稿", async () => {
+  const input = open(() => Response.json({ ...identity, action: "references", reply_id: "reply", references: [
+    { kind: "memory", item_id: "x", revision: "r1", content: "不能展示", expires_at: "invalid" },
+  ] }));
+  await send(input, "你这次调用了哪些记忆？");
+  expect(await screen.findByText(/记忆预览与当前私聊不符/)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "本轮记忆来源" })).not.toBeInTheDocument();
+  expect(input).toHaveValue("你这次调用了哪些记忆？");
 });
 
 it("跨私聊预览不会显示内容，原文仍可编辑", async () => {

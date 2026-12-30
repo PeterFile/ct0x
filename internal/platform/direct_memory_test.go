@@ -93,7 +93,8 @@ func TestDirectMemoryQueryOnlyShowsDeliveredCurrentInputs(t *testing.T) {
 	}
 	mem := f.readBotMemory(t, bot)
 	const value = "只在周五核对周报"
-	mem = f.applyBotMemory(t, mem, domain.MemoryAction{Action: "save", Content: value}, "short")
+	expires := time.Now().UTC().Add(time.Hour)
+	mem = f.applyBotMemory(t, mem, domain.MemoryAction{Action: "save", Content: value, ExpiresAt: &expires}, "short")
 	mem = f.applyBotMemory(t, mem, domain.MemoryAction{Action: "save", Content: strings.Repeat("略", 21000)}, "long")
 	expired := time.Now().Add(-time.Minute)
 	mem = f.applyBotMemory(t, mem, domain.MemoryAction{Action: "save", Content: "到期内容", ExpiresAt: &expired}, "expired")
@@ -108,6 +109,10 @@ func TestDirectMemoryQueryOnlyShowsDeliveredCurrentInputs(t *testing.T) {
 	if r.Action != "references" || r.ReplyID != reply.MessageID || len(r.References) != 3 || r.References[2].Content != value ||
 		r.References[2].Kind != domain.MemoryDocument || r.References[0].Kind != domain.UserDocument || r.References[1].Kind != domain.SoulDocument {
 		t.Fatalf("回查的参考内容与实际输入不一致 %+v", r)
+	}
+	if r.References[0].ExpiresAt != nil || r.References[1].ExpiresAt != nil ||
+		r.References[2].ExpiresAt == nil || !r.References[2].ExpiresAt.Equal(expires) {
+		t.Fatalf("回查未保留对应记忆的有效期 %+v", r.References)
 	}
 	other := f.directChat(t, bot, "", "另一个窗口")
 	if _, err := f.s.PreviewDirectMemory(f.ctx, other.ID, domain.DirectMemoryInput{Content: ask, ReplyID: reply.MessageID}); err == nil {

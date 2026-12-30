@@ -10,9 +10,9 @@ type MemoryTarget = {
   expires_at?: string;
 };
 
-type Source = { kind: "user" | "soul" | "memory"; revision: string; item_id?: string; content: string };
+type Source = { kind: "user" | "soul" | "memory"; revision: string; item_id?: string; content: string; expires_at?: string };
 type Identity = { chat_id: string; bot_id: string };
-type MemorySources = Identity & { action: "references"; references?: Source[]; reply_id?: string; hidden?: number };
+export type MemorySources = Identity & { action: "references"; references?: Source[]; reply_id?: string; hidden?: number };
 type MemoryChange = Identity & {
   action: "add" | "edit" | "protect" | "remove";
   preview_id: string;
@@ -39,6 +39,7 @@ function validSources(result: MemorySources, reply?: string) {
     (result.hidden === undefined || Number.isSafeInteger(result.hidden) && result.hidden > 0) &&
     (result.references === undefined || Array.isArray(result.references) && result.references.every(ref =>
       ["user", "soul", "memory"].includes(ref?.kind) && validId(ref.revision) && typeof ref.content === "string" &&
+      (ref.expires_at === undefined || typeof ref.expires_at === "string" && Number.isFinite(Date.parse(ref.expires_at))) &&
       (ref.kind === "memory" ? validId(ref.item_id) : ref.item_id === undefined)));
 }
 
@@ -53,9 +54,9 @@ function validPreview(result: MemoryChange, chat: DirectChat) {
       new Set(result.matches.map(item => item.id)).size === result.matches.length);
 }
 
-export async function previewDirectMemory(chat: DirectChat, message: MessageInput): Promise<DirectMemory | undefined> {
+export async function previewDirectMemory(chat: DirectChat, message: MessageInput, signal?: AbortSignal): Promise<DirectMemory | undefined> {
   const body = { content: message.content, reply_id: message.reply_to_message_id };
-  const result = await request<Preview>(directPath(chat.id) + "/memory/preview", { method: "POST", body });
+  const result = await request<Preview>(directPath(chat.id) + "/memory/preview", { method: "POST", body, signal });
   if (result?.chat_id === chat.id && result.bot_id === chat.bot_id) {
     if (result.action === "pass") return;
     if (result.action === "references") {
