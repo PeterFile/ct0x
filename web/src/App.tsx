@@ -57,6 +57,7 @@ import type { PanelContext } from "./features/operations/shared";
 import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft";
 import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
+import { useBotCheckins } from "./features/workspace/BotCheckins";
 import { Journal } from "./features/workspace/Journal";
 import { RemoteAccess } from "./features/workspace/RemoteAccess";
 import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
@@ -412,6 +413,25 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [channelItems, waiting]);
   const primaryDecisionsByMessage = useMemo(() => decisionsFor(primarySubareaId), [decisionsFor, primarySubareaId]);
   const splitDecisionsByMessage = useMemo(() => showSplitSubarea ? decisionsFor(subareaId) : emptyDecisions, [decisionsFor, showSplitSubarea, subareaId]);
+  const checkins = useBotCheckins({
+    primary: status === "live" && !conversations.error ? conversations.data?.bots.find(item => item.primary) : undefined,
+    revision: decisionRevision + directRevision + revision("turn") + revision("member") + revision("policy") + revision("task") + revision("provider"),
+    chat: directReady && conversations.revision === conversationRevision ? direct : undefined,
+    decisions: decisionsReady && directReady ? actionable : undefined,
+    writes,
+    onProfile: id => openBot({ kind: "edit", id }),
+    location: JSON.stringify([location, botVisit, page, panel, inbox?.tab]),
+    beforeLocate: bot ? leaveBot : undefined,
+    decisionError: decisions.error || directList.error,
+    retryQuestions: refreshQuestions,
+    onLocate: question => {
+      if (question.relay === "direct_chat") {
+        if (inbox) jumpFromInbox({ directId: question.direct_chat_id }, question.source_message_id);
+        else openDirect(question.direct_chat_id, question.source_message_id);
+      } else if (inbox) jumpFromInbox(question, question.source_message_id, question);
+      else reopenDecision(question);
+    },
+  });
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
   const queued = writes.length;
 
@@ -1067,7 +1087,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       decisionsByMessage={directQuestions.pending} answersByMessage={directQuestions.history} onAnswer={refreshDecisions}
       questionError={directHistory.error || directList.error || decisions.error}
       questionChecking={!directReady || !decisionsReady || directHistory.revision !== directQuestionRevision}
-      onRefreshQuestions={refreshQuestions}
+      onRefreshQuestions={refreshQuestions} checkin={checkins.card}
       jump={jump?.path === location ? jump : undefined}
       uploads={chatUploads.uploads.filter(entry => entry.path === location)} onUpload={files => chatUploads.add(location, files)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
@@ -1138,6 +1158,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => leaveBot(() => openInbox())}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
+    {checkins.notice}
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={t("{0}，{1} 项", t(journalHint), journalItem.reminder)}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); }}>
@@ -1347,6 +1368,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             </ChangeVisibility>
           </ArtifactNavigation>
         </AnswerWorkspace>
+        {checkins.dialog}
         {suggestions && <Suggestions {...suggestions} projects={availableProjects}
           projectError={projects.error} projectId={projectId || direct?.project_id}
           revision={projectRevision + revision("channel") + revision("member") + revision("bot")}
