@@ -191,7 +191,7 @@ func requestedTeam(text string) directAction {
 }
 
 func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (directAction, error) {
-	if j.chat.Handoff || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
+	if j.chat.Handoff || j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
 		msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.ReplyToMessageID != "" ||
 		msg.InheritedAuthor != "" || msg.Sequence != j.turn.ContextThrough {
 		return directAction{}, nil

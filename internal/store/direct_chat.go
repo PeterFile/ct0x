@@ -72,6 +72,13 @@ CREATE TABLE IF NOT EXISTS direct_turns (
 	FOREIGN KEY(chat_id,input_sequence) REFERENCES direct_messages(chat_id,sequence) ON DELETE CASCADE,
 	FOREIGN KEY(chat_id,reply_message_id) REFERENCES direct_messages(chat_id,id)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS direct_browser_reads (
+ turn_id TEXT PRIMARY KEY REFERENCES direct_turns(id) ON DELETE CASCADE,
+ request_json TEXT NOT NULL CHECK(json_valid(request_json)),
+ grant_json TEXT CHECK(json_valid(grant_json) OR grant_json IS NULL),
+ consumed_at TEXT,
+ CHECK(consumed_at IS NULL OR grant_json IS NOT NULL)
+) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS direct_busy ON direct_turns(chat_id) WHERE state IN ` + activeRunStates + `;
 CREATE INDEX IF NOT EXISTS direct_pending ON direct_turns(state,input_sequence);
 CREATE INDEX IF NOT EXISTS direct_turn_order ON direct_turns(chat_id,input_sequence);
@@ -169,7 +176,8 @@ func (r repository) MarkDirectRead(id domain.ID, sequence int64) error {
 
 const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.sequence,m.sender_id,m.source_kind,
 	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,''),
-	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id),
+	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
 	EXISTS(SELECT 1 FROM bot_handoffs req WHERE req.source_message_id=m.id AND req.source_chat_id=m.chat_id)
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
@@ -233,6 +241,7 @@ func (r repository) DirectContext(chat domain.ID, after, before int64) ([]domain
 	items, err := readList(r, scanDirectMessage, directMessageSelect+`
 		JOIN direct_turns t ON t.chat_id=m.chat_id AND (m.sequence=t.input_sequence OR m.id=t.reply_message_id)
 		WHERE t.chat_id=? AND t.state='succeeded' AND t.input_sequence>? AND t.input_sequence<?
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads WHERE turn_id=t.id)
 		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=t.chat_id)
 		ORDER BY t.input_sequence DESC,m.sequence DESC LIMIT 64`, chat, after, before)
 	slices.Reverse(items)
@@ -284,15 +293,16 @@ func (r repository) DirectQueue() ([]domain.ID, error) {
 
 const directTurnSelect = `SELECT t.id,t.chat_id,m.id,t.input_sequence,COALESCE(c.project_id,''),t.state,t.claim_token,
 	t.session_id,t.generation,t.route_json,t.process_json,t.accepted_at,t.accepted_native_id,t.exited_at,
-	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,'')
+	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,''),COALESCE(b.request_json,'null')
 	FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
+	JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence
 	LEFT JOIN direct_input_origins o ON o.turn_id=t.id
-	JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence`
+	LEFT JOIN direct_browser_reads b ON b.turn_id=t.id`
 
 func scanDirectTurn(row scanner) (t domain.DirectTurn, err error) {
 	err = row.Scan(&t.ID, &t.ChatID, &t.MessageID, &t.ContextThrough, &t.ProjectID, &t.State, &t.ClaimToken, &t.SessionID, &t.Generation,
 		jsonInto(&t.Route), jsonInto(&t.Process), maybeWhen(&t.AcceptedAt), &t.AcceptedNativeID, maybeWhen(&t.ProcessExitedAt),
-		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin)
+		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin, jsonInto(&t.BrowserRead))
 	return
 }
 

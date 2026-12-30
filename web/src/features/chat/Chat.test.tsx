@@ -3380,9 +3380,24 @@ it("群聊满七分钟和跨日分段，逐条菜单保留完整时间和原发�
   const quoted = { ...second, id: "m5", sequence: 5, reply_to_message_id: first.id, quote_excerpt: first.content, created_at: "2026-12-03T00:01:01" };
   const messages = [first, second, joined, mine, quoted];
   vi.stubGlobal("fetch", vi.fn(async () => page(...messages)));
-  render(<Chat {...chat([member, whale]).props} botGroup />);
+  render(<Chat {...chat([member, whale]).props} botGroup browserSharing />);
   const rows = await screen.findAllByRole("article");
   expect(rows).toHaveLength(messages.length);
+  expect(screen.queryByRole("button", { name: "分享网页" })).toBeNull();
+  expect(rows[2]).toHaveAttribute("data-message", joined.id);
+  const notice = rows[2].querySelector<HTMLElement>(".member-notice-text")!;
+  expect(notice).toBeVisible();
+  expect(notice.textContent).toBe(joined.content);
+  const identity = within(notice).getByRole("button", { name: "查看成员 " + member.name });
+  expect(identity).toBeVisible();
+  expect(within(identity).getByText("林青")).toBeVisible();
+  const portrait = identity.querySelector("svg.avatar-art[data-shape]")!;
+  const sender = within(rows[0]).getByRole("button", { name: "成员头像 " + member.name });
+  const original = sender.querySelector("svg.avatar-art[data-shape]")!;
+  expect(portrait).toBeVisible();
+  expect(original).toBeVisible();
+  expect(portrait.getAttribute("data-shape")).toBe(original.getAttribute("data-shape"));
+  expect(portrait.getAttribute("fill")).toBe(original.getAttribute("fill"));
   expect(screen.getAllByRole("separator").map(node => node.querySelector("time")?.dateTime)).toEqual(
     [first.created_at, joined.created_at, mine.created_at]);
   expect(screen.queryByRole("button", { name: /^发送于 / })).toBeNull();

@@ -168,6 +168,9 @@ func (s *Service) claimDirect(ctx context.Context, id domain.ID) (job directJob,
 			t.State, t.Reason, t.UpdatedAt = domain.RunNotStarted, "私聊授权已失效", now()
 			return updateDirectOutcome(tx, t)
 		}
+		if c.Handoff && t.BrowserRead != nil {
+			return failDirectClaim(tx, events, t, domain.Forbidden)
+		}
 		job.chat = c
 		job.files, err = tx.DirectMessageFiles(c.ID, t.MessageID)
 		if err != nil {
@@ -217,7 +220,8 @@ func (j directJob) current(r domain.Reader) (domain.DirectTurn, error) {
 	if err != nil {
 		return t, err
 	}
-	if t.ClaimToken != j.turn.ClaimToken || t.ChatID != j.chat.ID || t.ProjectID != j.chat.ProjectID || t.Origin != j.turn.Origin ||
+	if j.chat.Handoff && (t.BrowserRead != nil || j.turn.BrowserRead != nil) ||
+		t.ClaimToken != j.turn.ClaimToken || t.ChatID != j.chat.ID || t.ProjectID != j.chat.ProjectID || t.Origin != j.turn.Origin ||
 		t.SessionID != j.turn.SessionID || t.Generation != j.turn.Generation || t.Route != j.route ||
 		t.ContextThrough != j.turn.ContextThrough || t.MessageID != j.turn.MessageID ||
 		t.State != domain.RunStarting && t.State != domain.RunRunning {

@@ -97,9 +97,14 @@ func (d *directTestDriver) Run(ctx context.Context, req domain.RunRequest, emit 
 
 func newDirectFixture(t *testing.T, resume bool, reply func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) string) fixture {
 	t.Helper()
+	return directFixtureWithOptions(t, resume, reply, store.OpenOptions{SyncMode: store.SyncFull})
+}
+
+func directFixtureWithOptions(t *testing.T, resume bool, reply func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) string, options store.OpenOptions) fixture {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "workspace.db")
-	db, err := store.Open(path)
+	db, err := store.OpenWithOptions(path, options)
 	if err != nil {
 		t.Fatal(err)
 	}

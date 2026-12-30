@@ -149,6 +149,7 @@ it("交接回报显示实际收件人的头像和姓名，只读收件会话保�
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "私聊 工作日报" }));
   const report = (await screen.findByText("漏了两行日期")).closest("article")!;
+  expect(await screen.findByRole("button", { name: "分享网页" })).toBeVisible();
   expect(report.querySelector("header svg.avatar-art")).toHaveAttribute("data-shape", "leaf");
   expect(within(report).getByText("小月")).toHaveAttribute("data-member-tint", "cyan");
   expect(within(report).getByRole("button", { name: "查看 Bot 小月" })).toBeVisible();
@@ -161,6 +162,7 @@ it("交接回报显示实际收件人的头像和姓名，只读收件会话保�
   expect(await screen.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
   expect(screen.getByRole("heading", { name: "校对记录" })).toHaveAccessibleDescription(/只读/);
   expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "分享网页" })).toBeNull();
   expect(await screen.findByRole("button", { name: "核对私聊执行" })).toBeVisible();
   const row = (await screen.findByText("仅供核对")).closest("article")!;
   fireEvent.click(within(row).getByRole("button", { name: "消息操作" }));
