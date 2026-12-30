@@ -6,6 +6,8 @@ import type { PreviewProps, PreviewSource } from "./preview";
 
 const TextPreview = lazy(() => import("./TextPreview"));
 const HtmlPreview = lazy(() => import("./HtmlPreview"));
+const TablePreview = lazy(() => import("./TablePreview"));
+const OfficePreview = lazy(() => import("./OfficePreview"));
 const MediaPreview = lazy(() => import("./MediaPreview"));
 
 class PreviewBoundary extends Component<{ children: ReactNode }> {
@@ -52,9 +54,11 @@ function Viewer(props: PreviewProps) {
         </div>
         {source ? <TextPreview {...props} mode="source" /> : <HtmlPreview {...props} />}
       </>;
+    case "table": return <TablePreview {...props} />;
+    case "word": case "slides": return <OfficePreview {...props} />;
     case "pdf": case "image": case "audio": case "video": return <MediaPreview {...props} />;
     case "markdown": case "text": case "notebook": case "mermaid": return <TextPreview {...props} />;
-    case "table": case "word": case "slides": case "other": return <EmptyState title="此格式暂不支持在线预览" description="可下载原文件，或直接对整个文件添加批注。" />;
+    case "other": return <EmptyState title="此格式暂不支持在线预览" description="可下载原文件，或直接对整个文件添加批注。" />;
   }
 }
 

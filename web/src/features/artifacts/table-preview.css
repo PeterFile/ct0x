@@ -1,0 +1,220 @@
+.artifact-table {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  container: artifact-table / inline-size;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--text-compact);
+  background: var(--color-panel);
+}
+
+.artifact-table > header {
+  flex: none;
+  max-height: 32%;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-secondary);
+  border-bottom: var(--border-rule);
+}
+
+.artifact-table > header > div,
+.artifact-sheet-controls,
+.artifact-sheet-controls form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.artifact-table > header > div + div {
+  margin-top: var(--space-1);
+}
+
+.artifact-table summary {
+  cursor: pointer;
+  padding: var(--space-1);
+}
+
+.artifact-table > header select {
+  width: auto;
+  max-width: min(14rem, 80cqw);
+  font-size: var(--text-compact);
+}
+
+.artifact-table > header p {
+  margin-top: var(--space-1);
+  font-size: var(--text-meta);
+}
+
+.artifact-table [role="alert"] {
+  color: var(--color-danger);
+}
+
+.artifact-table-sides,
+.artifact-sheet {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.artifact-sheet {
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+
+.artifact-sheet + .artifact-sheet {
+  border-left: var(--border-strong);
+}
+
+.artifact-sheet-controls {
+  padding: var(--space-2);
+  max-height: 40%;
+  overflow: auto;
+}
+
+.artifact-sheet-controls form > :first-child {
+  width: 7rem;
+}
+
+.artifact-sheet-controls [aria-pressed="true"] {
+  background: var(--color-selected-strong);
+}
+
+.artifact-sheet-detail {
+  padding: var(--space-1) var(--space-3);
+  min-height: 1.75rem;
+  max-height: 22%;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-secondary);
+  border-block: var(--border-rule);
+}
+
+.artifact-sheet-detail strong {
+  margin-right: var(--space-1);
+}
+
+.artifact-sheet-window {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+
+.artifact-sheet-body {
+  position: relative;
+}
+
+.artifact-sheet-window button {
+  position: absolute;
+  height: 32px;
+  padding: 0 var(--space-2);
+  text-align: left;
+  border-radius: 0;
+  border: 0;
+  border-right: var(--border-rule);
+  border-bottom: var(--border-rule);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: inherit;
+  color: inherit;
+}
+
+.artifact-sheet-columns,
+.artifact-sheet-rows {
+  position: sticky;
+  color: var(--color-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  z-index: 1;
+}
+
+.artifact-sheet-columns {
+  top: 0;
+  height: 32px;
+  z-index: 2;
+  background: var(--color-aside);
+}
+
+.artifact-sheet-rows {
+  left: 0;
+  width: 66px;
+}
+
+.artifact-sheet-rows button,
+.artifact-sheet-columns button {
+  width: 66px;
+  background: var(--color-aside);
+  text-align: center;
+}
+
+.artifact-sheet-columns button:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.artifact-sheet-window [role="gridcell"] {
+  background: var(--color-panel);
+}
+
+.artifact-sheet-window [data-mark] {
+  text-decoration: underline var(--color-warning);
+  text-underline-offset: 4px;
+  box-shadow: inset 0 -2px var(--color-warning);
+}
+
+.artifact-sheet-window [data-diff="old"] {
+  background: var(--color-diff-del-bg);
+}
+
+.artifact-sheet-window [data-diff="new"] {
+  background: var(--color-diff-add-bg);
+}
+
+.artifact-sheet-window button:hover {
+  background: var(--color-control-hover);
+}
+
+.artifact-sheet-window [aria-selected="true"] {
+  background-color: var(--color-diff-select-bg);
+  outline: 1px solid var(--color-indicator);
+  outline-offset: -1px;
+}
+
+@container artifact-table (max-width: 46rem) {
+  .artifact-table-sides {
+    flex-direction: column;
+  }
+
+  .artifact-sheet + .artifact-sheet {
+    border-left: 0;
+    border-top: var(--border-strong);
+  }
+
+  .artifact-sheet-controls {
+    padding: var(--space-1);
+  }
+
+  .artifact-sheet-controls form > :first-child {
+    width: 6rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .artifact-sheet-window [aria-selected="true"] {
+    outline-color: Highlight;
+  }
+
+  .artifact-sheet-window [data-diff] {
+    text-decoration: underline;
+  }
+}
