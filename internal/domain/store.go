@@ -400,6 +400,7 @@ type Transaction interface {
 	InsertChannel(Channel) error
 	QuickChannelName(ID) (string, error)
 	StartChannelNaming(ID) error
+	RegisterBotGroup(Scope) error
 	ClaimChannelNaming(ID) error
 	FailChannelNaming(ID) error
 	ClearChannelNaming(ID) error

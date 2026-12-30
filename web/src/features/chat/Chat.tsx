@@ -238,6 +238,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 
 type Props = {
   channelName?: string;
+  botGroup?: boolean;
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
@@ -292,7 +293,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
+  channelName, botGroup, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
   experienceShares, onOpenExperience, directCheck, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
@@ -639,7 +640,9 @@ export function Chat({
     if (cursor < draft.content.length) result += draft.content.slice(cursor);
     return result;
   }, [draft.content, tokens]);
-  const plainMention = !direct && !atPicker && !draft.recipients.length && hasMention(plainMentionText);
+  const groupAddress = botGroup && draft.content.trimStart().startsWith("@");
+  const broadcast = groupAddress && /^\s*@everyone(?:$|[\s,，:：、。!！?？；;])/i.test(draft.content);
+  const plainMention = !direct && !atPicker && !draft.recipients.length && (groupAddress || hasMention(plainMentionText));
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
   const visibleRecipients = useMemo(
@@ -913,8 +916,24 @@ export function Chat({
     input?.focus();
   }
 
-  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile });
-  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile };
+  function chooseEveryone(trigger?: ComposerTrigger) {
+    if (composing.current !== null) return;
+    const input = textarea.current;
+    const previous = input?.value ?? draft.content;
+    let content = previous;
+    if (trigger) {
+      content = replaceTextRange(previous, trigger.start, trigger.end, "").value;
+      input?.setRangeText("", trigger.start, trigger.end, "end");
+      setTokens(current => reconcileTokens(previous, content, current));
+    }
+    const recipients = [...new Set([...draft.recipients, ...activeMembers.map(member => member.id)])];
+    storeDraft({ ...draft, content, recipients });
+    setPicker(null);
+    input?.focus();
+  }
+
+  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile, chooseEveryone });
+  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile, chooseEveryone };
   const handleTriggerAnchor = useCallback((anchor: { left: number }) => {
     setPopoverAnchorLeft(anchor.left);
   }, []);
@@ -974,6 +993,20 @@ export function Chat({
           }),
         });
       }
+      if (botGroup && !atPicker.reopenTokenId && activeMembers.length &&
+          "everyone".startsWith(atPicker.trigger?.query.toLowerCase() ?? "")) {
+        groups.push({
+          id: "broadcast",
+          label: t("群发"),
+          items: [{
+            id: "everyone",
+            title: "@everyone",
+            description: t("全体成员"),
+            icon: <Icon name="members" size={18} />,
+            onSelect: () => selectHandlersRef.current.chooseEveryone(atPicker.trigger),
+          }],
+        });
+      }
       if (atTaskChoices.length) {
         groups.push({
           id: "tasks",
@@ -1026,7 +1059,7 @@ export function Chat({
       }];
     }
     return [];
-  }, [locale, slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names]);
+  }, [locale, slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names, botGroup, activeMembers]);
 
   const activeItems = useMemo(() => popoverGroups.flatMap(group => group.items), [popoverGroups]);
   const selectedIndex = activeItems.findIndex(item => item.id === picker?.selected);
@@ -1375,11 +1408,11 @@ export function Chat({
             if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
-                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
+                <article className="message member-notice" data-bot-group={botGroup || undefined} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                   aria-current={timeline.located === message.id ? "location" : undefined}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
-                  <span className="member-notice-mark" aria-hidden="true" />
+                  {!botGroup && <span className="member-notice-mark" aria-hidden="true" />}
                   <div className="message-body">
                     <span className="member-notice-text">
                       <MemberNoticeText
@@ -1388,7 +1421,7 @@ export function Chat({
                         creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
                       />
                     </span>
-                    {timestamp}
+                    {!botGroup && timestamp}
                   </div>
                   <div className="message-actions">{actions}</div>
                 </article>
@@ -1592,9 +1625,10 @@ export function Chat({
                 {waitingForCard && sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>{t("定位原题")}</Button>}
               </div>}
               <ReferenceList items={barTaskReferences} onOpenTask={onOpenTask} onRemove={removeReferenceItem} />
-              {plainMention && <div className="mention-hint">{t("未指定收件人，正文中的 @ 仅作文字。")}
+              {plainMention && <div className="mention-hint">{broadcast ? t("将发送给群内全部 Bot") : <>
+                {groupAddress ? t("将按开头 @ 的群成员名称发送") : t("未指定收件人，正文中的 @ 仅作文字。")}
                 <Button type="button" variant="link" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>{t("选择收件人")}</Button>
-              </div>}
+              </>}</div>}
               {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label={t("指定成员")}>
                 {t("收件人")}{visibleRecipients.map(id =>
                   <button type="button" key={id} aria-label={t("移除收件人 {0}", recipientName(id))} data-invalid={invalid.includes(id)}

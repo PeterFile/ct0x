@@ -60,7 +60,8 @@ function DefaultMember({ channel, path, current, selected, onSelect, busy, onAdd
   busy: boolean; onAdd?: () => void; memberRevision?: number;
 }) {
   const id = useId();
-  const hint = t("默认接话人同时管理频道。改选不改变任务负责人。");
+  const hint = channel.bot_group ? t("未点名时按分工自动选择，也可以指定一位 Bot 接话。") :
+    t("默认接话人同时管理频道。改选不改变任务负责人。");
   const issue = useId();
   const group = useRef<HTMLDivElement>(null);
   const [retry, setRetry] = useState(0);
@@ -77,7 +78,7 @@ function DefaultMember({ channel, path, current, selected, onSelect, busy, onAdd
   const eligible = ready ? members.filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
     member.status === "active" && !member.task_id && (!allowed?.length || allowed.includes(member.id))) : [];
   const previous = eligible.find(member => member.id === current);
-  const original = previous ? memberLabel(previous, eligible) : current ? t("当前接话人不可用") : t("尚未指定");
+  const original = previous ? memberLabel(previous, eligible) : current ? t("当前接话人不可用") : channel.bot_group ? t("自动选择") : t("尚未指定");
   return <div ref={group} role="group" aria-label={t("接话人设置")} tabIndex={-1} className="tree-default">
     <div className="ws-field">
       <div className="tree-member-label">
@@ -87,8 +88,9 @@ function DefaultMember({ channel, path, current, selected, onSelect, busy, onAdd
       <Select id={id} name="default_chat_member_id" value={selected} aria-description={hint}
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
         {!ready ? <option key={placeholder} disabled value={selected}>{placeholder}</option> : <>
-          {!previous && <option value={current} disabled>{original}</option>}
-          {selected !== current && !eligible.some(member => member.id === selected) &&
+          {channel.bot_group && <option value="">{t("自动选择")}</option>}
+          {!previous && (!channel.bot_group || current) && <option value={current} disabled>{original}</option>}
+          {selected !== current && (!channel.bot_group || selected) && !eligible.some(member => member.id === selected) &&
             <option value={selected} disabled>{t("原选择不可用，请重新选择")}</option>}
           {eligible.map(member => <option key={member.id} value={member.id}>{memberLabel(member, eligible)}</option>)}
         </>}

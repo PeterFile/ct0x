@@ -152,7 +152,7 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		if err := requireActiveScope(tx, domain.Scope{ProjectID: scope.ProjectID}); err != nil {
 			return c, err
 		}
-		if in.DefaultChatMemberID != nil && in.Archived == nil {
+		if in.DefaultChatMemberID != nil && in.Archived == nil && (!c.BotGroup || *in.DefaultChatMemberID != "") {
 			p, err := policy(tx, scope)
 			if err != nil {
 				return c, err
@@ -235,6 +235,9 @@ func (s *Service) refreshAdministrator(tx domain.Transaction, events *[]domain.E
 		if s.eligibleChatMember(node, p, m) {
 			return m.ID, nil
 		}
+	}
+	if c.BotGroup {
+		return "", nil
 	}
 	var next domain.ID
 	for q := (domain.PageQuery{Limit: 100}); ; {

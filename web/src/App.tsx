@@ -1059,7 +1059,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
       }}
-      channelName={areaId ? taskById.get(areaId)?.title : channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      channelName={areaId ? taskById.get(areaId)?.title : channel?.name} botGroup={!areaId && channel?.bot_group} readOnly={scopeArchived} members={members.data ?? emptyMembers}
       changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
       receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
       policyRevision={revision("policy", scope)}
@@ -1191,7 +1191,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        <ChannelMembers key={`${path}:members`} path={path} channelName={channel?.name} open={membersOpen}
+        <ChannelMembers key={`${path}:members`} path={path} channel={channel} open={membersOpen}
           onOpenChange={open => setMembersPath(open ? path : undefined)} botRevision={revision("bot")}
           members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
           onRetry={() => invalidate("member")} profiles={profiles.data ?? []}

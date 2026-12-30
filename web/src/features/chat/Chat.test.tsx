@@ -3007,3 +3007,41 @@ it.each([0, 44])("顶栏遮挡 %ipx 时对话刻度按提问定位，优先显�
   fireEvent.lostPointerCapture(track, { pointerId: 1 });
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
+
+it("群聊 @everyone 显示当前活跃名单，成员变更不会扩大已选的收件范围", async () => {
+  const writes = captureMessage();
+  const former = { ...member, id: "former", name: "旧人", status: "left" as const };
+  const team = [member, whale, former];
+  const props = chat(team).props;
+  const { rerender } = render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "核对 @everyone" } });
+  fireEvent.click(screen.getByRole("button", { name: /@everyone/ }));
+  expect(screen.getAllByRole("button", { name: /^移除收件人/ })).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "移除收件人 旧人" })).toBeNull();
+  rerender(<Chat {...props} botGroup members={[...team, { ...member, id: "new", name: "新人" }]} />);
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content: "核对", recipient_member_ids: [member.id, whale.id] });
+});
+
+it("只有群聊开头未绑定收件人的 @everyone 提示群发", async () => {
+  captureMessage();
+  const props = chat([member, whale]).props;
+  const { rerender } = render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@everyone 核对材料" } });
+  expect(screen.getByText("将发送给群内全部 Bot")).toBeVisible();
+  fireEvent.change(input, { target: { value: "@林青 @蓝鲸 核对材料" } });
+  expect(screen.getByText("将按开头 @ 的群成员名称发送")).toBeVisible();
+  fireEvent.change(input, { target: { value: "消息中有 @everyone 这个词" } });
+  expect(screen.getByText(/未指定收件人/)).toBeVisible();
+  rerender(<Chat {...props} />);
+  fireEvent.change(input, { target: { value: "@everyone 核对材料" } });
+  expect(screen.getByText(/未指定收件人/)).toBeVisible();
+  fireEvent.change(input, { target: { value: "@everyone" } });
+  expect(screen.queryByRole("button", { name: /@everyone/ })).toBeNull();
+});

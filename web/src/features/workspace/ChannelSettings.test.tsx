@@ -144,3 +144,15 @@ it("重新打开设置后继续修改，旧保存回执不会清空新草稿", a
   expect(name()).toHaveValue("再次发布");
   expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
 });
+
+it("群聊可以把人工指定的接话人改回自动选择", async () => {
+  const { props, members, writes } = setup();
+  members.push({ id: "m1", name: "小禾" });
+  render(<ChannelSettings {...props} channel={{ ...channel, bot_group: true, default_chat_member_id: "m1" }} />);
+  expect(await screen.findByRole("option", { name: "自动选择" })).toBeEnabled();
+  const select = screen.getByRole("combobox", { name: "默认接话人" });
+  expect(select).toHaveValue("m1");
+  fireEvent.change(select, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(writes).toEqual([[path, "PATCH", { default_chat_member_id: "" }]]));
+});

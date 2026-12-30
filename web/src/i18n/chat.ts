@@ -2,6 +2,10 @@ import { translator } from "./index";
 
 export const t = translator({
   "频道成员": "Channel member",
+  "群发": "Broadcast",
+  "全体成员": "All members",
+  "将按开头 @ 的群成员名称发送": "Send to the Bots named at the start of the message",
+  "将发送给群内全部 Bot": "This message will go to all Bots in this group",
   "你": "You",
   "成员": "Member",
   "平台": "Platform",

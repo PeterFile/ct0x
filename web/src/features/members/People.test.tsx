@@ -929,7 +929,7 @@ it.each(["permanent", "temporary"] as const)("名单移出 %s 成员先核对频
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...member, id: "different", status: "left" }))
     .mockResolvedValueOnce(Response.json({ ...member, status: "left" }));
   vi.stubGlobal("fetch", send);
-  render(<Members path="/api/v1/projects/p/channels/c" channelName="讨论" providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
+  render(<Members path="/api/v1/projects/p/channels/c" channel={{ id: "c", project_id: "p", name: "讨论", created_at }} providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
     members={[member]} />);
   const trigger = screen.getByRole("button", { name: "成员操作 小周" });
   fireEvent.click(trigger);
@@ -1013,4 +1013,22 @@ it("添加 Bot 菜单支持键盘打开回焦、再次点击关闭及切频道�
   expect(screen.getByRole("menu", { name: "添加成员" })).toBeVisible();
   rerender(<Members {...baseProps} path="/api/v1/projects/p/channels/c2" />);
   expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
+});
+
+it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
+  const group = { project_id: "p", id: "c", name: "选题会", created_at, bot_group: true };
+  const members: Member[] = Array.from({ length: 6 }, (_, i) => ({
+    project_id: "p", channel_id: "c", id: String(i), name: "伙伴" + i, bot_id: "bot" + i, status: "active", join_kind: "manual", created_at,
+  }));
+  const props = { path: channel, channel: group, providers: [], profiles: [], onMutation: vi.fn(), onMention: vi.fn() };
+  const { rerender } = render(<Members {...props} members={members.slice(0, 2)} />);
+  const leave = () => {
+    fireEvent.click(screen.getByRole("button", { name: "成员操作 伙伴0" }));
+    return screen.getByRole("menuitem", { name: /^将伙伴0移出频道/ });
+  };
+  expect(leave()).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  rerender(<Members {...props} members={members} />);
+  expect(screen.getByRole("button", { name: "添加 Bot" })).toBeDisabled();
+  expect(leave()).toBeEnabled();
 });
