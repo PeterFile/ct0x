@@ -31,6 +31,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
+import { BotLink, BotText } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -39,6 +40,7 @@ import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
+import { DirectTeamCard } from "./DirectTeamCard";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -46,7 +48,8 @@ import { LiveActivity, RunControls, ReplyProgress, useRunStops } from "./LiveAct
 import { DeliveryOutcomes } from "./DeliveryOutcomes";
 import { RunDestination, runDestination, type RunTargets } from "./RunDestination";
 import { useReplies } from "./replies";
-import { recipientNames, type RecipientNames } from "./mentions";
+import type { RecipientNames } from "./mentions";
+import { chatNames } from "./authorNames";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
@@ -207,42 +210,26 @@ function questionMarks(list: HTMLElement, messages: Message[], locate: (id: stri
 function MemberNoticeText({ content, created, creator }: {
   content: string; created?: Member; creator?: Member;
 }) {
-  const prefix = "创建了临时成员「";
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  const memberName = (member: Member, text: string, key: string) =>
-    <MemberName key={key} id={member.id}>{text}</MemberName>;
-  const group = content.match(/^(.+) (加入了群聊|退出了群聊)$/su);
-  if (group) return <>{t(group[2] === "加入了群聊" ? "{0} 加入了群聊" : "{0} 退出了群聊", group[1])}</>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}{t("」已加入频道")}
+    {t("新建的管理员「")}<BotLink member={created}>{administrator[1]}</BotLink>{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
-  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}{t("已加入频道")}</>;
-  if (creator?.name && content.startsWith(creator.name + prefix)) {
-    parts.push(memberName(creator, creator.name, "creator"));
-    cursor = creator.name.length;
+  for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
+    if (content.length <= event.length || !content.endsWith(event)) continue;
+    const name = content.slice(0, -event.length);
+    return <><BotLink member={created}>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
   }
-  if (created?.name) {
-    const marker = `${prefix}${created.name}」`;
-    const markerIdx = content.indexOf(marker, cursor);
-    if (markerIdx >= 0) {
-      const nameStart = markerIdx + prefix.length;
-      parts.push(content.slice(cursor, markerIdx) + t(prefix), memberName(created, created.name, "created"));
-      cursor = nameStart + created.name.length;
-    }
-  }
-  if (cursor === 0) return <>{content}</>;
-  const suffix = content.slice(cursor);
-  const role = created?.role && `」（角色：${created.role}）`;
+  const temporary = content.match(/^(.+?)创建了临时成员「(.+?)」(.*)$/su);
+  if (!temporary) return <BotText text={content} />;
+  const [, author, name, suffix] = temporary;
   const joined = "，已加入频道";
-  if (role && created.role && (suffix === role || suffix === role + joined)) {
-    return <>{parts}{t("」")}{suffix === role + joined && t(joined)}</>;
-  }
-  if (suffix === "」" || suffix === "」" + joined) return <>{parts}{t("」")}{suffix.length > 1 && t(joined)}</>;
-  if (cursor < content.length) parts.push(suffix);
-  return <>{parts}</>;
+  const details = suffix.endsWith(joined) ? suffix.slice(0, -joined.length) : suffix;
+  const role = created?.role && `（角色：${created.role}）`;
+  return <>
+    <BotLink member={creator}>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created}>{name}</BotLink>{t("」")}
+    {details && details !== role ? suffix : suffix.endsWith(joined) && t(joined)}
+  </>;
 }
 
 export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "selectionEnd" | "selectionDirection" | "scrollTop">;
@@ -257,6 +244,7 @@ type Props = {
   questionError?: string;
   onRefreshQuestions?: () => void;
   onDirectChange?: () => void;
+  checkin?: ReactNode;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
   administratorId?: string;
@@ -310,7 +298,7 @@ export function Chat({
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
-  onDecision, onAnswer,
+  onDecision, onAnswer, checkin,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const readOnly = Boolean(archived || direct?.read_only || directCheck);
@@ -506,7 +494,7 @@ export function Chat({
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
-  const names = useMemo(() => recipientNames(members), [members, locale]);
+  const { recipients: names, authors } = useMemo(() => chatNames(members), [members, locale]);
   const recovery = useMessageRecovery(path, feed.items, names, messageRevision, activityFresh && !readOnly);
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
@@ -675,7 +663,7 @@ export function Chat({
   const label = (message: Quote) => {
     if (message.inherited_author) return message.inherited_author;
     if (direct && message.source_kind === "member" && message.sender_id === direct.bot_id) return direct.bot_name;
-    if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
+    if (message.source_kind === "member") return authors.get(message.sender_id)?.name ?? names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
     if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return t("你");
     return t(sourceLabels[message.source_kind]);
   };
@@ -1319,7 +1307,7 @@ export function Chat({
       <HoverCardGroup>
         <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">{t("正在读取历史消息…")}</p>}
-        {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
+        {!checkin && feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? t("本子区暂无历史消息") : t("暂无历史消息")} />}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
@@ -1343,6 +1331,7 @@ export function Chat({
             const focusable = message.source_kind === "local_user_chat" || jump?.source && timeline.located === message.id;
             const steps = inherited ? undefined : replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+            const author = sender && !inherited && !direct ? authors.get(sender.id) : undefined;
             const waiting = steps && replies.waitingFor(message, steps);
             const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
@@ -1371,6 +1360,8 @@ export function Chat({
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
+              groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&
+                message.source_kind === "local_user_chat" && message.content.trimStart().startsWith("@")}
               references={message.references} members={memberById} tasks={tasksById}
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
@@ -1480,18 +1471,20 @@ export function Chat({
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {(grouped || outgoing) && timestamp}
                 <div className="message-body">
-                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}</span> : <header>
+                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}{author && " " + author.description}</span> : <header>
                     <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
-                        sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
+                        sender ? <MemberAvatar member={sender} author={author} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
                         {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
-                          sender && names.get(sender.id)?.shared ? <span className="shared-sender">
-                          {sender.name && (sender.role?.length ?? 0) > 36 ?
-                            <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
-                            <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
-                        </span> : <MemberName id={sender?.id ?? (direct && message.source_kind === "member" ? message.sender_id : undefined)} tinted>{label(message)}</MemberName>}
+                          <BotLink member={sender} author={author} plain>
+                            {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
+                              {!author && sender.name && (sender.role?.length ?? 0) > 36 ?
+                                <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
+                                <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
+                            </span> : <MemberName id={sender?.id} tinted>{label(message)}</MemberName>}
+                          </BotLink>}
                         {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
                       </span>
                     </span>
@@ -1501,7 +1494,7 @@ export function Chat({
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
-                        <StatusMark state={notice.result} />{notice.text}
+                        <StatusMark state={notice.result} /><BotText text={notice.text} />
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
                         onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}
@@ -1515,6 +1508,8 @@ export function Chat({
                   {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
                     <p>{notice.counts}</p>
                   </Disclosure>}
+                  {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}
+                    chat={direct.id} message={message.id} revision={messageRevision} readOnly={readOnly} list={branchList} />}
                   {!combined && references}
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
@@ -1538,6 +1533,7 @@ export function Chat({
             </Fragment>;
           }}
         </LiveActivity>
+        {direct && !readOnly && feed.ready && !feed.failure && checkin}
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
           {!readOnly && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
@@ -1559,6 +1555,7 @@ export function Chat({
           done={() => {
             if (!("original" in memory)) return;
             clearSentDraft(messagesPath, { content: memory.original });
+            onDirectChange?.();
             if (!alive.current) return;
             setMemory({ action: "saved", operation: memory.action, chat_id: direct.id, bot_id: direct.bot_id });
             textarea.current?.focus();
@@ -1579,7 +1576,8 @@ export function Chat({
           <Button variant="secondary" type="button" onClick={replies.retry}>{t("重新核对回复")}</Button>
         </div>
         {[...replies.unverified].map(([id, fragment], index) => <Disclosure key={id} variant="plain"
-          label={<>{recipientName(fragment.member)} {t("待核对片段")}{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
+          summaryProps={{ "aria-description": authors.get(fragment.member)?.description }}
+          label={<>{authors.get(fragment.member)?.name ?? recipientName(fragment.member)} {t("待核对片段")}{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
           <small>{t("轮次")} {id}</small>
         </Disclosure>)}
@@ -1815,6 +1813,15 @@ export function Chat({
                     }]}
                     footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label={t("引用上限")}>{t("文件和任务合计最多 {0} 项，请先移除一个来源。", maxReferences)}</small> : undefined}
                   />}
+                  {direct && !direct.branch && !readOnly && !answering && !pending && !reviewingMemory && plain &&
+                    !uploads.length && <Button type="button" variant="icon" className="composer-add-button"
+                      aria-label={t("dr eggbot · 规划 Bot 团队")} data-tip={t("组队")} disabled={writing}
+                      onClick={() => {
+                        if (!/^\s*\/?dr\s+eggbot\b/i.test(draft.content)) {
+                          storeDraft({ ...draft, content: t("dr eggbot，帮我规划一组 Bot，目标是") + draft.content });
+                        }
+                        textarea.current?.focus();
+                      }}><Icon name="members" size={17} /></Button>}
                 </div>
                 <input ref={fileInput} type="file" multiple hidden aria-label={t("选择附件文件")} onChange={event => {
                   const input = event.currentTarget;
@@ -1908,7 +1915,10 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const route = message.route;
   if (!route) return null;
 
-  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || t("成员")).join(t("、"));
+  const names = route.recipient_member_ids?.length ? <>{route.recipient_member_ids.map((id, index) =>
+    <Fragment key={id}>
+      {index > 0 && t("、")}<BotLink memberId={id}>{memberNames.get(id)?.recipient || t("成员")}</BotLink>
+    </Fragment>)}</> : undefined;
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const { outcomes, queue } = routeDelivery(route);

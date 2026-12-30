@@ -192,6 +192,10 @@ func (s *Service) checkNativeReply(tx domain.Transaction, d domain.Decision, in 
 	if d.Kind != domain.GeneralDecision || len(in.Text) > maxChatMessageBytes || in.MemberID != "" || in.Permanent || (in.OptionIndex != nil) != d.Question.Permission {
 		return domain.Invalid
 	}
+	return s.activeNativeQuestion(tx, d)
+}
+
+func (s *Service) activeNativeQuestion(r domain.Reader, d domain.Decision) error {
 	active, ok := s.nativeQuestions.Load(d.ID)
 	if !ok {
 		return domain.PreconditionFailed
@@ -200,7 +204,7 @@ func (s *Service) checkNativeReply(tx domain.Transaction, d domain.Decision, in 
 	if (q.operation != "") != d.Question.Permission || q.job.turn.ID != d.AuthorTurnID || q.job.turn.Scope != d.Scope || d.AuthorMemberID != d.OwnerMemberID || d.OwnerMemberID != q.job.member.ID {
 		return domain.PreconditionFailed
 	}
-	_, err := q.current(tx)
+	_, err := q.current(r)
 	return err
 }
 

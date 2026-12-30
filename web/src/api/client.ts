@@ -1,6 +1,7 @@
 import { errorMessage, t } from "../i18n/remote";
 import { isClient, readStored, writeLocal } from "./clientState";
 import { confirmedTeamGroup, teamGroupCommand, teamWriteMatchesHost } from "./teamGroups";
+import { sameCheckin, type CheckinKey } from "./botCheckins";
 import { isPublicationAction } from "./publication";
 import { confirmedScheduleAction, schedulesPath } from "./schedules";
 import { matchesImport, matchesSkillImport } from "./skills";
@@ -96,6 +97,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 }
 
 function isPrivateWrite(path: string, method?: string) {
+  if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/team-plans\/[^/]+$/.test(path)) return true;
   if (method === "POST" && path === schedulesPath) return true;
   if (method === "PUT" && /^\/api\/v1\/schedules\/[^/]+$/.test(path)) return true;
   if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/memory\/actions$/.test(path)) return true;
@@ -379,6 +381,10 @@ function checkConversationReceipt(write: Write, result: unknown) {
 }
 
 function checkBotReceipt(write: Write, result: unknown) {
+  if (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/check-ins\/dismiss$/.test(write.path) &&
+      !sameCheckin(write.body as CheckinKey, result)) {
+    throw new ApiError(0, { code: "unavailable", message: "跟进回执与原请求不符，请在「写入待确认」核对。" });
+  }
   if (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/primary$/.test(write.path)) {
     const bot = result as Bot | undefined;
     if (!bot?.id || !bot.workspace_id || bot.primary !== true || write.path !== api + "/bots/" + encodeURIComponent(bot.id) + "/primary") {

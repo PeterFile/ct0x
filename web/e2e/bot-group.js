@@ -247,6 +247,11 @@ async page => {
     await existing.waitFor();
     if (await existing.isEnabled()) throw Error("已入群的 Bot 可以重复加入");
     await choices.getByRole("button", { name, exact: true }).click();
+    if (name === left.name) {
+      const config = by("dialog", "将 Bot 加入频道");
+      await config.getByRole("switch", { name: "覆盖角色", exact: true }).click();
+      await config.getByRole("textbox", { name: "频道角色", exact: true }).fill("复核");
+    }
     const member = await request(button("加入频道"), "/members");
     if (member.name !== name || !member.bot_id || member.id === ids[name]) throw Error("加入成员身份不符 " + name);
     joins.push(member);
@@ -281,8 +286,73 @@ async page => {
   for (const [sender, content] of expected) {
     const notice = notices.find(item => item.sender_id === sender && item.content === content);
     if (!notice) throw Error("群聊事件的成员身份或历史名称错误 " + content);
-    await timeline.locator('article[data-message="' + notice.id + '"]').getByText(content, { exact: true }).waitFor();
+    const event = timeline.locator('article[data-message="' + notice.id + '"]');
+    await event.getByText(content, { exact: true }).waitFor();
+    const member = joins.find(item => item.id === sender);
+    const link = event.getByRole("button", { name: "查看 Bot " + member.name, exact: true });
+    await link.locator("svg.avatar-art").waitFor();
+    if (await link.textContent() !== member.name) throw Error("群聊通知未保留原成员名称");
   }
+  const rejoined = joins.find(item => item.bot_id === left.bot_id && item.id !== left.id);
+  const pastReply = before.find(item => item.sender_id === left.id);
+  if (!rejoined || !pastReply) throw Error("缺少重入成员或原成员的历史回复");
+  await message.fill("@" + rejoined.name + " 再核对");
+  const addressed = await request(button("发送"), "/messages");
+  if (addressed.message.recipient_member_ids?.join() !== rejoined.id) throw Error("重入后仍发送给旧成员");
+  count++;
+  await replies.nth(count - 1).waitFor();
+  const newReply = (await received()).find(item => item.sender_id === rejoined.id);
+  if (!newReply) throw Error("新回复未保留重入成员 ID");
+  const author = async (reply, label, english) => {
+    const header = page.locator('article[data-message="' + reply.id + '"] .message-heading');
+    const name = header.getByRole("button", { name: (english ? "View Bot " : "查看 Bot ") + label, exact: true });
+    const avatar = header.getByRole("button", { name: (english ? "Member avatar for " : "成员头像 ") + label, exact: true });
+    const description = (english ? "Member " : "成员 ") + reply.sender_id;
+    if (await name.textContent() !== label || await name.getAttribute("aria-description") !== description ||
+        await avatar.getAttribute("aria-description") !== description || await avatar.isDisabled() !== (reply.sender_id === left.id)) {
+      throw Error("重入群聊前后的作者标签或收件权限错误");
+    }
+    return name;
+  };
+  await author(newReply, rejoined.name, false);
+  if (rejoined.role !== "复核" || rejoined.bot_overrides?.role !== "复核") throw Error("重入后未保留频道角色");
+  const draft = "待核对的频道草稿";
+  await message.fill(draft);
+  const row = timeline.locator('article[data-message="' + newReply.id + '"]');
+  const speaker = row.getByRole("button", { name: "成员头像 " + rejoined.name, exact: true });
+  await speaker.click();
+  const card = by("menu", rejoined.name);
+  const description = "成员 " + rejoined.id;
+  if (await card.getAttribute("aria-description") !== description ||
+      await card.locator(".profile-name-row strong").textContent() !== rejoined.name ||
+      await card.locator(".profile-role").textContent() !== "复核") throw Error("资料卡作者、原成员 ID 或角色详情有误");
+  const more = card.getByRole("menuitem", { name: "更多操作", exact: true });
+  await more.click();
+  const actions = by("menu", rejoined.name + "的更多操作");
+  if (await actions.getAttribute("aria-description") !== description) throw Error("更多操作没有指向原成员");
+  await actions.getByRole("menuitem", { name: "成员工作记录", exact: true }).waitFor();
+  await capture("group-author-menu", 1440);
+  await page.keyboard.press("Escape");
+  await actions.waitFor({ state: "hidden" });
+  if (!await more.evaluate(node => document.activeElement === node)) throw Error("更多操作关闭后未归还焦点");
+  await card.getByRole("menuitem", { name: "Agent 设置", exact: true }).click();
+  const edit = by("dialog", "编辑频道配置");
+  const role = edit.getByRole("textbox", { name: "频道角色", exact: true });
+  if (await role.inputValue() !== "复核" || !await edit.getByRole("switch", { name: "覆盖角色", exact: true }).isChecked()) {
+    throw Error("设置入口未打开重入后的频道配置");
+  }
+  await capture("group-author-settings", 1440);
+  await edit.getByRole("button", { name: "关闭", exact: true }).click();
+  await edit.waitFor({ state: "hidden" });
+  await row.locator(".member-avatar:focus").waitFor();
+  if (await message.inputValue() !== draft) throw Error("查看作者资料后频道草稿发生变化");
+  const pastAuthor = await author(pastReply, left.name + "（已退出）", false);
+  await pastAuthor.scrollIntoViewIfNeeded();
+  await capture("group-past-author", 1440);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pastAuthor.scrollIntoViewIfNeeded();
+  await capture("group-past-author-mobile", 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await message.fill("@ever");
   await page.getByRole("button", { name: /^everyone/ }).click();
   if (await message.inputValue() !== "#everyone" || await page.getByText("将发送给群内全部 Bot").count()) {
@@ -313,6 +383,9 @@ async page => {
   await page.keyboard.press("Escape");
   await lesson.waitFor({ state: "hidden" });
   await button("Bot").click();
+  const primary = button("研究员");
+  await primary.locator(".tree-primary-star").waitFor();
+  if (!(await primary.getAttribute("aria-description"))?.startsWith("主 Bot")) throw Error("主 Bot 标记丢失");
   await button("管理 研究员").press("Enter");
   await by("menuitem", "工作日志").click();
   await by("heading", "研究员的工作日志").waitFor();
@@ -332,6 +405,17 @@ async page => {
   await page.getByText("文件检索员 left the group", { exact: true }).waitFor();
   await page.getByText("文件检索员 joined the group", { exact: true }).nth(1).waitFor();
   await page.getByText("谁能复核计划？", { exact: true }).first().waitFor();
+  await author(newReply, rejoined.name, true);
+  const historical = await author(pastReply, left.name + " (left)", true);
+  await historical.scrollIntoViewIfNeeded();
   await capture("group-language", 1440);
+  const exit = notices.find(item => item.sender_id === left.id && item.content === left.name + " 退出了群聊");
+  const exitRow = by("region", "Message timeline").locator('article[data-message="' + exit.id + '"]');
+  await exitRow.getByRole("button", { name: "View Bot " + left.name, exact: true }).click();
+  const profile = by("region", "Bot workspace");
+  const name = await profile.getByRole("textbox", { name: "Name", exact: true }).inputValue();
+  if (name !== left.name || new URLSearchParams(new URL(page.url()).hash.slice(4)).get("bot") !== left.bot_id) {
+    throw Error("重新入群后，旧退出通知打开了错误的 Bot");
+  }
   return "bot-group-e2e passed";
 }

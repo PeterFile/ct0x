@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MotionConfig } from "motion/react";
 import type { DirectChat } from "../../api/types";
+import { BotLinks } from "./BotLink";
 import { DirectActivity } from "./DirectActivity";
 import { eventKey, useEvents } from "../../api/events";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
@@ -581,6 +582,43 @@ it("工具不占消息行，后发的排队消息仍排在下一段流式回复�
   expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("正式答复");
 });
 
+it("Bot 作者重入后的流式、当前回复和终态均保留成员 ID，不展示私有角色", () => {
+  const bot = { id: "files", name: "导出开发", avatar: { shape: "star", tint: "blue" } };
+  const current = { ...props.names.get("m1")!, bot_id: bot.id, role: "内部配置" };
+  const former = { ...current, id: "m0", status: "left" as const };
+  const members = [former, current];
+  const names = new Map(members.map(item => [item.id, item]));
+  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const send = liveRun();
+  const open = vi.fn();
+  const view = (activity: ReturnType<typeof send>) => <MemberWork value={work}>
+    <BotLinks bots={[bot]} members={members} onOpen={open}><LiveActivity {...props} names={names} activity={activity} /></BotLinks>
+  </MemberWork>;
+  const active = send(1, { text: "正在整理结果", phase: "working" });
+  const mounted = render(view(active));
+  expect(mounted.container.innerHTML).not.toContain("内部配置");
+  for (const region of [screen.getByRole("article"), screen.getByRole("group", { name: bot.name })]) {
+    const name = within(region).getByRole("button", { name: "查看 Bot 导出开发" });
+    expect(name).toHaveAccessibleDescription("成员 m1");
+    expect(within(region).getByRole("button", { name: "成员头像 导出开发" })).toHaveAccessibleDescription(/成员 m1/);
+    fireEvent.click(name);
+  }
+  const closed = send(2, { closed: true, state: "succeeded" });
+  const pending = { ...closed.get("t1")!, parts: active.get("t1")!.parts };
+  mounted.rerender(view(new Map([["t1", pending]])));
+  const name = screen.getByRole("button", { name: "查看 Bot 导出开发" });
+  expect(name).toHaveAccessibleDescription("成员 m1");
+  expect(name.querySelector(".avatar-art")).toHaveAttribute("width", "32");
+  expect(name.querySelector(".avatar-art")).toHaveAttribute("height", "32");
+  expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
+  expect(mounted.container.innerHTML).not.toContain("内部配置");
+  fireEvent.click(name);
+  expect(open.mock.calls).toEqual([[bot.id], [bot.id], [bot.id]]);
+  mounted.rerender(view(closed));
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.queryByRole("region", { name: "回复进度" })).toBeNull();
+});
+
 it("同名成员并行时按角色区分正在执行的工具", () => {
   const send = liveRun();
   const owner = props.names.get("m1")!;
@@ -712,15 +750,30 @@ it("实时回复不渲染垂直引导线，头像与名称及图形管理员标�
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
 
+  const startedAt = header.querySelector("time")!.dateTime;
   const closedRun = { ...active.get("t1")!, closed: true };
   view.rerender(<MemberWork value={work}>
-    <LiveActivity {...props} activity={new Map([["t1", closedRun]])} />
+    <LiveActivity {...props} activity={new Map([["t1", closedRun]])} administratorId="m1" />
   </MemberWork>);
   const closedArticle = screen.getByRole("article");
   expect(closedArticle.querySelector(".message-rail")).toBeNull();
-  const closedArt = closedArticle.querySelector("header .message-heading > .avatar-art")!;
+  const closedHeader = closedArticle.querySelector("header")!;
+  expect(closedHeader.lastElementChild?.tagName).toBe("TIME");
+  expect(closedHeader.querySelector("time")).toHaveAttribute("datetime", startedAt);
+  const closedHeading = within(closedHeader.querySelector<HTMLElement>(".message-heading")!);
+  const sender = closedHeading.getByRole("button");
+  expect(sender).toHaveAccessibleName("查看成员 导出开发");
+  expect(sender).toHaveTextContent(/^导出开发$/);
+  expect(sender.querySelector("strong")).toHaveAttribute("data-member-tint", "gray");
+  expect(closedHeading.getByRole("img", { name: "管理员" })).toBeVisible();
+  const closedArt = sender.querySelector(".live-sender > .avatar-art")!;
   expect(closedArt).toHaveAttribute("width", "32");
   expect(closedArt).toHaveAttribute("height", "32");
+  fireEvent.click(sender);
+  const profile = screen.getByRole("menu", { name: "导出开发" });
+  fireEvent.keyDown(profile, { key: "Escape" });
+  expect(sender).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 
   const css = readFileSync(resolve(import.meta.dirname, "live.css"), "utf8");
   expect(css).toContain("grid-template-columns: minmax(0, 1fr);");

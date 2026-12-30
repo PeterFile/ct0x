@@ -165,6 +165,30 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   expect(await activity.findByText("已完成核对。")).toBeVisible();
 });
 
+it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回复的 Bot", async () => {
+  const { feeds, activities, writes } = setup([chat(a, "日常整理")]);
+  const notice = { ...message(a, "林青已添加例行任务"), source_kind: "platform" as const, sender_id: "platform" };
+  feeds.set(a, [notice]);
+  activities.set(a, { turn_id: "t", state: "running", phase: "responding",
+    text: "林青核对了 git://host/归档(@林青)/ref 和 `林青`。" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 日常整理" }));
+  const list = await screen.findByRole("region", { name: "消息时间线" });
+  const event = await within(list).findByRole("article", { name: "" });
+  expect(event).toHaveAccessibleDescription(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`);
+  expect(event).toHaveTextContent("林青已添加例行任务");
+  expect(within(event).getByRole("button", { name: "查看 Bot 林青" })).toHaveTextContent("林青");
+  const current = within(await within(list).findByRole("region", { name: "当前运行" }));
+  expect(current.getByRole("status")).toHaveTextContent("正在回复");
+  const links = current.getAllByRole("button", { name: "查看 Bot 林青" });
+  expect(links.map(link => link.textContent)).toEqual(["林青", ""]);
+  expect(links[1].querySelector("svg")).toBeVisible();
+  fireEvent.click(links[1]);
+  expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe(bot.id);
+  expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(writes).toEqual([]);
+});
+
 it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复用原题草稿，回执跳到原提问和原答复", async () => {
   const { feeds, questions, writes } = setup([chat(a, "校对"), chat(b, "校对")]);
   const first = "按哪个月汇总？";
@@ -538,6 +562,34 @@ it("列表刷新故障保留当前会话和草稿，来自错误私聊的历史�
   expect(await screen.findByText(/私聊读取失败/)).toBeVisible();
   expect(input()).toHaveValue("采访草稿");
   expect(screen.getByText("采访已确认")).toBeVisible();
+});
+
+it("频道切私聊后不沿用成员别名，继承和删除项目的消息不打开当前 Bot", async () => {
+  const chats = [chat(a, "个人")];
+  const { feeds, fetcher } = setup(chats, true);
+  const local = { id: "alias", name: "频道校对", bot_id: bot.id, project_id: project.id, channel_id: "c", status: "active" };
+  const content = "频道校对请林青确认";
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path.endsWith("/members")) return Promise.resolve(page([local]));
+    if (path.endsWith("/channels/c/messages")) return Promise.resolve(page([
+      { ...message(a, content), direct_chat_id: undefined, project_id: project.id, channel_id: "c", sender_id: local.id },
+    ]));
+    return fetcher(url, init);
+  });
+  feeds.set(a, [{ ...message(a, content), inherited_author: "频道校对" }, message(a, content, 2)]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "日常" }));
+  const links = () => Array.from(document.querySelectorAll(".message-history .chat-markdown button"), node => node.textContent);
+  await waitFor(() => expect(links()).toEqual(["频道校对", "林青"]));
+  fireEvent.click(button("私聊 个人"));
+  await waitFor(() => expect(links()).toEqual(["林青"]));
+  expect(document.querySelector("[data-message=m1] .chat-bot-link")).toBeNull();
+  chats[0] = { ...chats[0], read_only: true, project_name: project.name };
+  act(() => Events.projectChanged());
+  await screen.findByText(/关联项目已永久删除/);
+  expect(links()).toEqual([]);
+  expect(document.querySelector(".message-history .chat-bot-link")).toBeNull();
 });
 
 it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次返回恢复原频道", async () => {
@@ -1036,4 +1088,108 @@ it("私聊和 Bot 列表更新失败后分别重读，保留原列表，不创�
   fireEvent.click(button(bot.name));
   await screen.findByRole("heading", { name: "旧会话" });
   expect(writes).toHaveLength(0);
+});
+
+it("私聊侧栏按会话切换，旧 Bot 的迟到响应不会覆盖当前身份和只读保护", async () => {
+  const retired = { ...chat(b, "旧项目"), bot_id: "old", bot_name: "小林", read_only: true };
+  const { fetcher, reads } = setup([chat(a, "整理文档"), retired]);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/bot") return pending.then(() => Response.json({ ...bot, workspace_id: "ws" }));
+    if (url === base + "/bots/old") return Response.json({ ...bot, workspace_id: "ws", id: "old", name: "小林", role: "收集草稿" });
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 整理文档" }));
+  type("本地草稿");
+  const trigger = button("Bot 侧栏");
+  fireEvent.click(trigger);
+  const panel = within(screen.getByRole("complementary", { name: "Bot 详情" }));
+  expect(panel.getByRole("status")).toHaveTextContent("正在读取");
+  fireEvent.click(button("私聊 旧项目"));
+  await panel.findByText("收集草稿");
+  await act(async () => release());
+  expect(panel.queryByText(bot.role)).toBeNull();
+  expect(panel.queryByRole("button", { name: "新建计划" })).toBeNull();
+  expect(reads.some(url => url.includes("/bots/old/schedules"))).toBe(false);
+  fireEvent.keyDown(panel.getByRole("button", { name: "关闭详情" }), { key: "Escape" });
+  expect(screen.queryByRole("complementary", { name: "Bot 详情" })).toBeNull();
+  fireEvent.click(button("私聊 整理文档"));
+  expect(input()).toHaveValue("本地草稿");
+  fireEvent.click(button("Bot 侧栏"));
+  await panel.findByText("暂无定时工作");
+  expect(screen.getByText(bot.role)).toBeVisible();
+});
+
+it("私聊侧栏在浏览器返回时保护计划草稿与待核对的提交，明确放弃后才切换私聊", async () => {
+  const { fetcher } = setup([chat(a, "查收资料"), chat(b, "核对摘要")]);
+  let submissions = 0;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/bot") return Response.json({ ...bot, workspace_id: "ws" });
+    if (url === base + "/schedules/preview") return Response.json({ times: ["2035-03-26T08:00:00Z"] });
+    if (url === base + "/schedules" && init?.method === "POST") {
+      submissions++;
+      throw new Error("回执中断");
+    }
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 查收资料" }));
+  const previous = location.hash;
+  fireEvent.click(button("私聊 核对摘要"));
+  const current = location.hash;
+  expect(current).not.toBe(previous);
+  fireEvent.click(button("Bot 侧栏"));
+  await screen.findByText("暂无定时工作");
+  fireEvent.click(button("新建计划"));
+  const title = screen.getByLabelText("计划名称");
+  fireEvent.change(title, { target: { value: "早间核对" } });
+  fireEvent.change(screen.getByLabelText("私聊消息"), { target: { value: "检查摘要" } });
+  history.back();
+  const keep = await screen.findByRole("button", { name: "继续编辑" });
+  expect(location.hash).toBe(current);
+  fireEvent.click(keep);
+  expect(title).toHaveValue("早间核对");
+  fireEvent.click(button("创建计划"));
+  await screen.findByRole("button", { name: "重新核对提交" });
+  history.back();
+  await screen.findByText("创建结果尚未确认");
+  expect(location.hash).toBe(current);
+  fireEvent.click(button("放弃草稿"));
+  await waitFor(() => expect(location.hash).toBe(previous));
+  await screen.findByRole("heading", { name: "查收资料" });
+  expect(submissions).toBe(1);
+});
+
+it("私聊侧栏收到忘掉记忆的回执后立即移除旧内容", async () => {
+  const { fetcher, writes } = setup([chat(a, "核对摘要")]);
+  const item = { id: "m", content: "周报关注附录", source_revision: "rev", origin: "editor", updated_at: "2026-12-30T00:00:00Z" };
+  const identity = { chat_id: a, bot_id: bot.id, preview_id: "preview", action: "remove" };
+  let removed = false;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/bot") return Response.json({ ...bot, workspace_id: "ws" });
+    if (url === base + "/bots/bot/memory") return Response.json({ bot_id: bot.id, revision: removed ? "after" : "rev", items: removed ? [] : [item] });
+    if (url === direct + "/" + a + "/memory/preview") return Response.json({ ...identity, base_revision: "rev", matches: [item] });
+    if (url === direct + "/" + a + "/memory/actions") {
+      removed = true;
+      return Response.json({ ...identity, id: item.id, revision: "after" });
+    }
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 核对摘要" }));
+  fireEvent.click(button("Bot 侧栏"));
+  const panel = within(screen.getByRole("complementary", { name: "Bot 详情" }));
+  fireEvent.click(await panel.findByRole("tab", { name: "资料库" }));
+  fireEvent.click(panel.getByText("记忆"));
+  await panel.findByText(item.content);
+  type("忘掉周报关注附录");
+  await waitFor(() => expect(button("发送")).toBeEnabled());
+  fireEvent.click(button("发送"));
+  fireEvent.click(await screen.findByRole("button", { name: "确认忘掉" }));
+  await screen.findByText("已从当前记忆中移除");
+  await panel.findByText("此私聊暂无可用记忆");
+  expect(panel.queryByText(item.content)).toBeNull();
+  expect(writes).toEqual([]);
 });

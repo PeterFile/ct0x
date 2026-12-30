@@ -15,16 +15,18 @@ import (
 )
 
 type directStream struct {
-	mu       sync.Mutex
-	closed   bool
-	process  domain.ProcessIdentity
-	accepted time.Time
-	native   string
-	text     strings.Builder
-	phase    domain.LivePhase
-	tool     domain.LiveToolActivity
-	toolKey  string
-	token    string
+	mu           sync.Mutex
+	closed       bool
+	process      domain.ProcessIdentity
+	accepted     time.Time
+	native       string
+	text         strings.Builder
+	phase        domain.LivePhase
+	tool         domain.LiveToolActivity
+	toolKey      string
+	token        string
+	planningTool *domain.LiveToolActivity
+	toolsCropped bool
 }
 
 func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActivity {
@@ -46,21 +48,28 @@ func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActiv
 	return a
 }
 
-func (stream *directStream) observe(a *domain.ProviderActivity) {
+func directToolStep(tool *domain.ProviderToolActivity) domain.LiveToolActivity {
+	step := domain.LiveToolActivity{Kind: domain.LiveTool}
+	switch tool.Kind {
+	case domain.LiveRead, domain.LiveWrite, domain.LiveEdit, domain.LiveCommand, domain.LiveConnector:
+		step.Kind = tool.Kind
+	}
+	switch tool.State {
+	case domain.LiveToolPending, domain.LiveToolRunning, domain.LiveToolSucceeded, domain.LiveToolFailed:
+		step.State = tool.State
+	}
+	return step
+}
+
+func (stream *directStream) observe(a *domain.ProviderActivity, showText bool) {
 	if tool := a.Tool; tool != nil {
 		if tool.Key == "" || len(tool.Key) > 256 {
 			return
 		}
 		switch tool.State {
 		case domain.LiveToolPending, domain.LiveToolRunning:
-			kind := tool.Kind
-			switch kind {
-			case domain.LiveRead, domain.LiveWrite, domain.LiveEdit, domain.LiveCommand, domain.LiveConnector:
-			default:
-				kind = domain.LiveTool
-			}
 			stream.phase, stream.toolKey = domain.LiveWorking, tool.Key
-			stream.tool = domain.LiveToolActivity{Kind: kind, State: tool.State}
+			stream.tool = directToolStep(tool)
 			if tool.Operation.Valid() {
 				stream.tool.Operation = tool.Operation
 			}
@@ -87,6 +96,9 @@ func (stream *directStream) observe(a *domain.ProviderActivity) {
 		return
 	}
 	stream.phase, stream.toolKey = domain.LiveResponding, ""
+	if !showText {
+		return
+	}
 	if a.ReplaceText {
 		stream.text.Reset()
 	}
@@ -104,7 +116,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer s.directStreams.Delete(j.turn.ID)
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision) {
+		if !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				stream.mu.Lock()
@@ -133,6 +145,10 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			err = domain.PreconditionFailed
 		}
 		stream.closed = true
+		if stream.planningTool != nil && len(receipt.Tools) == 0 {
+			receipt.Tools = []domain.LiveToolActivity{*stream.planningTool}
+			receipt.ToolsCropped = receipt.ToolsCropped || stream.toolsCropped
+		}
 		cancel()
 		stream.mu.Unlock()
 	}
@@ -210,8 +226,18 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			stream.accepted, stream.native = *e.AcceptedAt, e.NativeSessionID
 		}
 	}
+	if p.action.planning() && e.Activity != nil && e.Activity.Tool != nil {
+		if stream.planningTool == nil {
+			step := directToolStep(e.Activity.Tool)
+			step.Index = 1
+			step.Uncertain = step.State != domain.LiveToolSucceeded && step.State != domain.LiveToolFailed
+			stream.planningTool = &step
+		} else {
+			stream.toolsCropped = true
+		}
+	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
-		stream.observe(a)
+		stream.observe(a, p.action.kind == "")
 	}
 	return nil
 }
@@ -241,6 +267,10 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 			strings.TrimSpace(r.Text) == "" || !utf8.ValidString(r.Text) || len(r.Text) > maxChatMessageBytes {
 			return domain.RunUnknown, uncertain
 		}
+		if p.action.kind != "" && (r.Provider.Outcome != domain.ModelResponse || r.Interruption != "" || r.WriteEvidence == domain.WriteInputNotSent ||
+			p.action.planning() && (len(r.Tools) != 0 || r.ToolsCropped)) {
+			return domain.RunUnknown, uncertain
+		}
 		return domain.RunSucceeded, ""
 	case domain.RunFailed, domain.RunTruncated:
 		if r.Interruption.Message() != "" {
@@ -263,7 +293,8 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 	if err != nil || strings.Contains(string(raw), j.turn.ClaimToken) {
 		receipt = domain.ExecutionReceipt{State: domain.RunUnknown}
 	}
-	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+	var created []domain.Bot
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := j.current(tx)
 		if err != nil {
 			return err
@@ -284,8 +315,20 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		if t.State == domain.RunSucceeded {
 			message := quotedMessage(t.Scope, j.chat.BotID, domain.SourceMember, receipt.Text, domain.Message{})
 			message.DirectChatID = t.ChatID
+			var plan *domain.DirectTeamPlan
+			if p.action.kind != "" {
+				plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
+				if err != nil {
+					return err
+				}
+			}
 			if _, err := tx.InsertDirectMessage(message); err != nil {
 				return err
+			}
+			if plan != nil {
+				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
+					return err
+				}
 			}
 			t.ReplyMessageID = message.ID
 			if err := tx.RecordDirectMemory(t.ID, p.references); err != nil {
@@ -294,7 +337,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
-			if t.State == domain.RunSucceeded && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
+			if t.State == domain.RunSucceeded && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
 					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
 			}
@@ -331,6 +374,10 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		t.Receipt = &receipt
 		return saveDirectOutcome(tx, events, t)
 	})
+	if err == nil && len(created) > 0 {
+		s.ensureBotDocuments(ctx, created, true)
+	}
+	return err
 }
 
 func (s *Service) recoverDirect(ctx context.Context) error {

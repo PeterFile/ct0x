@@ -178,6 +178,14 @@ func TestTeamWorkspacePairing(t *testing.T) {
 			if err != nil || len(chats.Items) != 1 || chats.Items[0].BotID != "existing" || chats.Items[0].NodeID != service.DefaultExecutionNode() {
 				t.Fatal("私聊未在正确的工作区执行一次")
 			}
+			direct := "direct-chats/" + string(chats.Items[0].ID)
+			teamCall(t, writer, direct+"/messages", `{"content":"创建两个 Bot","local_input":true}`, 400)
+			teamCall(t, writer, direct+"/messages/receipt", `{"content":"创建两个 Bot","local_input":true}`, 400)
+			teamCall(t, writer, direct+"/team-plans/reply", "", 404)
+			teamCall(t, writer, direct+"/team-plans/reply", `{"action":"create"}`, 404)
+			teamCall(t, writer, direct+"/team-plans/reply/receipt", `{"action":"create"}`, 404)
+			teamCall(t, writer, direct+"/memory/preview", `{"content":"你这次调用了哪些记忆？"}`, 404)
+			teamCall(t, writer, direct+"/memory/actions", "{}", 404)
 			revoke()
 			if res, err := writer.Get("https://ct0x.internal/api/v1/conversations"); err == nil {
 				res.Body.Close()

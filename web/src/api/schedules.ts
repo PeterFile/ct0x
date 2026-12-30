@@ -106,12 +106,14 @@ function matchesRule(rule: ScheduleRule, saved: ScheduleRule) {
   }
 }
 
-export function confirmedSchedule(input: ScheduleInput, saved: Schedule) {
+export function confirmedSchedule(input: ScheduleInput & Pick<Schedule, "executor_bot_id">, saved: Schedule) {
   if (!validId(saved?.id) || !Number.isSafeInteger(saved.version) || saved.title !== input.title ||
       !matchesRule(input.rule, saved.rule)) return false;
   const { target } = input;
   const result = saved.target;
   if (result?.kind !== target.kind || (result.bot_id ?? "") !== (target.bot_id ?? "")) return false;
+  const executor = input.executor_bot_id || target.bot_id;
+  if (executor && (saved.executor_bot_id || result.bot_id) !== executor) return false;
   if (Object.keys(result).some(field => !Object.hasOwn(target, field) && field !== "bot_id" &&
       !(target.kind === "direct_chat" && field === "project_id"))) return false;
   if (target.kind === "inspection") return result.kind === "inspection" && validId(result.grant_id) &&
