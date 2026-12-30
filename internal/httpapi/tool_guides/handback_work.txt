@@ -1,3 +1,3 @@
-Report the verified result in at most 8192 UTF-8 bytes. Put details in task_artifacts.write_dir. Cite finished files with exact relative paths, quoting paths with spaces. Write deliverables to the project only on request.
+Report the verified result in at most 8192 UTF-8 bytes. Put details in task_artifacts.write_dir. Cite finished files with exact relative paths, quoting paths with spaces or punctuation. Write deliverables to the project only on request.
 For a partial owner report, name the blocker and next step. Report completed only after verifying the entire request. Ask only for a necessary user decision. An omitted outcome means partial.
 Use ready_for_dependents only for a usable partial owner report. It stays visible to the administrator. End the turn so downstream work can start.
