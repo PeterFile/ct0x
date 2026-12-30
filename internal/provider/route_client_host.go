@@ -10,9 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const routeControlConfig = `cli_auth_credentials_store = "file"
+const restrictedCodexConfig = `cli_auth_credentials_store = "file"
 web_search = "disabled"
-model_reasoning_effort = "low"
 analytics.enabled = false
 notify = []
 project_doc_max_bytes = 0
@@ -30,12 +29,53 @@ hooks = false
 skill_search = false
 `
 
+const routeControlConfig = "model_reasoning_effort = \"low\"\n" + restrictedCodexConfig
+
 const routeControlEnvironments = "default = \"none\"\ninclude_local = false\n"
 
+const browserModelProvider = "ct0x_browser"
+
+func browserConfig(address string) string {
+	return `model_provider = "` + browserModelProvider + `"
+` + restrictedCodexConfig + `
+view_image = false
+goals = false
+default_mode_request_user_input = false
+image_generation = false
+tool_suggest = false
+incremental_tools = false
+code_mode_host = false
+multi_agent = false
+in_app_local_automation = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+[model_providers.` + browserModelProvider + `]
+name = "ChatGPT"
+base_url = "https://` + address + `/backend-api/codex"
+env_http_headers = { "X-Ct0x-Channel" = "CT0X_BROWSER_CHANNEL" }
+wire_api = "responses"
+requires_openai_auth = true
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+`
+}
+
 type routeHost struct {
-	executable *executableBinding
-	auth       string
-	current    func() bool
+	browserModel string
+	executable   *executableBinding
+	auth         string
+	current      func() bool
+}
+
+func (p *codexDriver) prepareProtectedModel(ctx context.Context) (routeLaunch, error) {
+	host, err := p.messageRouteHost(ctx)
+	if err != nil {
+		return routeLaunch{}, err
+	}
+	return prepareProtectedHost(ctx, host)
 }
 
 func (p *codexDriver) messageRouteHost(ctx context.Context) (routeHost, error) {

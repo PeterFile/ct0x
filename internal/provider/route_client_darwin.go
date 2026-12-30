@@ -16,15 +16,12 @@ import (
 const routeSandbox = "/usr/bin/sandbox-exec"
 
 type routeControl struct {
+	browser                                   bool
 	dir, home, cwd, tmp, profile, auth, alias string
 	executable                                *executableBinding
 }
 
-func (p *codexDriver) prepareProtectedModel(ctx context.Context) (routeLaunch, error) {
-	host, err := p.messageRouteHost(ctx)
-	if err != nil {
-		return routeLaunch{}, err
-	}
+func prepareProtectedHost(ctx context.Context, host routeHost) (routeLaunch, error) {
 	dir, err := os.MkdirTemp("/private/tmp", "agent-workspace-route-")
 	if err != nil {
 		return routeLaunch{}, err
@@ -33,7 +30,7 @@ func (p *codexDriver) prepareProtectedModel(ctx context.Context) (routeLaunch, e
 	control := routeControl{
 		dir: dir, home: filepath.Join(dir, "home"), cwd: filepath.Join(dir, "cwd"), tmp: filepath.Join(dir, "tmp"),
 		profile: filepath.Join(dir, "codex"), auth: host.auth, alias: filepath.Join(dir, "codex", "auth.json"),
-		executable: host.executable,
+		browser: host.browserModel != "", executable: host.executable,
 	}
 	if err := control.prepare(); err != nil {
 		remove()
@@ -52,13 +49,13 @@ func (p *codexDriver) prepareProtectedModel(ctx context.Context) (routeLaunch, e
 		_ = proxy.Close()
 		remove()
 	}
-	cmd, err := control.command(ctx, proxy.listener.Addr().String(), "app-server", "--strict-config", "--listen", "stdio://")
+	launch, err := control.modelLaunch(ctx, host, proxy, nil)
 	if err != nil {
 		clean()
 		return routeLaunch{}, err
 	}
-	return routeLaunch{command: cmd, dir: control.cwd, current: host.current, cleanup: remove,
-		stop: func() { _ = proxy.Close() }, kernel: true}, nil
+	launch.cleanup = remove
+	return launch, nil
 }
 
 func (c routeControl) prepare() error {
@@ -67,14 +64,32 @@ func (c routeControl) prepare() error {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(c.profile, "config.toml"), []byte(routeControlConfig), 0600); err != nil {
-		return err
+	if !c.browser {
+		if err := os.WriteFile(filepath.Join(c.profile, "config.toml"), []byte(routeControlConfig), 0600); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(c.profile, "environments.toml"),
 		[]byte(routeControlEnvironments), 0600); err != nil {
 		return err
 	}
 	return os.Symlink(c.auth, c.alias)
+}
+
+func (c routeControl) sealBrowserLogin() bool {
+	if !c.browser || c.alias != filepath.Join(c.profile, "auth.json") || c.profile != filepath.Join(c.dir, "codex") {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(c.profile)
+	if err != nil || resolved != c.profile {
+		return false
+	}
+	target, err := os.Readlink(c.alias)
+	if err != nil || target != c.auth || os.Remove(c.alias) != nil {
+		return false
+	}
+	_, err = os.Lstat(c.alias)
+	return os.IsNotExist(err)
 }
 
 func (c routeControl) proxyCAPath() string {

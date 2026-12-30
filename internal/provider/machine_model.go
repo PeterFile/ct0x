@@ -17,6 +17,7 @@ const (
 )
 
 type MachineModelRequest struct {
+	browser                         *browserTurn
 	Purpose                         MachineModelPurpose
 	Model                           string
 	Prompt, Instructions, Developer string
@@ -26,7 +27,7 @@ type MachineModelRequest struct {
 }
 
 func (r MachineModelRequest) requiresBinding() bool {
-	return r.Purpose == MachineModelInspection || r.Purpose == MachineModelNaming
+	return r.browser != nil || r.Purpose == MachineModelInspection || r.Purpose == MachineModelNaming
 }
 
 type MachineModelReply struct {
