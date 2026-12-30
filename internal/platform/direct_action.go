@@ -100,8 +100,13 @@ func (a directAction) allowsSpecialist(bot domain.PlannedBot) bool {
 }
 
 func canSuggestBot(content string) bool {
-	return len(content) <= 2048 && !strings.ContainsAny(content, "「」“”\"<>\x60?？") &&
-		repeatedWork.MatchString(content) && !teamUnclear.MatchString(content)
+	if len(content) > 2048 || strings.ContainsAny(content, "「」“”\"<>\x60?？") ||
+		!repeatedWork.MatchString(content) || teamUnclear.MatchString(content) {
+		return false
+	}
+	text := strings.Join(strings.Fields(content), " ")
+	mention := strings.HasPrefix(text, "@") && strings.IndexAny(text[1:], " ：:") > 0
+	return !mention && !handoffAddress.MatchString(text) && !handoffMessage.MatchString(text)
 }
 
 func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in domain.DirectMessageInput) string {
