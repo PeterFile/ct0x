@@ -323,6 +323,29 @@ it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草�
   expect(draft).toHaveValue("保留草稿");
 });
 
+async function writerSpeaker(label: "查看成员 资料校对" | "查看 Bot 资料校对") {
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const speaker = await timeline.findByRole("button", { name: "成员头像 资料校对" });
+  const row = speaker.closest("article")!;
+  expect(row).toHaveAttribute("data-message", message.id);
+  expect(speaker).toHaveAccessibleDescription("成员 " + message.sender_id);
+  const name = within(row).getByRole("button", { name: label });
+  expect(name).toBeVisible();
+  expect(name).toHaveTextContent(/^资料校对$/);
+  expect(name).toHaveAccessibleDescription("成员 " + message.sender_id);
+  expect(row.querySelector(".message-heading")!.outerHTML).not.toContain("复核");
+  return speaker;
+}
+
+function writerProfile(speaker: HTMLElement) {
+  fireEvent.click(speaker);
+  const profile = screen.getByRole("menu", { name: "资料校对" });
+  expect(profile).toHaveAccessibleDescription("成员 " + message.sender_id);
+  expect(profile.querySelector(".profile-name-row")).toHaveTextContent(/^资料校对$/);
+  expect(profile.querySelector(".profile-header")!.outerHTML).not.toContain("复核");
+  return profile;
+}
+
 it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料入口只编辑频道配置", async () => {
   const { roster } = setup();
   const bot = { id: "writer", avatar: { shape: "leaf", tint: "cyan" }, name: "资料校对", role: "复核", provider_id: "pi" };
@@ -335,10 +358,9 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   const avatar = (node: Element) => expect(node.querySelector('svg[data-shape="leaf"][fill="#00BCA6"]')).not.toBeNull();
   render(<App />);
   await openChannel();
-  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
+  const speaker = await writerSpeaker("查看成员 资料校对");
   avatar(speaker);
-  fireEvent.click(speaker);
-  const profile = screen.getByRole("menu", { name: "资料校对 复核" });
+  const profile = writerProfile(speaker);
   avatar(profile);
   expect(within(profile).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
   fireEvent.click(within(profile).getByRole("menuitem", { name: "Agent 设置" }));
@@ -388,9 +410,9 @@ it("成员资料卡直达首页 Bot 文档，往返设置保留草稿，放弃�
   setupBotDocument();
   render(<App />);
   await openChannel();
-  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
-  fireEvent.click(speaker);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
+  const speaker = await writerSpeaker("查看 Bot 资料校对");
+  const profile = writerProfile(speaker);
+  fireEvent.click(within(profile).getByRole("menuitem", { name: "Bot 文档" }));
   const home = within(screen.getByRole("region", { name: "Bot 工作区" }));
   const input = await home.findByLabelText("USER.md 内容");
   expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();

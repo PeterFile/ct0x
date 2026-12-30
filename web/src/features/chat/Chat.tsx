@@ -48,7 +48,8 @@ import { LiveActivity, RunControls, ReplyProgress, useRunStops } from "./LiveAct
 import { DeliveryOutcomes } from "./DeliveryOutcomes";
 import { RunDestination, runDestination, type RunTargets } from "./RunDestination";
 import { useReplies } from "./replies";
-import { recipientNames, type RecipientNames } from "./mentions";
+import type { RecipientNames } from "./mentions";
+import { chatNames } from "./authorNames";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
@@ -243,6 +244,7 @@ type Props = {
   questionError?: string;
   onRefreshQuestions?: () => void;
   onDirectChange?: () => void;
+  checkin?: ReactNode;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
   administratorId?: string;
@@ -296,7 +298,7 @@ export function Chat({
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
-  onDecision, onAnswer,
+  onDecision, onAnswer, checkin,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const readOnly = Boolean(archived || direct?.read_only || directCheck);
@@ -492,7 +494,7 @@ export function Chat({
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
-  const names = useMemo(() => recipientNames(members), [members, locale]);
+  const { recipients: names, authors } = useMemo(() => chatNames(members), [members, locale]);
   const recovery = useMessageRecovery(path, feed.items, names, messageRevision, activityFresh && !readOnly);
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
@@ -661,7 +663,7 @@ export function Chat({
   const label = (message: Quote) => {
     if (message.inherited_author) return message.inherited_author;
     if (direct && message.source_kind === "member" && message.sender_id === direct.bot_id) return direct.bot_name;
-    if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
+    if (message.source_kind === "member") return authors.get(message.sender_id)?.name ?? names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
     if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return t("你");
     return t(sourceLabels[message.source_kind]);
   };
@@ -1305,7 +1307,7 @@ export function Chat({
       <HoverCardGroup>
         <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">{t("正在读取历史消息…")}</p>}
-        {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
+        {!checkin && feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? t("本子区暂无历史消息") : t("暂无历史消息")} />}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
@@ -1329,6 +1331,7 @@ export function Chat({
             const focusable = message.source_kind === "local_user_chat" || jump?.source && timeline.located === message.id;
             const steps = inherited ? undefined : replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+            const author = sender && !inherited && !direct ? authors.get(sender.id) : undefined;
             const waiting = steps && replies.waitingFor(message, steps);
             const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
@@ -1468,16 +1471,16 @@ export function Chat({
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {(grouped || outgoing) && timestamp}
                 <div className="message-body">
-                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}</span> : <header>
+                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}{author && " " + author.description}</span> : <header>
                     <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
-                        sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
+                        sender ? <MemberAvatar member={sender} author={author} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
                         {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
-                          <BotLink member={sender} plain>
+                          <BotLink member={sender} author={author} plain>
                             {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
-                              {sender.name && (sender.role?.length ?? 0) > 36 ?
+                              {!author && sender.name && (sender.role?.length ?? 0) > 36 ?
                                 <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
                                 <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
                             </span> : <MemberName id={sender?.id} tinted>{label(message)}</MemberName>}
@@ -1530,6 +1533,7 @@ export function Chat({
             </Fragment>;
           }}
         </LiveActivity>
+        {direct && !readOnly && feed.ready && !feed.failure && checkin}
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
           {!readOnly && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
@@ -1572,7 +1576,8 @@ export function Chat({
           <Button variant="secondary" type="button" onClick={replies.retry}>{t("重新核对回复")}</Button>
         </div>
         {[...replies.unverified].map(([id, fragment], index) => <Disclosure key={id} variant="plain"
-          label={<>{recipientName(fragment.member)} {t("待核对片段")}{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
+          summaryProps={{ "aria-description": authors.get(fragment.member)?.description }}
+          label={<>{authors.get(fragment.member)?.name ?? recipientName(fragment.member)} {t("待核对片段")}{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
           <small>{t("轮次")} {id}</small>
         </Disclosure>)}

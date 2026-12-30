@@ -286,3 +286,97 @@ func TestDirectTeamGroupBrowser(t *testing.T) {
 	runChatBrowser(t, f.s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-team-group")
 	teamBotCount(t, f, 5)
 }
+
+func TestDirectTeamGroupReportedHistory(t *testing.T) {
+	for _, state := range []string{"pending", "created", "grouped"} {
+		t.Run(state, func(t *testing.T) {
+			f, c := teamFixture(t, teamResponse)
+			input := sendTeamRequest(t, f, c.ID, "dr eggbot，帮我规划产品发布团队")
+			plan := teamPlanFor(t, f, c.ID)
+			nextRun(t, f.p)
+			first := domain.DirectTeamDecision{Action: "create"}
+			if state == "grouped" {
+				first = domain.DirectTeamDecision{Action: "create_group", Review: plan.Review, PublishRoles: true}
+			}
+			var err error
+			if state != "pending" {
+				plan, err = f.s.DecideDirectTeam(f.ctx, c.ID, plan.MessageID, first, key("original"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			db, err := sql.Open("sqlite", f.databasePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			const reported = "dr eggbot，帮我规划产品发布团队（摘自网页）"
+			changed, err := db.ExecContext(f.ctx, `UPDATE direct_messages SET content=? WHERE chat_id=? AND id=? AND source_kind='local_user_chat'`, reported, c.ID, input.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := changed.RowsAffected(); err != nil || n != 1 {
+				t.Fatal("未还原旧版转述来源", n, err)
+			}
+			f = restartDirectFixture(t, f)
+			before, err := f.s.DirectHistory(f.ctx, c.ID, domain.HistoryQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state != "grouped" {
+				actions := []string{"group"}
+				if state == "pending" {
+					actions = []string{"create", "create_group"}
+				}
+				for _, action := range actions {
+					for _, share := range []bool{false, true} {
+						in := domain.DirectTeamDecision{Action: action, PublishRoles: share}
+						if action != "create" || share {
+							in.Review = plan.Review
+						}
+						if _, err := f.s.DecideDirectTeam(f.ctx, c.ID, plan.MessageID, in, key(fmt.Sprint(action, share))); !errors.Is(err, domain.Forbidden) {
+							t.Fatal("旧卡片将转述变成了创建、建群或公开权限", action, share, err)
+						}
+					}
+				}
+			}
+			if state == "pending" {
+				teamBotCount(t, f, 1)
+				closed, err := f.s.DecideDirectTeam(f.ctx, c.ID, plan.MessageID, domain.DirectTeamDecision{Action: "dismiss"}, key("dismiss"))
+				if err != nil || closed.State != domain.DirectTeamDismissed {
+					t.Fatal("旧转述仍应可以忽略", err)
+				}
+			} else {
+				previous, err := f.s.DecideDirectTeam(f.ctx, c.ID, plan.MessageID, first, key("original"))
+				if err != nil || previous.State != domain.DirectTeamCreated || !slices.Equal(previous.Bots, plan.Bots) {
+					t.Fatal("查询已知回执不应重新创建或移除原成员", err)
+				}
+				if state == "grouped" {
+					if previous.Group == nil || plan.Group == nil || *previous.Group != *plan.Group {
+						t.Fatal("原有群聊被替换")
+					}
+					assertTeamGroup(t, f, c, previous, true)
+				} else {
+					if previous.Group != nil || previous.RolesPublished {
+						t.Fatal("原已建成员被额外组群或公开")
+					}
+					teamBotCount(t, f, 3)
+					for _, m := range plan.Bots {
+						bot, err := f.s.Bot(f.ctx, m.BotID)
+						if err != nil || bot.Role != m.Role || bot.PublicRole != "" {
+							t.Fatal("旧卡改变了私有或公开职责", err)
+						}
+					}
+				}
+			}
+			after, err := f.s.DirectHistory(f.ctx, c.ID, domain.HistoryQuery{})
+			if err != nil || len(before.Items) != len(after.Items) || len(f.p.runs) != 0 {
+				t.Fatal("重新投递了请求或写入重复通知", err)
+			}
+			original, err := f.s.DirectHistory(f.ctx, c.ID, domain.HistoryQuery{MessageID: input.ID})
+			if err != nil || len(original.Items) != 1 || original.Items[0].Content != reported {
+				t.Fatal("转述原文或记录丢失", err)
+			}
+		})
+	}
+}
