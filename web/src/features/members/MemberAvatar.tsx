@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, useIdentity } from "../../Avatar";
 import type { Member } from "../../api/types";
+import type { ChatAuthor } from "../chat/authorNames";
 import { useVisibleProgress } from "../chat/ProgressVisibility";
 import { useMemberActivity, type MemberAction } from "./MemberActivity";
 import { MemberWork, WorkMenu } from "./MemberWork";
@@ -14,7 +15,8 @@ function inSubmenu(target: EventTarget | null) {
   return target instanceof Element && !!target.closest('[data-member-popup-sub="true"]');
 }
 
-export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
+export function ActiveAvatar({ member, id, name, size, bodyTurn, author }: {
+  author?: ChatAuthor;
   member?: Member; id: string; name: string; size?: number; bodyTurn?: string;
 }) {
   const { actions, fallback } = useMemberActivity();
@@ -23,16 +25,17 @@ export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
   const action = actions.get(id) ?? fallback;
   const hint = name + " " + (action.detail ?? action.label);
   const tip = t("{0} 整体活动 {1}", name, action.detail ?? action.label);
-  if (member && member.id === id && work) return <MemberMenu member={member} activity={quiet ? undefined : action}
+  if (member && member.id === id && work) return <MemberMenu member={member} author={author} activity={quiet ? undefined : action}
     live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
-  return <span className="active-avatar" role="img" aria-label={hint} aria-description={t("成员整体活动")} data-action={hint} tabIndex={0}>
+  return <span className="active-avatar" role="img" aria-label={hint} aria-description={[t("成员整体活动"), author?.description].filter(Boolean).join(" ")} data-action={hint} tabIndex={0}>
     <Avatar id={id} mood={quiet ? undefined : action.mood} size={size} />
   </span>;
 }
 
-export function MemberAvatar({ member, onRecipient, activity, size, displayName, recipientTarget }: {
+export function MemberAvatar({ member, onRecipient, activity, size, displayName, recipientTarget, author }: {
+  author?: ChatAuthor;
   displayName?: string; recipientTarget?: string; member: Member; onRecipient: () => void; activity?: MemberAction; size?: number }) {
-  return <MemberMenu member={member} onRecipient={onRecipient} activity={activity} size={size} displayName={displayName} recipientTarget={recipientTarget} />;
+  return <MemberMenu member={member} author={author} onRecipient={onRecipient} activity={activity} size={size} displayName={displayName} recipientTarget={recipientTarget} />;
 }
 
 export function MemberNameTrigger({ member, onRecipient, children, className, displayName, recipientTarget }: {
@@ -43,13 +46,14 @@ export function MemberNameTrigger({ member, onRecipient, children, className, di
   return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} displayName={displayName} recipientTarget={recipientTarget} />;
 }
 
-export function MemberProfileTrigger({ member, children, label }: { member: Member; children: ReactNode; label?: string }) {
+export function MemberProfileTrigger({ member, children, label, author }: { member: Member; children: ReactNode; label?: string; author?: ChatAuthor }) {
   const work = useContext(MemberWork);
-  return <MemberMenu member={member} onRecipient={() => work?.onMention(member.id)} nameTrigger={children}
+  return <MemberMenu member={member} author={author} onRecipient={() => work?.onMention(member.id)} nameTrigger={children}
     profileLabel={label ?? t("查看成员 {0}", member.name)} />;
 }
 
 type MenuProps = {
+  author?: ChatAuthor;
   recipientTarget?: string;
   displayName?: string;
   profileLabel?: string;
@@ -60,7 +64,7 @@ type MenuProps = {
   className?: string;
 };
 
-function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName, recipientTarget }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName, recipientTarget, author }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
@@ -71,7 +75,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const { identifier } = useIdentity(member.id);
   const name = displayName || (member.name?.trim() || t("成员")) + (identifier ? " " + identifier : "");
-  const identity = member.role ? `${name} ${member.role}` : name;
+  const identity = author?.name ?? (member.role ? `${name} ${member.role}` : name);
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
   const canMention = member.status === "active" && !work?.readOnly && !member.task_id;
@@ -154,7 +158,8 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
       aria-label={profileLabel ?? (isName ? t("查看成员 {0}", identity) : t("成员头像 {0}", identity))}
-      aria-description={hint} data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
+      aria-description={author ? [hint, author.description].filter(Boolean).join(" ") : hint}
+      data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onPointerEnter={!isName ? event => {
         if (event.pointerType === "touch" || !hoverable) return;
@@ -204,7 +209,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
         }
       }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={mood} size={live.size} pointer={hoverPointer} /></span>
         : <Avatar id={member.id} mood={mood} size={size} pointer={hoverPointer} />}</button>
-    {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} onKeyDown={event => {
+    {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} aria-description={author?.description} onKeyDown={event => {
       if (!inSubmenu(event.target)) handleMenuKey(event, close);
     }}>
       <WorkMenu member={member} recipientTarget={recipientTarget || work?.recipientTarget} onRecipient={onRecipient} close={close} />

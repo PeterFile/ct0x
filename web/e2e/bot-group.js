@@ -288,6 +288,35 @@ async page => {
     await link.locator("svg.avatar-art").waitFor();
     if (await link.textContent() !== member.name) throw Error("群聊通知未保留原成员名称");
   }
+  const rejoined = joins.find(item => item.bot_id === left.bot_id && item.id !== left.id);
+  const pastReply = before.find(item => item.sender_id === left.id);
+  if (!rejoined || !pastReply) throw Error("缺少重入成员或原成员的历史回复");
+  await message.fill("@" + rejoined.name + " 再核对");
+  const addressed = await request(button("发送"), "/messages");
+  if (addressed.message.recipient_member_ids?.join() !== rejoined.id) throw Error("重入后仍发送给旧成员");
+  count++;
+  await replies.nth(count - 1).waitFor();
+  const newReply = (await received()).find(item => item.sender_id === rejoined.id);
+  if (!newReply) throw Error("新回复未保留重入成员 ID");
+  const author = async (reply, label, english) => {
+    const header = page.locator('article[data-message="' + reply.id + '"] .message-heading');
+    const name = header.getByRole("button", { name: (english ? "View Bot " : "查看 Bot ") + label, exact: true });
+    const avatar = header.getByRole("button", { name: (english ? "Member avatar for " : "成员头像 ") + label, exact: true });
+    const description = (english ? "Member " : "成员 ") + reply.sender_id;
+    if (await name.textContent() !== label || await name.getAttribute("aria-description") !== description ||
+        await avatar.getAttribute("aria-description") !== description || await avatar.isDisabled() !== (reply.sender_id === left.id)) {
+      throw Error("重入群聊前后的作者标签或收件权限错误");
+    }
+    return name;
+  };
+  await author(newReply, rejoined.name, false);
+  const pastAuthor = await author(pastReply, left.name + "（已退出）", false);
+  await pastAuthor.scrollIntoViewIfNeeded();
+  await capture("group-past-author", 1440);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pastAuthor.scrollIntoViewIfNeeded();
+  await capture("group-past-author-mobile", 390);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await message.fill("@ever");
   await page.getByRole("button", { name: /^everyone/ }).click();
   if (await message.inputValue() !== "#everyone" || await page.getByText("将发送给群内全部 Bot").count()) {
@@ -340,6 +369,9 @@ async page => {
   await page.getByText("文件检索员 left the group", { exact: true }).waitFor();
   await page.getByText("文件检索员 joined the group", { exact: true }).nth(1).waitFor();
   await page.getByText("谁能复核计划？", { exact: true }).first().waitFor();
+  await author(newReply, rejoined.name, true);
+  const historical = await author(pastReply, left.name + " (left)", true);
+  await historical.scrollIntoViewIfNeeded();
   await capture("group-language", 1440);
   const exit = notices.find(item => item.sender_id === left.id && item.content === left.name + " 退出了群聊");
   const exitRow = by("region", "Message timeline").locator('article[data-message="' + exit.id + '"]');
