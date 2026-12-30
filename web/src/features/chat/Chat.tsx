@@ -1519,6 +1519,7 @@ export function Chat({
           done={() => {
             if (!("original" in memory)) return;
             clearSentDraft(messagesPath, { content: memory.original });
+            onDirectChange?.();
             if (!alive.current) return;
             setMemory({ action: "saved", operation: memory.action, chat_id: direct.id, bot_id: direct.bot_id });
             textarea.current?.focus();

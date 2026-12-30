@@ -95,6 +95,20 @@ async page => {
 
   monitor(page);
   await page.setViewportSize({ width: 1440, height: 900 });
+  const tree = page.locator("#project-list");
+  await button("Bot", tree).click();
+  await button("备用助手", tree).click();
+  await button("Bot 侧栏", page).click();
+  const panel = by(page, "complementary", "Bot 详情");
+  const automatic = by(panel, "article", unavailable);
+  await automatic.filter({ hasText: "已自动暂停" }).waitFor();
+  const control = by(automatic, "switch", unavailable);
+  if (await control.isChecked() || await control.isEnabled()) throw Error("系统暂停的单次工作不能直接恢复");
+  await button(unavailable, automatic).click();
+  await automatic.getByText(/记忆版本|文档冲突/).waitFor();
+  await page.screenshot({ path: "auto-paused-1440.png", animations: "disabled" });
+  await button("关闭详情", panel).click();
+  await button("会话", tree).click();
   await button("私聊 周报讨论", page).click();
   await button("工作区设置", page).click();
   await button("定时工作").click();
