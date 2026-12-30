@@ -9,8 +9,8 @@ ct0x 仅随程序分发下列技能的文本快照。技能随程序版本更新
 
 ## 许可和修改
 
-- 创建技能保留了 [Apache License 2.0](bundled/ct0x-skill-creator/LICENSE.txt) 和原版的两份参考资料。ct0x 修改了名称、说明和草稿流程，移除了初始化、校验和打包脚本。用户可在工作区核对草稿并决定是否共享。
-- 优化技能使用 [MIT-0](https://github.com/openclaw/clawhub/blob/main/docs/skill-format.md#license)。ct0x 修改了名称和说明，保留了评分、对比和迭代方法。适配版只处理用户指定的技能，只输出修订稿。移除了目录扫描、自动写入、版本控制操作和展示网页。
+- 创建技能保留了 [Apache License 2.0](bundled/ct0x-skill-creator/LICENSE.txt) 和两份按需读取的参考资料入口。ct0x 修改了名称、说明和草稿流程，以本地示例替代上游教程，移除了初始化、校验和打包脚本。用户可在工作区核对草稿并决定是否共享。
+- 优化技能使用 [MIT-0](https://github.com/openclaw/clawhub/blob/main/docs/skill-format.md#license)。ct0x 修改了名称和说明，移除了固定评分模板和逐轮优化教程。适配版只处理用户指定的技能，只输出修订稿。移除了目录扫描、自动写入、版本控制操作和展示网页。
 
 ## 版本选择
 

@@ -71,6 +71,7 @@ func TestBuiltinSkillDirectBinding(t *testing.T) {
 		{"普通助手", nil},
 		{"技能设计", []string{"ct0x-skill-creator"}},
 		{"技能改进", []string{"ct0x-darwin-skill"}},
+		{"联合使用", []string{"ct0x-darwin-skill", "ct0x-skill-creator"}},
 	} {
 		bot, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: item.bot, Role: "整理流程", ProviderID: "test", Skills: item.selected}, key(item.bot))
 		if err != nil {
@@ -85,10 +86,16 @@ func TestBuiltinSkillDirectBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil || len(packet.Skills) != len(item.selected) {
 			t.Fatalf("%s 收到了错误数量的技能 %d，错误 %v", item.bot, len(packet.Skills), err)
 		}
+		var names []string
 		for _, skill := range packet.Skills {
-			if skill.Name != item.selected[0] || !strings.Contains(skill.Content, "ClawHub") {
-				t.Errorf("%s 未收到选中的技能正文", item.bot)
+			names = append(names, skill.Name)
+			if !strings.Contains(skill.Content, "ClawHub") || strings.Contains(skill.Content, "# Output Patterns") || strings.Contains(skill.Content, "# Workflow Patterns") {
+				t.Errorf("%s 的技能缺少来源或预载了按需资源", item.bot)
 			}
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, item.selected) {
+			t.Fatalf("%s 未收到选中的技能，得到 %v", item.bot, names)
 		}
 		f.directState(t, chat.ID, domain.RunSucceeded)
 	}
