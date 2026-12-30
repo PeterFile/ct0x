@@ -46,6 +46,28 @@ function botTree(primary = false) {
   return { tree, ...actions, direct };
 }
 
+it("同一列表区分群聊、只读交接和普通私聊", () => {
+  const { direct, onChannel, onProject, onMutation, onDeleted } = botTree();
+  const group = { ...channels[0], name: "周报群", bot_group: true };
+  const chat = { id: "original", title: "原聊", bot_id: "round", bot_name: "小圆", bot_avatar: { shape: "leaf", tint: "cyan" },
+    unread: 0, created_at: "2026-01-01", updated_at: "2026-01-01" };
+  const chats = [chat, { ...chat, id: "delivery", title: "收件记录", handoff: true }, { ...chat, id: "retired", title: "已删项目", read_only: true }];
+  const items = [{ channel: group, pinned: false }, ...chats.map(c => ({ direct_chat_id: c.id, pinned: false }))];
+  render(<Tree projects={projects} conversations={{ bots: [], items }} direct={{ ...direct, chats }}
+    onProject={onProject} onChannel={onChannel} onMutation={onMutation} onDeleted={onDeleted} />);
+  const groupRow = screen.getByRole("button", { name: "周报群" });
+  expect(groupRow).toHaveAccessibleDescription("Bot 群聊");
+  expect(groupRow.querySelector("svg")).not.toBeNull();
+  for (const title of ["私聊 收件记录", "私聊 已删项目"]) {
+    const row = screen.getByRole("button", { name: title });
+    expect(row).toHaveAccessibleDescription("小圆，只读");
+    expect(within(row).getByText("只读")).toBeVisible();
+  }
+  const original = screen.getByRole("button", { name: "私聊 原聊" });
+  expect(original).toHaveAccessibleDescription("小圆");
+  expect(within(original).queryByText("只读")).toBeNull();
+});
+
 it("只在确认工作区没有 Bot 后引导创建首个主 Bot", () => {
   const { onChannel, onProject, onMutation, onDeleted, onBotTarget } = botTree();
   const actions = { onChannel, onProject, onMutation, onDeleted, onBotTarget };

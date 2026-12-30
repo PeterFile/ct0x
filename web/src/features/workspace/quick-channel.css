@@ -34,6 +34,11 @@
   cursor: pointer;
 }
 .quick-channel-members label:hover { background: var(--color-hover); }
+.quick-channel-members label:has(input:disabled) {
+  color: var(--color-muted);
+  cursor: not-allowed;
+  background: none;
+}
 @media (width < 44rem), (pointer: coarse) {
   .quick-channel-row .icon-button { width: 44px; height: 44px; }
   .quick-channel-members label { min-height: 44px; }

@@ -364,7 +364,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	if !explicit && len(targets) != 0 && unavailable {
 		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil, unavailableOutcomes...)
 	}
-	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
+	if !explicit && len(members) == 0 && !setup.channel.BotGroup && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
 		if err := s.restoreChatAdministrator(tx, events, &setup); err != nil {
 			return false, err
 		}

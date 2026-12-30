@@ -96,7 +96,7 @@ func (s *Service) chooseZeroMemberProfile(r domain.Reader, setup chatRouteSetup,
 
 func canAddChatMember(r domain.Reader, setup chatRouteSetup, active int) (bool, error) {
 	limit := max(setup.policy.MaxMembers, 1)
-	if active >= limit || len(setup.policy.AllowedWorkerIDs) != 0 {
+	if setup.channel.BotGroup || active >= limit || len(setup.policy.AllowedWorkerIDs) != 0 {
 		return false, nil
 	}
 	retiring, err := r.RetiringMemberCount(setup.channelScope())
@@ -178,6 +178,20 @@ func (s *Service) fallbackChatRecipient(tx domain.Transaction, events *[]domain.
 	recipients, _, err := s.chatRecipients(tx, setup, responders)
 	if err != nil || len(recipients) != 0 {
 		return recipients[:min(1, len(recipients))], "recent_response", "", err
+	}
+	if setup.channel.BotGroup {
+		candidates, _, err := s.routeSpeakerCandidates(tx, setup)
+		if err != nil || len(candidates) == 0 {
+			return nil, "", "", err
+		}
+		best := candidates[0]
+		score := candidateScore(source.Content, best.ID, best.Name, best.Role)
+		for _, candidate := range candidates[1:] {
+			if next := candidateScore(source.Content, candidate.ID, candidate.Name, candidate.Role); next > score {
+				score, best = next, candidate
+			}
+		}
+		return []domain.ID{best.ID}, "existing", "", nil
 	}
 	member, kind, notice, err := s.addZeroMember(tx, events, setup, source, speakers)
 	if err != nil || member == "" {

@@ -27,7 +27,7 @@ import { peopleInput } from "./peopleInput";
 import { AvatarEditor, IdentityFields } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, channelPath, errorText, pendingWrites, request, type Write } from "../../api/client";
-import type { AgentProfile, Channel, Member, MemberInput, ProviderStatus } from "../../api/types";
+import { maxBotGroupMembers, minBotGroupMembers, type AgentProfile, type Channel, type Member, type MemberInput, type ProviderStatus } from "../../api/types";
 import { statusTone } from "../../ui/format";
 import "./people.css";
 
@@ -426,8 +426,13 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
     </>;
   }
 
-  const blocked = readOnly ? t("频道已归档，不能添加成员") : busy ? t("正在移出成员") : undefined;
-  const add = <DropdownMenu
+  const groupFull = channel?.bot_group && active.length >= maxBotGroupMembers;
+  const minimum = channel?.bot_group && active.length <= minBotGroupMembers ? t("群聊至少保留 2 个 Bot") : undefined;
+  const blocked = readOnly ? t("频道已归档，不能添加成员") : busy ? t("正在移出成员") : groupFull ? t("群聊最多容纳 6 个 Bot") : undefined;
+  const add = channel?.bot_group ? <Button ref={addTrigger} type="button" variant="ghost" className="member-add"
+    aria-haspopup="dialog" aria-description={blocked} disabled={!!blocked} onClick={() => openFromAdd("bots")}>
+    <Icon name="plus" size={17} />{t("添加 Bot")}
+  </Button> : <DropdownMenu
     portal
     placement="top"
     align="end"
@@ -466,7 +471,8 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
         { id: "edit", label: t("编辑{0}", target.name || t("成员")), icon: "edit", onSelect: () => open(target) },
         ...(!target.bot_id ? [{ id: "avatar", label: t("更换头像"), icon: "profiles" as const, hint: t("仅此浏览器"), onSelect: () => openAction(target.id, "avatar") }] : []),
       ],
-      [{ id: "leave", label: t("将{0}移出频道", target.name || t("该成员")), icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
+      [{ id: "leave", label: t("将{0}移出频道", target.name || t("该成员")), icon: "removeMember", danger: true,
+        disabled: !!minimum, hint: minimum, onSelect: () => openAction(target.id, "leave") }],
     ]} onClose={reason => {
       setMenu(undefined);
       if (reason === "escape") actionTrigger.current?.focus({ preventScroll: true });
@@ -517,8 +523,8 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
               const rect = event.currentTarget.getBoundingClientRect();
               setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
             }}><Icon name="more" size={16} /></Button>
-          <button type="button" disabled={busy} className="roster-remove"
-            aria-label={t("将{0}移出频道", rosterName(member.id))}
+          <button type="button" disabled={busy || !!minimum} className="roster-remove"
+            aria-label={t("将{0}移出频道", rosterName(member.id))} aria-description={minimum}
             onClick={event => {
               if (action) return;
               actionTrigger.current = event.currentTarget;
@@ -535,10 +541,11 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
           <p>{channel ? t("确认将{0}移出「{1}」频道？", labels.get(member.id)?.recipient ?? "", channel.name) :
             t("确认将{0}移出频道？", labels.get(member.id)?.recipient ?? "")}</p>
           <p>{member.lifecycle === "temporary" && t("此成员为临时成员。")}{t("{0}负责的未完任务可能进入待交接，待执行的委派可能停止。", member.name || t("该成员"))}</p>
+          {minimum && <p role="status">{minimum}</p>}
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
             <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={closeAction}>{t("取消")}</Button>
-            <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
+            <Button type="button" variant="destructive" disabled={busy || !!minimum} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
               {t("确认移出{0}", rosterName(member.id))}
             </Button>
           </div>
@@ -547,7 +554,9 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
     </Fragment>)}
     {empty && <EmptyState size="sm" headingAs="p" className="people-empty" announce={false} title={t("暂无频道成员")}
       description={readOnly ? t("频道已归档，成员名单只读。") : t("可从空白开始、浏览模板或选用已有 Bot。")} />}
-  </div>{add}</>;
+  </div>{add}
+    {channel?.bot_group && blocked && <small className="people-hint" role="status">{blocked}</small>}
+  </>;
 }
 
 function TemplateRole({ role, name }: { role: string; name: string }) {

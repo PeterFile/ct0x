@@ -420,7 +420,8 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     const chatDraft = chatDrafts.has(path);
     const taskDraft = !!channel && hasTaskDraft?.(path);
     const archived = !!(project?.archived_at || channel?.archived_at);
-    const description = [chat?.bot_name, chat?.project_name || (view !== "projects" && project?.name), (chat?.read_only || chat?.handoff) && t("只读"),
+    const readOnly = chat?.read_only || chat?.handoff;
+    const description = [chat?.bot_name, channel?.bot_group ? t("Bot 群聊") : chat?.project_name || (view !== "projects" && project?.name), readOnly && t("只读"),
       archived && t("已归档"), unread && t("{0} 条未读", unread), count && t("{0} 项待决", count), chatDraft && t("聊天草稿"), taskDraft && t("任务草稿")].filter(Boolean).join(t("，"));
     const selected = channel ? projectId === channel.project_id && channelId === channel.id : direct?.current === chat.id;
     const child = channel && selected ? currentSubarea : undefined;
@@ -446,10 +447,11 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
             openMenu(event.currentTarget, rect.left + 16, rect.bottom);
           }}
           onClick={() => openRow(row)}>
+          {channel?.bot_group && <Icon name="members" size={15} />}
           <span className="tree-title">{name}</span>
           {archived && <Icon name="archive" size={13} />}
           {chat?.branch && <small>{t("分支")}</small>}
-          {(chat?.read_only || chat?.handoff) && <small>{t("只读")}</small>}
+          {readOnly && <small>{t("只读")}</small>}
           {(chatDraft || taskDraft) && <small className="channel-draft">{t("草稿")}</small>}
           {unread > 0 && <small className="inbox-unread">{t("未读 {0}", unread)}</small>}
           {count > 0 && <small className="notification-count">{t("待答 {0}", count)}</small>}

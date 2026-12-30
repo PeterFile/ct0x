@@ -511,6 +511,8 @@ export const t = translator({
   "正在移出成员": "Removing member",
   "添加成员": "Add member",
   "添加 Bot": "Add Bot",
+  "群聊最多容纳 6 个 Bot": "Groups can have at most 6 Bots",
+  "群聊至少保留 2 个 Bot": "Groups need at least 2 Bots",
   "从空白开始": "Start from scratch",
   "浏览模板": "Browse templates",
   "正在读取频道成员…": "Loading channel members…",

@@ -151,3 +151,44 @@ it("错误回执保留原请求，写入待确认只按相同项目和幂等键�
   expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
   expect(pendingWrites()).toHaveLength(0);
 });
+
+it("隔离群聊与项目，至少选择两人，最多六人，并按群聊回执核验创建结果", async () => {
+  const choices = Array.from({ length: 7 }, (_, i) => ({ ...bots[0], id: "member-" + i, name: "伙伴" + i }));
+  const send = vi.fn().mockResolvedValue(Response.json({ ...result("group", "standalone"), name: "选题会", bot_group: true }));
+  vi.stubGlobal("fetch", send);
+  render(<QuickChannel {...props} conversations={{ ...history, bots: choices }} />);
+  click("选择项目和成员");
+  expect(screen.getByRole("combobox")).toHaveValue("p1");
+  click("Bot 群聊");
+  expect(screen.queryByRole("combobox", { name: "选择项目" })).toBeNull();
+  expect(button("创建群聊")).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "群聊名称" }), { target: { value: " 选题会 " } });
+  const option = (i: number) => screen.getByRole("checkbox", { name: "伙伴" + i });
+  fireEvent.click(option(0));
+  expect(button("创建群聊")).toBeDisabled();
+  fireEvent.click(option(1));
+  expect(button("创建群聊")).toBeEnabled();
+  for (let i = 2; i < 6; i++) fireEvent.click(option(i));
+  expect(option(6)).toBeDisabled();
+  fireEvent.click(option(3));
+  expect(option(6)).toBeEnabled();
+  fireEvent.click(option(6));
+  click("创建群聊");
+  await waitFor(() => expect(props.onCreated).toHaveBeenCalledWith(expect.objectContaining({ bot_group: true, name: "选题会" })));
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
+    bot_group: true, group_name: "选题会", bot_ids: ["member-0", "member-1", "member-2", "member-4", "member-5", "member-6"],
+  });
+});
+
+it("普通同名频道回执不能当作群聊创建成功", async () => {
+  const send = vi.fn().mockResolvedValue(Response.json({ ...result("wrong", "outside"), name: "新群聊" }));
+  vi.stubGlobal("fetch", send);
+  render(<QuickChannel {...props} />);
+  click("选择项目和成员");
+  click("Bot 群聊");
+  for (const bot of bots) fireEvent.click(screen.getByRole("checkbox", { name: bot.name }));
+  click("创建群聊");
+  expect(await screen.findByText(/回执与原请求不符/)).toBeVisible();
+  expect(props.onCreated).not.toHaveBeenCalled();
+  expect(pendingWrites()).toHaveLength(1);
+});

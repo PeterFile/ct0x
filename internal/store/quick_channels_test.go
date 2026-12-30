@@ -1,8 +1,10 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -59,4 +61,61 @@ func TestQuickChannelOpensExistingWorkspace(t *testing.T) {
 		}
 		requireOK(t, db.Close())
 	}
+}
+
+func TestBotGroupRegistrationAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "groups.db")
+	db, err := Open(path)
+	requireOK(t, err)
+	at := time.Now().UTC()
+	const remote domain.ExecutionNodeID = "second-host"
+	prepare := func(tx domain.Transaction, id domain.ID, node domain.ExecutionNodeID) domain.Scope {
+		s := domain.Scope{ProjectID: id, ChannelID: id + "-channel"}
+		requireOK(t, tx.InsertProject(domain.Project{
+			ID: id, WorkspaceID: defaultWorkspaceID, ProjectInput: domain.ProjectInput{Name: "未归属项目"},
+			NodeID: node, Unassigned: true, CreatedAt: at,
+		}))
+		requireOK(t, tx.InsertChannel(domain.Channel{ID: s.ChannelID, ProjectID: id, ChannelInput: domain.ChannelInput{Name: "工作群"}, CreatedAt: at}))
+		for _, bot := range []domain.ID{"a", "b"} {
+			avatar := domain.BotAvatar{Shape: "bean", Tint: "blue"}
+			requireOK(t, tx.SaveMember(domain.Member{
+				ID: id + bot, ProjectID: id, ChannelID: s.ChannelID, Status: domain.MemberActive, CreatorID: domain.LocalUser, OwnerID: domain.LocalUser,
+				Avatar: &avatar, JoinKind: domain.ManualJoin, CreatedAt: at,
+				MemberInput: domain.MemberInput{BotID: bot, BotOverrides: &domain.BotOverrides{}, Name: string(bot), Role: "复核", Lifecycle: domain.Permanent, ProviderID: "test"},
+			}))
+		}
+		return s
+	}
+	var local, other domain.Scope
+	requireOK(t, db.Update(t.Context(), func(tx domain.Transaction) error {
+		node, err := tx.DefaultExecutionNode()
+		requireOK(t, err)
+		requireOK(t, tx.InsertExecutionNode(remote))
+		for _, id := range []domain.ID{"a", "b"} {
+			requireOK(t, tx.SaveBot(domain.Bot{
+				ID: id, WorkspaceID: defaultWorkspaceID, Name: string(id), CreatedAt: at, UpdatedAt: at,
+				BotDefaults: domain.BotDefaults{Role: "复核", BotModel: domain.BotModel{ProviderID: "test"}, Avatar: domain.BotAvatar{Shape: "bean", Tint: "blue"}},
+			}))
+		}
+		local, other = prepare(tx, "local", node), prepare(tx, "other", remote)
+		return tx.RegisterBotGroup(local)
+	}))
+	err = db.Update(t.Context(), func(tx domain.Transaction) error { return tx.RegisterBotGroup(other) })
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("在非本机节点上创建了本机 Bot 群聊 %v", err)
+	}
+	requireOK(t, db.Close())
+	db, err = Open(path)
+	requireOK(t, err)
+	defer db.Close()
+	requireOK(t, db.View(t.Context(), func(r domain.Reader) error {
+		group, err := r.Channel(local)
+		requireOK(t, err)
+		plain, err := r.Channel(other)
+		requireOK(t, err)
+		if !group.BotGroup || plain.BotGroup {
+			t.Fatal("重开数据库后丢失群聊标记或把普通频道改成了群聊")
+		}
+		return nil
+	}))
 }
