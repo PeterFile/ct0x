@@ -5,6 +5,7 @@ export const t = translator({
   "界面语言": "Interface language",
   "仅影响此浏览器的界面，消息内容保持原样。": "This changes the interface in this browser only. Messages stay in their original language.",
   "无法保存语言偏好，仅在当前窗口生效。": "Could not save your language preference. It applies to this window only.",
+  "团队工作区": "Team workspace",
   "默认工作空间": "Default workspace",
   "工作区用量": "Workspace usage",
   "Agent 运行日志": "Agent run logs",

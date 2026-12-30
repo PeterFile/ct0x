@@ -15,9 +15,10 @@ func (r repository) InsertExecutionNode(node domain.ExecutionNodeID) error {
 
 func (r repository) Workspace() (domain.Workspace, error) {
 	return readOne(r, func(s scanner) (w domain.Workspace, err error) {
-		err = s.Scan(&w.ID, &w.Name)
+		err = s.Scan(&w.ID, &w.Name, &w.TeamHostID)
 		return
-	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
+	}, `SELECT id, name, COALESCE((SELECT value FROM schema_meta WHERE key='team_host_id'), '')
+		FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
 const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at, archived_at,

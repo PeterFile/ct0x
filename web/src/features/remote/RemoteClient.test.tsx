@@ -14,7 +14,9 @@ const path = "/api/v1/direct-chats/b";
 const original = { project_id: "", sender_id: "bot", source_kind: "agent_chat", created_at: "2026-12-25T15:25:00Z", id: "m", direct_chat_id: "b", sequence: 1, content: "原会话消息", inherited_author: "小林" };
 const page = (items: unknown[]) => ({ items, next_cursor: "" });
 
-function fixture(initial: object = selected, workspace = false, legacy = false) {
+type Team = { id?: string; directory?: string; reference?: string; primary?: string };
+
+function fixture(initial: object = selected, workspace = false, legacy = false, team?: Team) {
   const state = { status: initial, deny: false, archived: false, readOnly: false, pinned: true, lost: false, final: false };
   class Stream extends EventTarget {
     onopen?: () => void;
@@ -47,13 +49,13 @@ function fixture(initial: object = selected, workspace = false, legacy = false) 
       return Response.json({ message: { ...original, inherited_author: undefined, id: "new", sequence: 3, sender_id: "user", source_kind: "local_user_chat", content } });
     }
     if (workspace && options?.method === "POST" && url === "/api/v1/bots/bot/primary-chat") {
-      const primary = { id: "main", bot_id: "bot", title: "主会话", bot_name: "小林" };
+      const primary = { team_host_id: team?.id, id: "main", bot_id: "bot", title: "主会话", bot_name: "小林" };
       chats.push(primary);
       return Response.json(primary);
     }
     if (workspace && options?.method === "POST" && url === "/api/v1/direct-chats/branches") {
       const { source, bot_id, title } = JSON.parse(options.body as string);
-      const created = { id: "child", bot_id, title, bot_name: "小林", unread: 0, through_message_id: "copy", last_message_id: "copy",
+      const created = { team_host_id: team?.id, id: "child", bot_id, title, bot_name: "小林", unread: 0, through_message_id: "copy", last_message_id: "copy",
         branch: { source, source_title: "校对", anchor_message_id: "copy", message_count: 2 } };
       chats.push(created);
       return Response.json(created);
@@ -66,10 +68,14 @@ function fixture(initial: object = selected, workspace = false, legacy = false) 
     if (options?.method !== "GET") return new Response(null, { status: 405 });
     if (state.deny) return new Response(null, { status: 403 });
     switch (url) {
-      case "/api/v1/remote-access": return legacy ? new Response(null, { status: 404 }) : Response.json({ workspace });
+      case "/api/v1/remote-access": return legacy ? new Response(null, { status: 404 }) : Response.json({
+        workspace, team_workspace: team ? true : undefined, team_host_id: workspace ? team?.id : undefined,
+      });
       case "/api/v1/me/inbox": return Response.json([]);
       case "/api/v1/projects/p/channels/c/members?limit=100": return Response.json(page([{ id: "a", name: "小林", status: "active" }]));
-      case "/api/v1/conversations": return Response.json({ bots: [{ id: "bot", name: "小林" }],
+      case "/api/v1/conversations": return Response.json({
+        team_host_id: team?.directory ?? team?.id,
+        bots: [{ id: "bot", name: "小林", team_host_id: team?.reference ?? team?.id, primary_chat_id: team?.primary }],
         items: [...chats.map(chat => ({ direct_chat_id: chat.id })), { channel }, { direct_chat_id: "b", pinned: state.pinned }] });
       case "/api/v1/projects?limit=100": return Response.json(page([{ id: "p", name: "项目甲", archived_at: state.archived ? original.created_at : undefined }]));
       case "/api/v1/direct-chats?limit=100": return Response.json(page([...chats, {
@@ -343,14 +349,68 @@ it("切换主机先清空旧会话，等待新窗口，旧页面不能显示新�
   expect(screen.queryByText("只读会话")).toBeNull();
 });
 
-async function connected() {
-  const app = fixture(selected, true);
+async function connected(team?: Team) {
+  const app = fixture(selected, true, false, team);
   await waitFor(() => expect(app.streams).toHaveLength(1));
   expect(app.calls).toEqual([control + "status", "/api/v1/remote-access"]);
   act(() => app.streams[0].onopen?.());
   await screen.findByText("校对");
   return app;
 }
+
+it("团队目录按主机绑定旧主会话与分支，断线清空选择并保留写入来源", async () => {
+  const { fetch, streams } = await connected({ id: "team-a", primary: "main" });
+  expect(screen.getByText("团队专用主机")).toBeVisible();
+  expect(screen.getByText(/获准设备共享整个工作区/)).toHaveTextContent("私聊记录");
+  fireEvent.click(screen.getByText("校对"));
+  fireEvent.click(await screen.findByLabelText("从此消息创建分支"));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("分支名称（可选）"), { target: { value: "核对清单" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建分支" }));
+  await screen.findByRole("heading", { name: "核对清单" });
+  expect(fetch).toHaveBeenCalledWith("/api/v1/direct-chats/branches", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ source: { direct_chat_id: "b", message_id: "n" }, bot_id: "bot", team_host_id: "team-a", title: "核对清单" }),
+  }));
+  fireEvent.click(screen.getByRole("button", { name: "选择团队 Bot" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "选择团队 Bot" })).getByRole("button", { name: "小林" }));
+  expect(await screen.findByRole("heading", { name: "主会话" })).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith("/api/v1/bots/bot/primary-chat", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ team_host_id: "team-a" }),
+  }));
+  fireEvent.click(screen.getByRole("button", { name: "选择团队 Bot" }));
+  await screen.findByRole("dialog", { name: "选择团队 Bot" });
+  act(() => streams[0].onerror?.());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByRole("heading", { name: "主会话" })).toBeNull();
+  expect(screen.getByRole("button", { name: "选择团队 Bot" })).toBeDisabled();
+});
+
+it.each([{ directory: "team-b" }, { reference: "team-b" }])("拒绝来自其他主机的目录或 Bot 引用 %o", async patch => {
+  const app = fixture(selected, true, false, { id: "team-a", ...patch });
+  await waitFor(() => expect(app.streams).toHaveLength(1));
+  act(() => app.streams[0].onopen?.());
+  expect(await screen.findByText(/Bot 目录与当前主机不符/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "选择团队 Bot" })).toBeDisabled();
+  expect(screen.queryByText("小林")).toBeNull();
+  expect(screen.queryByText("校对")).toBeNull();
+  expect(app.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+});
+
+it("团队授权缺失主机身份时不降级为个人目录", async () => {
+  const app = fixture(selected, true, false, {});
+  expect(await screen.findByText(/无法确认团队主机身份/)).toBeVisible();
+  expect(screen.queryByLabelText("打开 Bot 私聊")).toBeNull();
+  expect(app.calls).toEqual([control + "status", "/api/v1/remote-access"]);
+});
+
+it("团队只读设备明确标出共享范围且不显示 Bot 选择入口", async () => {
+  const app = fixture(selected, false, false, { id: "team-a" });
+  expect(await screen.findByText(/本设备仅可查看/)).toHaveTextContent("私聊记录");
+  await screen.findByText("校对");
+  expect(screen.queryByRole("button", { name: "选择团队 Bot" })).toBeNull();
+  expect(screen.queryByLabelText("打开 Bot 私聊")).toBeNull();
+  expect(app.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+});
 
 it("打开可用私聊后能输入消息和发起分支", async () => {
   await connected();

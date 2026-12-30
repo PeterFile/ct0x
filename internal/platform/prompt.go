@@ -450,7 +450,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			req.SystemPrompt += botRosterPrompt
 		}
 		if len(prepared.references) > 0 {
-			input.BotReferences = prepared.references
+			for _, ref := range prepared.references {
+				input.BotReferences = append(input.BotReferences, ref.BotReference)
+			}
 			req.SystemPrompt += botReferencePrompt
 		}
 		for _, id := range input.SkillIDs {

@@ -29,8 +29,9 @@ type Page[T any] struct {
 }
 
 type Workspace struct {
-	ID   ID     `json:"id"`
-	Name string `json:"name"`
+	TeamHostID ExecutionNodeID `json:"team_host_id,omitempty"`
+	ID         ID              `json:"id"`
+	Name       string          `json:"name"`
 }
 
 type NetworkMode string

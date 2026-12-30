@@ -810,6 +810,7 @@
 }
 .task-activity-title:has(.task-title-text[data-expanded=true]) { flex-wrap: wrap; row-gap: 4px; }
 .task-activity-title:has(.task-title-text[data-expanded=true]) h3 { flex-basis: 100%; }
+.task-body[hidden] { display: none; }
 .task-body {
   overflow-anchor: none;
   display: grid;

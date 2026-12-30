@@ -51,6 +51,11 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
   message: Message; online: boolean; close: () => void; open: (path: string) => void;
 }) {
   const dialog = useDialogExit(close);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [bot, setBot] = useState(row.chat?.bot_id || bots[0]?.id || "");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,6 +64,7 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
 
   async function create() {
     if (disabled) return;
+    const team_host_id = bots.find(candidate => candidate.id === bot)?.team_host_id;
     const source: BranchSource = row.scope ? { ...row.scope, message_id: message.id } : { direct_chat_id: row.chat.id, message_id: message.id };
     if (pendingBranch(pendingWrites(), row, message.id)) {
       setFailure(t("已有分支写入待确认，请先核对结果。"));
@@ -67,9 +73,10 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
     setBusy(true);
     try {
       const chat = await request<DirectChat>(branchesPath, {
-        method: "POST", body: { source, bot_id: bot, title: title.trim() || undefined },
+        method: "POST", body: { source, bot_id: bot, team_host_id, title: title.trim() || undefined },
         branchProject: row.chat ? row.chat.project_id ?? "" : undefined,
       });
+      if (!active.current) return;
       dialog.onDismiss();
       open(directPath(chat.id));
     } catch (error) {
