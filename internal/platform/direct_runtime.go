@@ -21,19 +21,78 @@ type directStream struct {
 	accepted time.Time
 	native   string
 	text     strings.Builder
+	phase    domain.LivePhase
+	tool     domain.LiveToolActivity
+	toolKey  string
 	token    string
 }
 
-func (stream *directStream) snapshot() string {
+func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActivity {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
+	a.Phase = stream.phase
+	if stream.toolKey != "" {
+		tool := stream.tool
+		a.Tool = &tool
+	}
 	text := strings.ReplaceAll(stream.text.String(), stream.token, "[已脱敏]")
 	for n := min(len(text), len(stream.token)-1); n > 0; n-- {
 		if strings.HasSuffix(text, stream.token[:n]) {
-			return text[:len(text)-n]
+			text = text[:len(text)-n]
+			break
 		}
 	}
-	return text
+	a.Text = text
+	return a
+}
+
+func (stream *directStream) observe(a *domain.ProviderActivity) {
+	if tool := a.Tool; tool != nil {
+		if tool.Key == "" || len(tool.Key) > 256 {
+			return
+		}
+		switch tool.State {
+		case domain.LiveToolPending, domain.LiveToolRunning:
+			kind := tool.Kind
+			switch kind {
+			case domain.LiveRead, domain.LiveWrite, domain.LiveEdit, domain.LiveCommand, domain.LiveConnector:
+			default:
+				kind = domain.LiveTool
+			}
+			stream.phase, stream.toolKey = domain.LiveWorking, tool.Key
+			stream.tool = domain.LiveToolActivity{Kind: kind, State: tool.State}
+			if tool.Operation.Valid() {
+				stream.tool.Operation = tool.Operation
+			}
+		case domain.LiveToolSucceeded, domain.LiveToolFailed:
+			if stream.toolKey == tool.Key {
+				stream.toolKey = ""
+			}
+		}
+		return
+	}
+	switch a.Phase {
+	case domain.LiveWorking:
+		stream.phase = a.Phase
+		return
+	case domain.LiveThinking, domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt:
+		stream.phase, stream.toolKey = a.Phase, ""
+		return
+	case domain.LiveResponding:
+	case "":
+		if a.Text == "" && !a.ReplaceText {
+			return
+		}
+	default:
+		return
+	}
+	stream.phase, stream.toolKey = domain.LiveResponding, ""
+	if a.ReplaceText {
+		stream.text.Reset()
+	}
+	if stream.text.Len()+len(a.Text) <= maxChatMessageBytes {
+		stream.text.WriteString(a.Text)
+	}
 }
 
 func (s *Service) executeDirect(ctx context.Context, j directJob) {
@@ -152,12 +211,7 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 		}
 	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
-		if a.ReplaceText {
-			stream.text.Reset()
-		}
-		if stream.text.Len()+len(a.Text) <= maxChatMessageBytes {
-			stream.text.WriteString(a.Text)
-		}
+		stream.observe(a)
 	}
 	return nil
 }

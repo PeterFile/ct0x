@@ -19,7 +19,7 @@ import { NewDirectChat, type DirectList } from "../workspace/DirectChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, MessageInput, MessageReference, MessageResult, Policy, RerouteMessageInput, RunChanges, SkillSnapshot, Task } from "../../api/types";
-import { AdminMark, Avatar, MemberName } from "../../Avatar";
+import { AdminMark, Avatar, MemberName, useIdentity } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { HoverCardGroup } from "../../ui/HoverCard";
@@ -70,6 +70,7 @@ import { MessageReferences, ReferenceDialog, ReferenceList, SyncMessage } from "
 import { skillSource } from "../operations/SkillRecord";
 import { taskStatusLabel } from "../operations/task-status";
 import "./chat.css";
+import "./direct-feed.css";
 
 const maxReferences = 16;
 type FileRef = Extract<MessageReference, { kind: "file" }>;
@@ -140,6 +141,7 @@ function resolveRowMeta(message: Message, ctx: RowMetaContext) {
 
 function groupMessages(items: Message[], unread: string | undefined, ctx: RowMetaContext) {
   const messages = new Map(items.map(message => [message.id, message]));
+  const today = dayFormat().format(new Date());
   let day = "";
   let previousTime = 0;
   let previousOutgoing = false;
@@ -147,13 +149,16 @@ function groupMessages(items: Message[], unread: string | undefined, ctx: RowMet
     const previous = items[index - 1];
     const date = new Date(message.created_at);
     const nextDay = dayFormat().format(date);
-    const divider = nextDay !== day ? nextDay : "";
+    const samePeriod = nextDay === day && date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
+    const time = timeFormat().format(date);
+    const divider = message.direct_chat_id
+      ? samePeriod ? "" : `${nextDay === today ? t("今天") : nextDay} ${time}`
+      : nextDay !== day ? nextDay : "";
     const meta = resolveRowMeta(message, ctx);
-    const grouped = !divider && unread !== message.id && !message.reply_to_message_id &&
+    const grouped = samePeriod && unread !== message.id && !message.reply_to_message_id &&
       (message.source_kind === "member" || message.source_kind === "local_user_chat") &&
       previous?.sender_id === message.sender_id && previous.source_kind === message.source_kind && previous.inherited_author === message.inherited_author &&
-      previousOutgoing === meta.outgoing &&
-      date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
+      previousOutgoing === meta.outgoing;
     day = nextDay;
     previousTime = date.getTime();
     previousOutgoing = meta.outgoing;
@@ -162,7 +167,7 @@ function groupMessages(items: Message[], unread: string | undefined, ctx: RowMet
       message.source_kind === "local_user_chat" && message.quoted_source_kind === "local_user_chat" &&
       message.quote_excerpt && message.quote_excerpt === message.content && !quoted;
     return {
-      message, divider, grouped, ...meta, at: date.getTime(), time: timeFormat().format(date), stamp: date.toLocaleString(getLocale()),
+      message, divider, grouped, ...meta, at: date.getTime(), time, stamp: date.toLocaleString(getLocale()),
       excerpt: sameSource ? t("查看来源消息") : (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || t("查看原消息"),
       quoted,
     };
@@ -302,6 +307,7 @@ export function Chat({
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const readOnly = Boolean(archived || direct?.read_only || directCheck);
+  const identity = useIdentity(direct?.bot_id ?? "");
   const filesUnavailable = Boolean(direct && readOnly);
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
@@ -1236,7 +1242,11 @@ export function Chat({
     </div>
     <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
-  return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+  return <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
+    style={direct ? {
+      "--direct-tint": identity.tint.color,
+      "--direct-intensity": ["yellow", "cyan", "green"].includes(identity.tint.id) ? "58%" : "75%",
+    } as React.CSSProperties : undefined}>
     {visible && !composerOnly && <>
       <SelectionToolbar key={draftKey} list={timeline.list} onCopy={text => copyMessage(undefined, text)} />
       {copyStatus !== undefined && copyFeedback?.id === undefined &&
@@ -1264,7 +1274,9 @@ export function Chat({
               {gap && <Button type="button" variant="outline" size="xs" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
                 {feed.paging === gap ? t("正在加载…") : gap.after_sequence ? t("加载中间消息") : t("加载更早的消息")}
               </Button>}
-              {divider && <div data-scroll-group={divider} className="message-date" role="separator" aria-label={divider}>{divider}</div>}
+              {divider && <div data-scroll-group={divider} className="message-date" role="separator" aria-label={divider}>
+                {direct ? <time dateTime={message.created_at}>{divider}</time> : divider}
+              </div>}
               {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label={t("以下为新消息")}><span>{t("以下为新消息")}</span></div>}
             </>;
             const grouped = !share && consecutive && !gap && !interrupted;
@@ -1279,7 +1291,7 @@ export function Chat({
               direct={direct} unavailable={questionChecking || !!questionError}
               focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
-            const timestamp = <time dateTime={message.created_at}>
+            const timestamp = !direct && <time dateTime={message.created_at}>
               <Button type="button" variant="link" className="message-time" aria-label={t("发送于 {0}", stamp)} data-tip={stamp} data-tip-on-click>{time}</Button>
               {draft.quote?.id === message.id && <span className="reply-marker">
                 <Icon name="reply" size={14} /><span className="sr-only">{t("正在回复此消息")}</span>
@@ -1356,7 +1368,8 @@ export function Chat({
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
-            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")} data-tip={t("更多")}
+            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")}
+              data-tip={direct ? t("发送于 {0}", stamp) : t("更多")}
               aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
               <Icon name="more" size={16} />
             </Button>;
@@ -1372,7 +1385,7 @@ export function Chat({
               copied={copyFeedback?.id === message.id ? copyStatus : undefined}
               onCopy={() => void copyMessage(message.id, message.content)}
               onReply={replyAction}>{trigger}</MessageActions>;
-            if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
+            if (!direct && !inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
                 <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
@@ -1398,6 +1411,8 @@ export function Chat({
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 data-inherited={inherited || undefined}
+                data-system={direct && message.source_kind === "platform" && !inherited && !decision || undefined}
+                aria-description={direct ? t("发送于 {0}", stamp) : undefined}
                 aria-current={timeline.located === message.id ? "location" : undefined}
                 data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
@@ -1405,7 +1420,7 @@ export function Chat({
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {(grouped || outgoing) && timestamp}
                 <div className="message-body">
-                  {grouped || outgoing ? <span className="sr-only">{label(message)}</span> : <header>
+                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}</span> : <header>
                     <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
                         sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :

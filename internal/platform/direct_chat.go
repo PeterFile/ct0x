@@ -309,7 +309,7 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 	})
 	if err == nil && (a.State == domain.RunStarting || a.State == domain.RunRunning) {
 		if stream, ok := s.directStreams.Load(a.TurnID); ok {
-			a.Text = stream.(*directStream).snapshot()
+			a = stream.(*directStream).snapshot(a)
 		}
 	}
 	return a, err

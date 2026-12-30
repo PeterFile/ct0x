@@ -77,6 +77,7 @@ export const t = translator({
   "加载更早的消息": "Load earlier messages",
   "以下为新消息": "New messages",
   "发送于 {0}": "Sent at {0}",
+  "今天": "Today",
   "正在回复此消息": "Replying to this message",
   "从此处分支": "Branch from here",
   "回复": "Reply",

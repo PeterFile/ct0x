@@ -32,6 +32,8 @@ async page => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = node.getBoundingClientRect();
       if (document.documentElement.scrollWidth > innerWidth || box.left < 0 || box.right > innerWidth) return "横向溢出";
+      const card = node.closest(".message-body .decision-card")?.getBoundingClientRect();
+      if (card && (box.left < card.left || box.right > card.right)) return "答复按钮超出提问卡片";
       const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
       if (!hit || !node.contains(hit)) return "控件被遮挡";
     });
