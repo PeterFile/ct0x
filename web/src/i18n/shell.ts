@@ -19,7 +19,16 @@ export const t = translator({
   "项目经验": "Project experience",
   "项目技能": "Project skills",
   "终端": "Terminal",
-  "频道设置": "Channel settings",
+  "频道成员": "Channel members",
+  "详情": "Details",
+  "资料库": "Library",
+  "查看成员": "View members",
+  "资料分类": "Library filters",
+  "更多": "More",
+  "更多频道操作": "More channel actions",
+  "归档与删除": "Archive and delete",
+  "恢复与删除": "Restore and delete",
+  "删除频道": "Delete channel",
   "成员历史": "Member history",
   "搜索历史": "Search history",
   "本频道待决": "Pending decisions in this channel",
@@ -104,3 +113,5 @@ export const t = translator({
   "{0} 像素": "{0} pixels",
   "左右方向键每次调整 16 像素，按 Enter 或双击复位": "Use the left or right arrow to resize by 16 pixels. Press Enter or double-click to reset.",
 });
+
+export const memberTab = translator({ "成员": "Members" });

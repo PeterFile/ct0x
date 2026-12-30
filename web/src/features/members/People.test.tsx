@@ -929,7 +929,7 @@ it.each(["permanent", "temporary"] as const)("名单移出 %s 成员先核对频
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...member, id: "different", status: "left" }))
     .mockResolvedValueOnce(Response.json({ ...member, status: "left" }));
   vi.stubGlobal("fetch", send);
-  render(<Members path="/api/v1/projects/p/channels/c" channelName="讨论" providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
+  render(<Members path="/api/v1/projects/p/channels/c" channel={{ id: "c", project_id: "p", name: "讨论", created_at }} providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
     members={[member]} />);
   const trigger = screen.getByRole("button", { name: "成员操作 小周" });
   fireEvent.click(trigger);
@@ -982,6 +982,24 @@ it("首读、失败、空名单和只有退出记录互不混淆，同名同职�
   expect(screen.getByRole("alert")).toHaveTextContent("成员更新失败，显示上次结果");
   expect(screen.getByRole("button", { name: /成员头像 小周 left-suffix/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /查看成员 小周 right-suffix/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "将小周 right-suffix移出频道" })).toBeVisible();
+});
+
+it("简洁名单用职责区分同名成员，确认移出只作用于所选身份", async () => {
+  const front: Member = { project_id: "p", channel_id: "c", id: "front", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at };
+  const back = { ...front, id: "back", role: "后端" };
+  const refresh = vi.fn();
+  const send = vi.fn().mockResolvedValue(Response.json({ ...back, status: "left" }));
+  vi.stubGlobal("fetch", send);
+  render(<Members path={channel} providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()} members={[front, back]} />);
+  expect(screen.getByRole("button", { name: "查看成员 林青 前端" })).toHaveTextContent("林青 前端");
+  expect(screen.getByRole("button", { name: "查看成员 林青 后端" })).toHaveTextContent("林青 后端");
+  fireEvent.click(screen.getByRole("button", { name: "将林青 后端移出频道" }));
+  expect(screen.getByText("确认将林青 后端移出频道？")).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认移出林青 后端" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(send.mock.calls.map(([path, options]) => [path, options.method])).toEqual([[`${channel}/members/back`, "DELETE"]]);
 });
 
 it("添加 Bot 菜单支持键盘打开回焦、再次点击关闭及切频道收起", () => {

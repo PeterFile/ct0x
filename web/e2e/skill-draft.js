@@ -12,6 +12,7 @@ async page => {
   await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
+  await button("资料库").click();
   await button("项目技能").click();
   await button("新建技能草稿").click();
   const save = button("保存频道技能草稿");
@@ -38,6 +39,7 @@ async page => {
   await button("返回技能列表").click();
   await button("关闭详情").click();
   await button("频道侧栏").click();
+  await button("资料库").click();
   await button("项目技能").click();
   await button("新建技能草稿").click();
   if (await text.inputValue() !== content || await name.inputValue() !== "  source-check " || posts.length) throw Error("未提交的技能草稿丢失");

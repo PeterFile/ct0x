@@ -35,6 +35,14 @@ type ScheduleInput struct {
 	Target ScheduleTarget `json:"target"`
 }
 
+type ScheduleEdit struct {
+	Version               int64        `json:"version"`
+	Title                 string       `json:"title"`
+	Content               string       `json:"content,omitempty"`
+	Rule                  ScheduleRule `json:"rule"`
+	AllowDuplicateRemoval bool         `json:"allow_duplicate_removal,omitempty"`
+}
+
 type ScheduleState string
 
 const (
@@ -49,6 +57,7 @@ type Schedule struct {
 	LastSlot *time.Time `json:"-"`
 	ScheduleInput
 	ID                  ID            `json:"id"`
+	ExecutorBotID       ID            `json:"executor_bot_id,omitempty"`
 	Version             int64         `json:"version"`
 	State               ScheduleState `json:"state"`
 	NextAt              *time.Time    `json:"next_at,omitempty"`
@@ -56,6 +65,12 @@ type Schedule struct {
 	CreatedAt           time.Time     `json:"created_at"`
 	UpdatedAt           time.Time     `json:"updated_at"`
 	ActiveRunID         ID            `json:"active_run_id,omitempty"`
+}
+
+type SchedulePreviewInput struct {
+	ScheduleRule
+	ScheduleID ID    `json:"schedule_id,omitempty"`
+	Version    int64 `json:"version,omitempty"`
 }
 
 type SchedulePreview struct {
@@ -98,6 +113,11 @@ type ScheduleRun struct {
 	ArchivedAt    *time.Time             `json:"-"`
 }
 
+type ScheduleRunPage struct {
+	Page[ScheduleRun]
+	ActiveRun *ScheduleRun `json:"active_run,omitempty"`
+}
+
 type ScheduleChannelResult struct {
 	Scope
 	MemberID       ID `json:"member_id"`
@@ -126,21 +146,25 @@ type ScheduleFailure struct {
 }
 
 type ScheduleService interface {
-	PreviewSchedule(context.Context, ScheduleRule) (SchedulePreview, error)
+	PreviewSchedule(context.Context, SchedulePreviewInput) (SchedulePreview, error)
 	CreateSchedule(context.Context, ScheduleInput, Mutation) (Schedule, error)
+	EditSchedule(context.Context, ID, ScheduleEdit, Mutation) (Schedule, error)
+	BotSchedules(context.Context, ID, PageQuery) (Page[Schedule], error)
 	Schedules(context.Context, PageQuery) (Page[Schedule], error)
 	Schedule(context.Context, ID) (Schedule, error)
 	ChangeSchedule(context.Context, ID, ScheduleAction, Mutation) (Schedule, error)
 	RunSchedule(context.Context, ID, int64, Mutation) (ScheduleRun, error)
-	ScheduleRuns(context.Context, ID, PageQuery) (Page[ScheduleRun], error)
+	ScheduleRuns(context.Context, ID, PageQuery) (ScheduleRunPage, error)
 	ScheduleFailures(context.Context, string, PageQuery) (Page[ScheduleFailure], error)
 	ArchiveScheduleFailure(context.Context, ID, Mutation) (ScheduleFailure, error)
 }
 
 type ScheduleReader interface {
 	Schedules(PageQuery) (Page[Schedule], error)
+	BotSchedules(ID, PageQuery) (Page[Schedule], error)
+	BotScheduleCount(ID) (int, error)
 	Schedule(ID) (Schedule, error)
-	ScheduleRuns(ID, PageQuery) (Page[ScheduleRun], error)
+	ScheduleRuns(Schedule, PageQuery) (Page[ScheduleRun], error)
 	ScheduleRun(ID) (ScheduleRun, error)
 	ScheduledDirectTurn(ID) (ScheduleRun, error)
 	RunningScheduledInspections() ([]ScheduleRun, error)
@@ -152,6 +176,7 @@ type ScheduleReader interface {
 
 type ScheduleTransaction interface {
 	InsertSchedule(Schedule) error
+	EditSchedule(Schedule) error
 	UpdateSchedule(Schedule) error
 	InsertScheduleRun(ScheduleRun, string) error
 	CoalesceScheduledInspection(ScheduleRun, string) error

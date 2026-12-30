@@ -422,7 +422,9 @@ async (page, checkAvatarFrames) => {
     const toolsBox = await channelTools.boundingBox();
     if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw Error("频道工具超出视口");
     await channelTools.getByRole("button", { name: "频道侧栏", exact: true }).click();
-    await page.getByRole("navigation", { name: "频道侧栏" }).getByRole("button", { name: "项目变更", exact: true }).hover();
+    await page.getByRole("button", { name: "更多频道操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "项目变更", exact: true }).hover();
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: `channel-tools-${width}.png` });
     await page.getByRole("button", { name: width === 390 ? "返回聊天" : "关闭详情", exact: true }).click();
   }

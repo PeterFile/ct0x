@@ -97,6 +97,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 function isPrivateWrite(path: string, method?: string) {
   if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/team-plans\/[^/]+$/.test(path)) return true;
   if (method === "POST" && path === schedulesPath) return true;
+  if (method === "PUT" && /^\/api\/v1\/schedules\/[^/]+$/.test(path)) return true;
   if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/memory\/actions$/.test(path)) return true;
   if (method === "PUT" && /^\/api\/v1\/projects\/[^/]+\/repositories\/[^/]+\/setup\/trust$/.test(path)) return true;
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
@@ -377,6 +378,12 @@ function checkConversationReceipt(write: Write, result: unknown) {
 }
 
 function checkBotReceipt(write: Write, result: unknown) {
+  if (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/primary$/.test(write.path)) {
+    const bot = result as Bot | undefined;
+    if (!bot?.id || !bot.workspace_id || bot.primary !== true || write.path !== api + "/bots/" + encodeURIComponent(bot.id) + "/primary") {
+      throw new ApiError(0, { code: "unavailable", message: "主 Bot 回执与原请求不符，请在「写入待确认」核对。" });
+    }
+  }
   if ((write.method === "POST" && write.path === api + "/bots") ||
       (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+$/.test(write.path))) {
     const input = write.body as (Partial<BotInput> & { template_profile_id?: string }) | undefined;
@@ -385,6 +392,7 @@ function checkBotReceipt(write: Write, result: unknown) {
         (write.method === "PUT" ? write.path !== api + "/bots/" + encodeURIComponent(bot.id) :
           bot.template_profile_id !== input.template_profile_id) ||
         (input.name && bot.name !== input.name) || (input.role && bot.role !== input.role) ||
+        (input.public_role !== undefined && (bot.public_role ?? "") !== input.public_role) ||
         (input.provider_id && bot.provider_id !== input.provider_id) ||
         (input.model !== undefined && (bot.model ?? "") !== input.model) ||
         (input.thinking_level !== undefined && (bot.thinking_level ?? "") !== input.thinking_level) ||

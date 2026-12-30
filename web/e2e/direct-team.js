@@ -8,7 +8,16 @@ async page => {
     const bots = await page.evaluate(async () => {
       const response = await fetch("/api/v1/bots");
       if (!response.ok) throw Error("无法读取工作区 Bot");
-      return (await response.json()).items.map(bot => bot.name).sort();
+      const items = (await response.json()).items;
+      const primary = items.filter(bot => bot.primary);
+      if (primary.length !== 1 || primary[0].name !== "总管") throw Error("建队改变了工作区主 Bot");
+      for (const bot of items) {
+        if (bot.primary) continue;
+        if (!bot.role || bot.public_role || bot.tools?.length !== 1 || bot.tools[0] !== "read_history") {
+          throw Error("建队公开了私有角色或授予了额外工具");
+        }
+      }
+      return items.map(bot => bot.name).sort();
     });
     if (JSON.stringify(bots) !== JSON.stringify(expected.sort())) throw Error("工作区 Bot 名单不符");
     const body = await page.locator(".message-stream").innerText();
@@ -20,7 +29,9 @@ async page => {
   };
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("Bot", nav).click();
-  await button("总管", page.locator("#project-list")).click();
+  const leader = button("总管", page.locator("#project-list"));
+  await leader.locator(".tree-primary-star").waitFor();
+  await leader.click();
   const planner = button("dr eggbot · 规划 Bot 团队");
   const sources = page.getByRole("region", { name: "本轮记忆来源" });
   const checkMemory = async (expected, capture) => {

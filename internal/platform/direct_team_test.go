@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,7 +47,7 @@ func TestDirectTeamExplicitCreation(t *testing.T) {
 		if bot.ID == chat.BotID {
 			continue
 		}
-		if bot.Role == "" || bot.ProviderID != "test" || len(bot.Skills) > 0 || len(bot.Tools) != 1 || bot.Tools[0] != domain.ToolReadHistory {
+		if bot.Primary || bot.PublicRole != "" || bot.Role == "" || bot.ProviderID != "test" || len(bot.Skills) > 0 || len(bot.Tools) != 1 || bot.Tools[0] != domain.ToolReadHistory {
 			t.Fatalf("新 Bot 的职责、模型或权限错误 %+v", bot)
 		}
 		if doc := f.readDocument(t, bot.ID, domain.MemoryDocument); doc.Missing || doc.Conflict {
@@ -278,6 +279,11 @@ func TestDirectTeamMalformedPlansCannotMutate(t *testing.T) {
 		strings.Replace(teamResponse, "文案助手", "", 1),
 		strings.Replace(teamResponse, "市场调研员", strings.Repeat("员", 100), 1),
 		strings.Replace(teamResponse, "调研顾客需求并标注出处", "token=fake-sample-value", 1),
+		strings.Replace(teamResponse, "文案助手", "密码：演示用假值", 1),
+		strings.Replace(teamResponse, "文案助手", "口令＝仅测试", 1),
+		strings.Replace(teamResponse, "调研顾客需求并标注出处", "密码：演示用假值", 1),
+		strings.Replace(teamResponse, `"role":`, `"public_role":"未经确认的公开职责","role":`, 1),
+		strings.Replace(teamResponse, `"role":`, `"primary":true,"role":`, 1),
 		strings.Replace(teamResponse, "create_team", "schedule", 1),
 	} {
 		responses <- text
@@ -873,4 +879,75 @@ func TestDirectTeamPrivateSuggestionStaysOnRequestedTask(t *testing.T) {
 		})
 	}
 	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamKeepsPrimaryAndPrivateRoles(t *testing.T) {
+	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if req.SingleUse {
+			if strings.Contains(req.Prompt, "workspace_bots") || req.OpenQuestion != nil {
+				t.Error("仅规划的轮次不应取得工作区名册或提问权限")
+			}
+			return teamResponse
+		}
+		return "已核对名册。"
+	})
+	manager := f.documentBot(t, "总管")
+	public := "协调任务"
+	peer, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "主理人", Role: "仅供本人参考的步骤", PublicRole: &public, ProviderID: "test"}, key("coordinator"))
+	if err != nil || peer.Primary {
+		t.Fatal("第二个 Bot 意外取代了首个 Bot", err)
+	}
+	chat := f.directChat(t, manager, "", "明确分工")
+	sendTeamRequest(t, f, chat.ID, "dr eggbot，规划两位新同事")
+	nextRun(t, f.p)
+	plan := teamPlanFor(t, f, chat.ID)
+	if _, err := f.s.SetPrimaryBot(f.ctx, peer.ID, key("choose-primary")); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, domain.DirectTeamDecision{Action: "create"}, key("create-team"))
+	if err != nil || plan.State != domain.DirectTeamCreated || len(plan.Bots) != 2 {
+		t.Fatal("原私聊无法确认已经核对的团队", err)
+	}
+	for _, bot := range teamBotCount(t, f, 4) {
+		if bot.Primary != (bot.ID == peer.ID) || bot.ID == peer.ID && bot.PublicRole != public {
+			t.Fatal("确认建队改变了工作区主 Bot 或已公开职责")
+		}
+	}
+	for _, member := range plan.Bots {
+		bot, err := f.s.Bot(f.ctx, member.BotID)
+		if err != nil || bot.Role != member.Role || bot.PublicRole != "" || len(bot.Tools) != 1 || bot.Tools[0] != domain.ToolReadHistory {
+			t.Fatal("建队自动公开了职责或继承了权限", err)
+		}
+	}
+	f.directSend(t, chat.ID, "核对新同事的公开分工")
+	check := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunSucceeded)
+	var packet struct {
+		Roster []domain.BotRosterEntry `json:"workspace_bots"`
+	}
+	if err := json.Unmarshal([]byte(check.Prompt), &packet); err != nil || len(packet.Roster) != 4 {
+		t.Fatal("创建后读取的工作区名册不完整", err)
+	}
+	roles := make(map[domain.ID]string)
+	for _, entry := range packet.Roster {
+		roles[entry.ID] = entry.Role
+		if entry.Primary != (entry.ID == peer.ID) || entry.Self != (entry.ID == manager) {
+			t.Fatal("名册未区分主 Bot 与当前 Bot")
+		}
+	}
+	if roles[peer.ID] != public || strings.Contains(check.Prompt, peer.Role) {
+		t.Fatal("已公开职责与私有角色混淆")
+	}
+	for _, member := range plan.Bots {
+		if role, ok := roles[member.BotID]; !ok || role != "" || strings.Contains(check.Prompt, member.Role) {
+			t.Fatal("规划中的私有职责进入了同事名册")
+		}
+	}
+	own := f.directChat(t, plan.Bots[0].BotID, "", "专员自己的工作")
+	f.directSend(t, own.ID, "查看本人分工")
+	req := nextRun(t, f.p)
+	f.directState(t, own.ID, domain.RunSucceeded)
+	if !strings.Contains(req.Prompt, plan.Bots[0].Role) || strings.Contains(req.Prompt, plan.Bots[1].Role) || req.OpenQuestion != nil || req.MCPToken != "" {
+		t.Fatal("新 Bot 未取得自身的私有职责或越过了权限边界")
+	}
 }

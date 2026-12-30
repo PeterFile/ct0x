@@ -123,7 +123,8 @@ const memberRows = `SELECT id, project_id, channel_id, name, role, provider_id, 
 	creator_id, owner_id, status, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
 	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at,
  COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='member' AND owner_id=channel_members.id),''),
- COALESCE(bot_id,''),overrides_json,avatar_json
+ COALESCE(bot_id,''),overrides_json,avatar_json,
+ COALESCE((SELECT defaults_json->>'$.public_role' FROM bots WHERE id=bot_members.bot_id),'')
 	FROM channel_members LEFT JOIN bot_members ON bot_members.member_id=channel_members.id`
 
 const memberSelect = memberRows + ` WHERE project_id=? AND channel_id=?`
@@ -132,7 +133,7 @@ func scanMember(s scanner) (m domain.Member, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.Name, &m.Role, &m.ProviderID, &m.Model, &m.ThinkingLevel,
 		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
 		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt), &m.AssignedAccount.AccountID,
-		&m.BotID, jsonInto(&m.BotOverrides), jsonInto(&m.Avatar))
+		&m.BotID, jsonInto(&m.BotOverrides), jsonInto(&m.Avatar), &m.BotPublicRole)
 	return
 }
 

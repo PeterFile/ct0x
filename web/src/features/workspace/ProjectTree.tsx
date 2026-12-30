@@ -51,7 +51,7 @@ type Props = {
   alerts?: ReactNode;
   onProject: (id: string) => void;
   onChannel: (projectId: string, channelId: string) => void;
-  onMutation: (type: "project" | "channel") => void;
+  onMutation: (type: "project" | "channel" | "bot") => void;
   onDeleted: (scope: Scope) => void;
 };
 
@@ -105,12 +105,13 @@ function botMessageTime(iso?: string) {
   return <time dateTime={iso}>{label}</time>;
 }
 
-function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
+function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget, onPrimary }: {
   bot: BotConversation; time?: string; unread: number; current?: string; disabled: boolean;
-  onOpen: (bot: BotConversation) => void; onBotTarget?: Props["onBotTarget"];
+  onOpen: (bot: BotConversation) => void; onBotTarget?: Props["onBotTarget"]; onPrimary?: (bot: BotConversation) => void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLButtonElement }>();
   const selected = !!bot.primary_chat_id && bot.primary_chat_id === current;
+  const details = bot.primary_unavailable ? [t("主会话暂不可用")] : [unread && t("{0} 条未读", unread), bot.last_message];
   function toggle(anchor: HTMLButtonElement) {
     const rect = anchor.getBoundingClientRect();
     setMenu(menu ? undefined : { anchor, x: rect.left, y: rect.bottom });
@@ -118,8 +119,7 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
   return <div className="tree-scope-row tree-bot-row" data-selected={selected} data-menu-open={!!menu}>
     <Button variant="link" className="tree-bot" aria-label={bot.name}
       aria-current={selected ? "page" : undefined}
-      aria-description={bot.primary_unavailable ? t("主会话暂不可用") :
-        [unread && t("{0} 条未读", unread), bot.last_message].filter(Boolean).join(t("，")) || undefined}
+      aria-description={[bot.primary && t("主 Bot"), ...details].filter(Boolean).join(t("，")) || undefined}
       data-unread={unread > 0 || undefined} disabled={disabled} onClick={() => {
         setMenu(undefined);
         onOpen(bot);
@@ -136,7 +136,7 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
       }}>
       <span className="tree-bot-avatar"><BotPortrait bot={bot} size={56} /></span>
       <span className="tree-bot-copy">
-        <span>{bot.name}</span>
+        <span>{bot.primary && <Icon name="star" className="tree-primary-star" size={13} />}{bot.name}</span>
         {botMessageTime(time)}
         {bot.last_message && <small>{bot.last_message}</small>}
       </span>
@@ -148,6 +148,9 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
     {menu && onBotTarget && <ContextMenu {...menu} label={t("管理 {0}", bot.name)} groups={[[
       { id: "edit", icon: "edit", label: t("编辑 Bot"), onSelect: () => onBotTarget({ kind: "edit", id: bot.id }) },
       { id: "documents", icon: "file", label: t("Bot 文档"), onSelect: () => onBotTarget({ kind: "documents", id: bot.id }) },
+      { id: "log", icon: "journal", label: t("工作日志"), onSelect: () => onBotTarget({ kind: "log", id: bot.id }) },
+      { id: "primary", icon: "star", label: bot.primary ? t("主 Bot") : t("设为主 Bot"),
+        disabled: bot.primary || !onPrimary, onSelect: () => onPrimary?.(bot) },
     ]]} onClose={reason => {
       setMenu(undefined);
       if (reason !== "dismiss") menu.anchor.focus({ preventScroll: true });
@@ -201,6 +204,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   const restoreFocus = useRef<string | null>(null);
   const [savingPin, setSavingPin] = useState(false);
   const [openingBot, setOpeningBot] = useState(false);
+  const [savingPrimary, setSavingPrimary] = useState(false);
   const bots = conversations?.bots ?? [];
   const botRows = useMemo(() => {
     if (view !== "bots" || !conversations) return [];
@@ -376,6 +380,20 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
         setOpeningBot(false);
       }
     });
+  }
+
+  async function setPrimary(bot: BotConversation) {
+    if (savingPrimary || bot.primary) return;
+    setSavingPrimary(true);
+    setMenuError("");
+    try {
+      await request(`${api}/bots/${encodeURIComponent(bot.id)}/primary`, { method: "PUT", body: {} });
+      onMutation("bot");
+    } catch (error) {
+      setMenuError(t("设置主 Bot 失败：{0}", errorText(error)));
+    } finally {
+      setSavingPrimary(false);
+    }
   }
 
   async function togglePin(row: ConversationRow) {
@@ -580,6 +598,11 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
               if (next === "chats" && view === "bots") leaveBot(() => setView(next));
               else setView(next);
             }} items={[{ value: "chats", label: t("会话") }, { value: "bots", label: "Bot" }]} />
+          {!loading && !failed && !bots.length && onBotTarget && <Button variant="link" className="tree-first-bot"
+            aria-label={t("创建第一个 Bot")} aria-description={t("它会成为工作区的主 Bot")} onClick={() => onBotTarget({ kind: "new" })}>
+            <Icon name="star" size={15} className="tree-primary-star" />
+            <span>{t("创建第一个 Bot")}<small>{t("它会成为工作区的主 Bot")}</small></span>
+          </Button>}
           {view === "chats" ? <>
             {pinned.length > 0 && renderGroup("pinned", pinned)}
             {renderGroup("recent", recent)}
@@ -588,8 +611,8 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
             </Button>
           </> : <>
             {botRows.map(row => <BotRow key={row.bot.id} {...row} current={direct?.current} disabled={openingBot}
-              onOpen={openBot} onBotTarget={onBotTarget} />)}
-            {!loading && !failed && !bots.length && <EmptyState compact announce={false} className="tree-empty" title={t("暂无 Bot")} />}
+              onOpen={openBot} onBotTarget={onBotTarget} onPrimary={savingPrimary ? undefined : setPrimary} />)}
+            {!loading && !failed && !bots.length && !onBotTarget && <EmptyState compact announce={false} className="tree-empty" title={t("暂无 Bot")} />}
           </>}
         </>}
       </nav>

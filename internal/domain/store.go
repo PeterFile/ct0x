@@ -215,6 +215,10 @@ type Reader interface {
 	ChannelByName(ID, string) (Channel, error)
 	Bots(PageQuery) (Page[Bot], error)
 	Bot(ID) (Bot, error)
+	PrimaryBot() (Bot, error)
+	BotRoster(ID, string) ([]BotRosterEntry, error)
+	ChannelBotPeers(Scope, ID) ([]ChannelBotPeer, error)
+	BotWorkLog(ID, BotWorkQuery) (Page[BotWorkEntry], error)
 	ActiveBotMembers(Scope, ID) ([]Member, error)
 	Profiles(PageQuery) (Page[AgentProfile], error)
 	Profile(ID) (AgentProfile, error)
@@ -422,6 +426,7 @@ type Transaction interface {
 	PurgeScope(AuditEvent, string) error
 	ScopeBusy(Scope) (bool, error)
 	SaveBot(Bot) error
+	SetPrimaryBot(ID) error
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)

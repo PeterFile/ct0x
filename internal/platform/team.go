@@ -158,11 +158,12 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 			if member.Lifecycle == domain.Temporary && member.CreatorID != domain.LocalUser {
 				continue
 			}
-			if in.ProfileID != "" && member.ProfileID != in.ProfileID || in.Role != "" && member.Role != in.Role ||
-				in.Role == "" && in.ProfileID == "" && member.Name != in.Name {
+			peer := publicMember(member)
+			if in.ProfileID != "" && member.ProfileID != in.ProfileID || in.Role != "" && peer.Role != in.Role ||
+				in.Role == "" && in.ProfileID == "" && peer.Name != in.Name {
 				continue
 			}
-			if (out.ID == "" || member.Name == in.Name) && viable(member) {
+			if (out.ID == "" || peer.Name == in.Name) && viable(member) {
 				out = member
 			}
 		}

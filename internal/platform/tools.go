@@ -366,8 +366,16 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
 			page, err := r.Members(a.turn.Scope, toolPage(in))
+			if err != nil {
+				return nil, err
+			}
 			page.Items = slices.DeleteFunc(page.Items, func(m domain.Member) bool { return m.TaskID != "" && m.TaskID != a.task.ID })
-			return page, err
+			for i, m := range page.Items {
+				if m.ID != a.member.ID {
+					page.Items[i] = publicMember(m)
+				}
+			}
+			return page, nil
 		})
 	case domain.ToolReadAttachment:
 		in, ok := call.Input.(domain.ToolReadAttachmentInput)
@@ -477,8 +485,22 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Member, error) {
-			return s.toolCreateMember(tx, events, a, in)
+		member, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Member, error) {
+			m, err := s.toolCreateMember(tx, events, a, in)
+			return publicMember(m), err
+		})
+		if err != nil || member.BotID == "" {
+			return member, err
+		}
+		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
+			current, err := r.Member(a.turn.Scope, member.ID)
+			if err != nil {
+				return nil, err
+			}
+			if current.BotID != member.BotID || current.Status != domain.MemberActive {
+				return nil, domain.PreconditionFailed
+			}
+			return publicMember(current), nil
 		})
 	case domain.ToolPublishRunExplanation:
 		in, ok := call.Input.(domain.ToolExplanationInput)

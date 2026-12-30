@@ -56,6 +56,7 @@ const errors = {
   "无法读取同步后的工作树，请到「写入待确认」核对原请求。": "Could not read the synced worktree. Check the request in Writes pending confirmation.",
   "同步回执与原工作树不符，请到「写入待确认」核对原请求。": "The sync receipt does not match the original worktree. Check the request in Writes pending confirmation.",
   "尚未收到目标分支的最终合回回执。": "The final merge into the target branch has not been confirmed.",
+  "主 Bot 回执与原请求不符，请在「写入待确认」核对。": "The primary Bot receipt does not match the request. Check Writes pending confirmation.",
   "主会话回执与原请求不符，请在「写入待确认」核对。": "The primary chat receipt does not match the request. Check Writes pending confirmation.",
   "置顶回执与原请求不符，请在「写入待确认」核对。": "The pin receipt does not match the request. Check Writes pending confirmation.",
   "Bot 回执与原请求不符，请核对工作区的 Bot 资料。": "The Bot receipt does not match the request. Check the Bot profile in the workspace.",

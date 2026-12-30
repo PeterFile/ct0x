@@ -37,7 +37,8 @@ async page => {
   await counts.waitFor();
   const full = await counts.innerText();
   await button("频道侧栏").click();
-  await button("项目变更").click();
+  await button("更多频道操作").click();
+  await page.getByRole("menuitem", { name: "项目变更", exact: true }).click();
   await button("历史记录").click();
   const project = page.getByRole("region", { name: "项目变更记录" });
   const statistics = project.locator(".change-counts");
@@ -66,7 +67,8 @@ async page => {
   await timeline.locator('[data-message="' + mainSource + '"]').waitFor();
   if (await input.inputValue()) throw new Error("子区答复草稿串入了主频道");
   await button("频道侧栏").click();
-  await button("项目变更").click();
+  await button("更多频道操作").click();
+  await page.getByRole("menuitem", { name: "项目变更", exact: true }).click();
   await button("历史记录").click();
   const history = page.getByRole("region", { name: "项目变更记录" });
   await history.getByRole("button", { name: "定位成员消息" }).press("Enter");

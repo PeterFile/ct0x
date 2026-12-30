@@ -263,6 +263,7 @@ func TestRemoteWorkspaceBoundaries(t *testing.T) {
 		{"GET", "/api/v1/me/accounts", 404},
 		{"GET", "/api/v1/me/routing", 404},
 		{"GET", "/api/v1/me/session-logs", 404},
+		{"GET", "/api/v1/bots/b/work-log", 404},
 		{"GET", "/api/v1/providers", 404},
 		{"GET", "/api/v1/remote", 404},
 		{"POST", domain.MemberMCPPath, 404},

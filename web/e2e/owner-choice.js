@@ -49,7 +49,7 @@ async page => {
     }
     await card.waitFor({ state: "hidden" });
   }
-  await button(panel, "任务").click();
+  await button(panel, "详情").click();
   await panel.getByRole("button", { name: new RegExp(goals[1]) }).first().waitFor();
   if (writes.length !== 2 || await chat.inputValue() !== "普通消息留在草稿中" ||
       await panel.getByRole("button", { name: new RegExp(goals[0]) }).count()) throw Error("任务范围或普通消息草稿不符");

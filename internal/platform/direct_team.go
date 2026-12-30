@@ -23,7 +23,7 @@ const maxTeamSize = len(teamAvatars)
 
 func teamField(value string, maxRunes int) bool {
 	return value != "" && utf8.RuneCountInString(value) <= maxRunes && !strings.ContainsRune(value, utf8.RuneError) &&
-		!strings.Contains(value, "[已脱敏]") && domain.RedactInlineSecrets(value) == value &&
+		!strings.Contains(value, "[已脱敏]") && !strings.Contains(value, "[已隐藏凭据]") && publicBotText(value) == value &&
 		strings.IndexFunc(value, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 

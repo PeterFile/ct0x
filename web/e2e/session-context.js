@@ -19,7 +19,8 @@ async page => {
   await button("频道侧栏").click();
   const detail = page.waitForResponse(r => r.request().method() === "GET" && /\/sessions\/[^/]+\/context$/.test(new URL(r.url()).pathname));
   const ledger = page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage");
-  await page.getByRole("navigation", { name: "频道侧栏" }).getByRole("button", { name: "会话", exact: true }).click();
+  await button("更多频道操作").click();
+  await page.getByRole("menuitem", { name: "会话", exact: true }).click();
   const data = await (await detail).json();
   if (data.window?.latest_tokens !== 13000 || data.items?.[0]?.before?.latest_tokens !== 42000 || data.items[0].first_after?.latest_tokens !== 13000) {
     throw new Error("窗口和压缩记录与运行回执不符");
@@ -83,7 +84,7 @@ async page => {
   await lines.nth(4).waitFor();
   if (entries.items.length !== 5 || entries.items.some(item => item.session_id !== data.session_id) ||
       await records.count() !== 1) throw Error("明细与当前代次不符或拆开了会话日志");
-  await lines.first().locator("summary").press("Enter");
+  await lines.first().locator(":scope > details > summary").press("Enter");
   await lines.first().locator(".usage-detail").waitFor();
   if (await panel.evaluate(node => node.scrollWidth > node.clientWidth)) throw Error("窄屏用量明细越界");
   await page.screenshot({ path: "session-usage-entries.png" });
@@ -92,6 +93,8 @@ async page => {
   const rounds = logs.getByRole("list", { name: "会话轮次" });
   await rounds.getByText(/812,345 Token/).waitFor();
   const roundTime = rounds.locator(".log-time").first();
+  await roundTime.scrollIntoViewIfNeeded();
+  await roundTime.hover();
   const rawTime = await roundTime.locator("time").getAttribute("datetime");
   await roundTime.click();
   await page.getByRole("tooltip").filter({ hasText: rawTime }).waitFor();
@@ -119,6 +122,8 @@ async page => {
   await history.getByRole("listitem").first().getByText("已完成", { exact: true }).waitFor();
   await meter.getByText("暂无可核对的上下文回执").waitFor();
   if (await reading.count() || await meter.locator("time").count()) throw Error("无窗口回执时沿用了旧占用或旧采样时刻");
+  await history.getByRole("heading", { name: /^压缩\s*已完成$/ }).waitFor();
+  await history.getByText("已请求，等待回执", { exact: true }).waitFor({ state: "detached" });
   if ((await panel.innerText()).includes("等待回执")) throw new Error("压缩已完成后仍显示等待回执");
   await usage.getByText("812,445", { exact: true }).waitFor();
   await page.screenshot({ path: "session-after.png" });

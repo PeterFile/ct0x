@@ -171,7 +171,7 @@ func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (dir
 		return directAction{}, nil
 	}
 	action := requestedTeam(msg.Content)
-	if action.kind == "" && !canSuggestBot(msg.Content) || domain.RedactInlineSecrets(msg.Content) != msg.Content {
+	if action.kind == "" && !canSuggestBot(msg.Content) || publicBotText(msg.Content) != msg.Content {
 		return directAction{}, nil
 	}
 	if action.kind != "" {

@@ -21,13 +21,38 @@ CREATE TABLE IF NOT EXISTS bot_members (
 	avatar_json TEXT NOT NULL CHECK(json_valid(avatar_json) AND json_type(avatar_json)='object')
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_bot_members_bot ON bot_members(bot_id);
+CREATE INDEX IF NOT EXISTS idx_wakeups_member ON wakeups(member_id);
+CREATE INDEX IF NOT EXISTS idx_turns_wakeup ON turns(wakeup_id);
 `
 
-const botSelect = `SELECT id,workspace_id,COALESCE(template_profile_id,''),name,defaults_json,created_at,updated_at
-	FROM bots WHERE workspace_id=?`
+const primaryBotSchema = `
+CREATE UNIQUE INDEX IF NOT EXISTS bot_workspace_identity ON bots(workspace_id,id);
+CREATE TABLE IF NOT EXISTS workspace_primary_bots (
+	workspace_id TEXT PRIMARY KEY,
+	bot_id TEXT NOT NULL,
+	FOREIGN KEY(workspace_id,bot_id) REFERENCES bots(workspace_id,id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+INSERT INTO workspace_primary_bots(workspace_id,bot_id)
+	SELECT w.id,b.id FROM workspaces w JOIN bots b ON b.id=(
+		SELECT id FROM bots WHERE workspace_id=w.id ORDER BY created_at,id LIMIT 1)
+	WHERE NOT EXISTS (SELECT 1 FROM workspace_primary_bots p WHERE p.workspace_id=w.id);
+CREATE TRIGGER IF NOT EXISTS choose_first_bot AFTER INSERT ON bots
+WHEN NOT EXISTS(SELECT 1 FROM workspace_primary_bots WHERE workspace_id=NEW.workspace_id) BEGIN
+	INSERT INTO workspace_primary_bots VALUES(NEW.workspace_id,NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS replace_primary_bot AFTER DELETE ON bots
+WHEN NOT EXISTS(SELECT 1 FROM workspace_primary_bots WHERE workspace_id=OLD.workspace_id) BEGIN
+	INSERT INTO workspace_primary_bots
+		SELECT workspace_id,id FROM bots WHERE workspace_id=OLD.workspace_id ORDER BY created_at,id LIMIT 1;
+END;
+`
+
+const botSelect = `SELECT b.id,b.workspace_id,COALESCE(b.template_profile_id,''),b.name,b.defaults_json,b.created_at,b.updated_at,p.bot_id IS NOT NULL
+	FROM bots b LEFT JOIN workspace_primary_bots p ON p.workspace_id=b.workspace_id AND p.bot_id=b.id
+	WHERE b.workspace_id=?`
 
 func scanBot(s scanner) (b domain.Bot, err error) {
-	err = s.Scan(&b.ID, &b.WorkspaceID, &b.TemplateProfileID, &b.Name, jsonInto(&b.BotDefaults), when(&b.CreatedAt), when(&b.UpdatedAt))
+	err = s.Scan(&b.ID, &b.WorkspaceID, &b.TemplateProfileID, &b.Name, jsonInto(&b.BotDefaults), when(&b.CreatedAt), when(&b.UpdatedAt), &b.Primary)
 	return
 }
 
@@ -38,6 +63,40 @@ func (r repository) Bots(q domain.PageQuery) (domain.Page[domain.Bot], error) {
 
 func (r repository) Bot(id domain.ID) (domain.Bot, error) {
 	return readOne(r, scanBot, botSelect+` AND id=?`, defaultWorkspaceID, id)
+}
+
+func (r repository) BotRoster(self domain.ID, message string) ([]domain.BotRosterEntry, error) {
+	return readList(r, func(row scanner) (entry domain.BotRosterEntry, err error) {
+		err = row.Scan(&entry.ID, &entry.Name, &entry.Role, &entry.Primary, &entry.Self)
+		return
+	}, `SELECT b.id,b.name,COALESCE(b.defaults_json->>'$.public_role',''),p.bot_id IS NOT NULL,b.id=?1
+		FROM bots caller JOIN bots b ON b.workspace_id=caller.workspace_id
+		LEFT JOIN workspace_primary_bots p ON p.workspace_id=b.workspace_id AND p.bot_id=b.id
+		WHERE caller.id=?1 AND caller.workspace_id=?2
+		ORDER BY b.id=?1 DESC,p.bot_id IS NOT NULL DESC,
+			CASE WHEN instr(lower(?3),lower(b.name))>0 THEN length(b.name) ELSE 0 END DESC,b.name,b.id LIMIT 64`,
+		self, defaultWorkspaceID, message)
+}
+
+func (r repository) ChannelBotPeers(scope domain.Scope, self domain.ID) ([]domain.ChannelBotPeer, error) {
+	return readList(r, func(row scanner) (p domain.ChannelBotPeer, err error) {
+		err = row.Scan(&p.MemberID, &p.Name, &p.Role, &p.Former)
+		return
+	}, `SELECT DISTINCT CASE WHEN m.status='active' THEN m.id ELSE '' END AS peer_id,
+		CASE WHEN m.status='active' THEN m.name ELSE '' END,
+		CASE WHEN m.status='active' THEN COALESCE(b.defaults_json->>'$.public_role','') ELSE '' END, m.status='left'
+		FROM channel_members m JOIN bot_members bm ON bm.member_id=m.id JOIN bots b ON b.id=bm.bot_id
+		WHERE m.project_id=? AND m.channel_id=? AND bm.bot_id<>? ORDER BY peer_id`, scope.ProjectID, scope.ChannelID, self)
+}
+
+func (r repository) PrimaryBot() (domain.Bot, error) {
+	return readOne(r, scanBot, botSelect+` AND p.bot_id IS NOT NULL`, defaultWorkspaceID)
+}
+
+func (r repository) SetPrimaryBot(id domain.ID) error {
+	return r.change(`UPDATE workspace_primary_bots SET bot_id=? WHERE workspace_id=?
+		AND EXISTS(SELECT 1 FROM bots WHERE workspace_id=? AND id=?)`, domain.NotFound,
+		id, defaultWorkspaceID, defaultWorkspaceID, id)
 }
 
 func (r repository) SaveBot(b domain.Bot) error {

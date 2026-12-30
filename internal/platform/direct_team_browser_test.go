@@ -50,7 +50,7 @@ func TestDirectTeamBrowser(t *testing.T) {
 		if !req.SingleUse || req.NativeSessionID != "" || !strings.Contains(req.SystemPrompt, "dr eggbot") || req.MCPToken != "" || req.OpenQuestion != nil {
 			t.Error("建队轮次未隔离会话或收到越权工具")
 		}
-		if len(input.Messages) != 1 || strings.Contains(req.Prompt, private) || strings.Contains(req.Prompt, "bot_references") {
+		if len(input.Messages) != 1 || strings.Contains(req.Prompt, private) || strings.Contains(req.Prompt, "bot_references") || strings.Contains(req.Prompt, "workspace_bots") {
 			t.Error("组队请求带入了私聊历史或保密资料")
 		}
 		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveResponding, Text: "模型的中间提案"}}); err != nil {
