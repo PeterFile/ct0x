@@ -148,10 +148,14 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   fireEvent.click(await screen.findByRole("button", { name: "私聊 整理文档" }));
   const list = within(await screen.findByRole("region", { name: "消息时间线" }));
   const system = within((await list.findByText(notice.content)).closest("article")!);
-  expect(system.getByRole("button", { name: "消息操作" })).toBeVisible();
+  const action = system.getByRole("button", { name: "消息操作" });
+  expect(action).toBeVisible();
   expect(list.getAllByRole("separator").map(node => node.querySelector("time")?.dateTime)).toEqual(
     [first.created_at, next.created_at]);
   expect(list.queryByRole("button", { name: /^发送于/ })).toBeNull();
+  fireEvent.click(action);
+  const menu = within(screen.getByRole("menu", { name: "消息操作" }));
+  expect(menu.getByText(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`)).toBeVisible();
   const activity = within(await list.findByRole("region", { name: "当前运行" }));
   expect(activity.getByRole("status")).toHaveTextContent("读取文件");
   activities.set(a, { turn_id: "t", state: "running", phase: "responding", text: "已完成核对。" });

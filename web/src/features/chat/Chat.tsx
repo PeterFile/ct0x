@@ -330,7 +330,7 @@ export function Chat({
   const [sync, setSync, syncKey] = useDialogEntry<{ path: string; message: Message }>();
   const [preview, setPreview, previewKey] = useDialogEntry<PreviewReference>();
   const [messageMenu, setMessageMenu] = useState<{
-    id: string; x: number; y: number; anchor: HTMLButtonElement; avoid: HTMLElement; groups: ContextMenuGroup[];
+    id: string; x: number; y: number; anchor: HTMLButtonElement; avoid: HTMLElement; heading?: string; groups: ContextMenuGroup[];
   } | null>(null);
   const [collectMessage, setCollectMessage, collectKey] = useDialogEntry<Message>();
   const [branch, setBranch, branchKey] = useDialogEntry<BranchSource>();
@@ -1326,6 +1326,7 @@ export function Chat({
                 ? { direct_chat_id: direct.id, message_id: message.id }
                 : { project_id: message.project_id, channel_id: message.channel_id!, subarea_id: subareaId, message_id: message.id }) }
               : undefined;
+            const sentAt = direct ? t("发送于 {0}", stamp) : undefined;
             const openMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
               if (event.defaultPrevented || "key" in event && event.nativeEvent.isComposing || event.target instanceof Element &&
                   event.target.closest('input, textarea, select, [contenteditable="true"], .member-avatar-menu')) return;
@@ -1366,13 +1367,13 @@ export function Chat({
               const y = pointer && "clientY" in event ? event.clientY : rect.bottom + 4;
               const avoid = row.querySelector<HTMLElement>(".chat-changes, .change-summary, .message-recovery, .decision-card, .message-reroute")
                 ?? row.querySelector<HTMLElement>(".message-body") ?? row;
-              setMessageMenu({ id: message.id, x, y, anchor, avoid, groups });
+              setMessageMenu({ id: message.id, x, y, anchor, avoid, heading: sentAt, groups });
             };
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
             const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")}
-              data-tip={direct ? t("发送于 {0}", stamp) : t("更多")}
+              data-tip={t("更多")}
               aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
               <Icon name="more" size={16} />
             </Button>;
@@ -1415,7 +1416,7 @@ export function Chat({
               <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 data-inherited={inherited || undefined}
                 data-system={direct && message.source_kind === "platform" && !inherited && !decision || undefined}
-                aria-description={direct ? t("发送于 {0}", stamp) : undefined}
+                aria-description={sentAt}
                 aria-current={timeline.located === message.id ? "location" : undefined}
                 data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
@@ -1777,7 +1778,7 @@ export function Chat({
       branch={{ source: branch, title: direct?.title || channelName || destination, chat: direct }}
       returnFocus={() => focusMessageAction(branch.message_id)} close={() => setBranch(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label={t("消息操作")} groups={messageMenu.groups}
-      anchor={messageMenu.anchor} avoid={messageMenu.avoid} onClose={reason => {
+      heading={messageMenu.heading} anchor={messageMenu.anchor} avoid={messageMenu.avoid} onClose={reason => {
         setMessageMenu(null);
         if (reason !== "dismiss") focusMessageAction(messageMenu.id);
       }} />}

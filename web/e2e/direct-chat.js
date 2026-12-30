@@ -131,6 +131,15 @@ async page => {
     }
   });
   if (issue) throw Error(issue);
+  const reply = timeline.getByRole("article").filter({ hasText: "继续核对时保留原表头。" });
+  const sentAt = await reply.getAttribute("aria-description");
+  if (!sentAt?.startsWith("发送于 ")) throw Error("私聊未提供具体发送时间");
+  await reply.click({ button: "right" });
+  const actions = page.getByRole("menu", { name: "消息操作" });
+  await actions.getByText(sentAt, { exact: true }).waitFor();
+  await capture("message-menu", 390, actions.getByRole("menuitem", { name: "回复", exact: true }));
+  await page.keyboard.press("Escape");
+  await actions.waitFor({ state: "hidden" });
   await button("展开侧栏").click();
   await row(b).click();
   await byText(two).first().waitFor();
