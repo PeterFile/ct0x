@@ -1064,7 +1064,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
       }}
-      channelName={areaId ? taskById.get(areaId)?.title : channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      channelName={areaId ? taskById.get(areaId)?.title : channel?.name} botGroup={!areaId && channel?.bot_group} readOnly={scopeArchived} members={members.data ?? emptyMembers}
       changes={scope && !scopeArchived ? { ...scope, scopeRevision: projectRevision + channelRevision } : undefined}
       receiptRevision={revision("task", scope) + revision("decision", scope) + revision("turn", scope)}
       policyRevision={revision("policy", scope)}

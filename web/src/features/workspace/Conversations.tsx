@@ -108,8 +108,8 @@ export function ConversationSearch({ projects, rows, bots, onProject, onOpen, on
       const { channel, chat, project } = row;
       const label = channel ? channel.name : chat.title;
       if (!match(label) && !match(project?.name) && !match(chat?.bot_name)) continue;
-      matches.push({ key: row.path, label, detail: chat ? [chat.branch ? t("分支") : t("私聊"), chat.bot_name, project?.name].filter(Boolean).join(" · ") : project.name,
-        icon: chat && <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />,
+      matches.push({ key: row.path, label, detail: chat ? [chat.branch ? t("分支") : t("私聊"), chat.bot_name, project?.name].filter(Boolean).join(" · ") : channel.bot_group ? t("Bot 群聊") : project.name,
+        icon: channel?.bot_group ? <Icon name="members" size={18} /> : chat && <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />,
         open: () => onOpen(row) });
     }
   }

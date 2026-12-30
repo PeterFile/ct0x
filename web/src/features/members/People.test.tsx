@@ -1032,3 +1032,54 @@ it("添加 Bot 菜单支持键盘打开回焦、再次点击关闭及切频道�
   rerender(<Members {...baseProps} path="/api/v1/projects/p/channels/c2" />);
   expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
 });
+
+it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
+  const group = { project_id: "p", id: "c", name: "选题会", created_at, bot_group: true };
+  const members: Member[] = Array.from({ length: 6 }, (_, i) => ({
+    project_id: "p", channel_id: "c", id: String(i), name: "伙伴" + i, bot_id: "bot" + i, status: "active", join_kind: "manual", created_at,
+  }));
+  const props = { path: channel, channel: group, providers: [], profiles: [], onMutation: vi.fn(), onMention: vi.fn() };
+  const { rerender } = render(<Members {...props} members={members.slice(0, 2)} />);
+  const leave = () => {
+    fireEvent.click(screen.getByRole("button", { name: "成员操作 伙伴0" }));
+    return screen.getByRole("menuitem", { name: /^将伙伴0移出频道/ });
+  };
+  const quickRemove = screen.getByRole("button", { name: "将伙伴0移出频道" });
+  expect(quickRemove).toBeDisabled();
+  expect(quickRemove).toHaveAccessibleDescription("群聊至少保留 2 个 Bot");
+  fireEvent.click(quickRemove);
+  expect(screen.queryByRole("button", { name: "确认移出伙伴0" })).toBeNull();
+  expect(leave()).toBeDisabled();
+  expect(screen.getByText("群聊至少保留 2 个 Bot")).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  rerender(<Members {...props} members={members} />);
+  const add = screen.getByRole("button", { name: "添加 Bot" });
+  expect(add).toBeDisabled();
+  expect(add).toHaveAttribute("aria-description", "群聊最多容纳 6 个 Bot");
+  expect(screen.getByText("群聊最多容纳 6 个 Bot")).toBeVisible();
+  expect(quickRemove).toBeEnabled();
+  fireEvent.click(quickRemove);
+  expect(screen.getByRole("button", { name: "确认移出伙伴0" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  const remove = leave();
+  expect(remove).toBeEnabled();
+  fireEvent.click(remove);
+  const confirm = screen.getByRole("button", { name: "确认移出伙伴0" });
+  expect(confirm).toBeEnabled();
+  rerender(<Members {...props} members={members.slice(0, 2)} />);
+  expect(confirm).toBeDisabled();
+  expect(quickRemove).toBeDisabled();
+  expect(screen.getByText("群聊至少保留 2 个 Bot")).toBeVisible();
+  expect(add).toBeEnabled();
+  rerender(<MemberWork value={{
+    revision: 0, readOnly: true, onMention: props.onMention, onQuestion: vi.fn(), onTask: vi.fn(),
+    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+  }}><Members {...props} members={members.slice(0, 3)} /></MemberWork>);
+  const disabled = screen.getByRole("button", { name: "添加 Bot" });
+  expect(disabled).toBeDisabled();
+  expect(disabled).toHaveAccessibleDescription("频道已归档，不能添加成员");
+  expect(screen.queryByRole("button", { name: /移出频道|成员操作|设置 伙伴/ })).toBeNull();
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^成员头像 伙伴0/ }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(props.onMutation).not.toHaveBeenCalled();
+});

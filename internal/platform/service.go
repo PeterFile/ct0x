@@ -326,6 +326,10 @@ func policy(r domain.Reader, scope domain.Scope) (domain.Policy, error) {
 	}
 	p.Scope = scope
 	p.CoordinatorMemberID = channel.DefaultChatMemberID
+	if channel.BotGroup {
+		p.MaxMembers = domain.MaxBotGroupMembers
+		p.DiscussionBudget = domain.MaxBotGroupMembers
+	}
 	defaultPolicyLimits(&p.PolicyInput)
 	return p, err
 }

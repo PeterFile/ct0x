@@ -64,7 +64,14 @@ type Project struct {
 	ArchivedAt       *time.Time      `json:"archived_at,omitempty"`
 }
 
+const (
+	MinBotGroupMembers = 2
+	MaxBotGroupMembers = 6
+)
+
 type QuickChannelInput struct {
+	BotGroup  bool   `json:"bot_group,omitempty"`
+	GroupName string `json:"group_name,omitempty"`
 	ProjectID ID     `json:"project_id,omitempty"`
 	RootPath  string `json:"root_path,omitempty"`
 	BotIDs    []ID   `json:"bot_ids,omitempty"`
@@ -76,8 +83,9 @@ type ChannelInput struct {
 }
 
 type Channel struct {
-	ID        ID `json:"id"`
-	ProjectID ID `json:"project_id"`
+	BotGroup  bool `json:"bot_group,omitempty"`
+	ID        ID   `json:"id"`
+	ProjectID ID   `json:"project_id"`
 	ChannelInput
 	LookupName          string     `json:"lookup_name,omitempty"`
 	DefaultChatMemberID ID         `json:"default_chat_member_id,omitempty"`
