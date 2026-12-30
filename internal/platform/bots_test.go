@@ -722,7 +722,11 @@ func TestBotPublicFieldsRejectCredentials(t *testing.T) {
 	if err != nil || bot.PublicRole != role || bot.Name != in.Name {
 		t.Fatalf("不应拒绝正常的管理职责 %v", err)
 	}
-	for _, example := range []string{"密码：演示用假值", "Cookie: theme=light; SID=fixture", "https://example.invalid/p?view=demo", "Bearer 'fixture'"} {
+	for _, example := range []string{
+		"密码：演示用假值", "Cookie: theme=light; SID=fixture", "https://example.invalid/p?view=demo", "Bearer 'fixture'",
+		"口令＝仅测试", "访问令牌　＝　仅测试", "Cookie＝theme＝light； SID＝fixture",
+		"//example.invalid/p?view=demo", "//example.invalid/p#demo",
+	} {
 		for _, field := range []string{"公开职责", "名称"} {
 			update := in
 			if field == "名称" {
@@ -744,8 +748,8 @@ func TestBotPublicFieldsRedactLegacyData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bot.Name = "校对 密码：fixture-private"
-	bot.PublicRole = "核对 Cookie: theme=light; SID=fixture-private"
+	bot.Name = "校对 密码：fixture-private 口令＝fixture-private"
+	bot.PublicRole = "核对 Cookie: theme=light; SID=fixture-private；　 ID＝　\"test fixture-private\" //example.invalid/p?view=fixture-private"
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveBot(bot) }); err != nil {
 		t.Fatal(err)
 	}
