@@ -38,7 +38,7 @@ func (r repository) InsertMemoryCandidate(c domain.MemoryCandidate) error {
 	if err := domain.ValidateMemoryCandidate(c.Content, c.Source); err != nil {
 		return err
 	}
-	if sensitiveHistory.MatchString(c.Content) || sensitiveHistory.MatchString(c.Source) {
+	if domain.ContainsHistorySecret(c.Content) || domain.ContainsHistorySecret(c.Source) {
 		return domain.Problem{Code: domain.Invalid, Message: "候选记忆和出处不能含有凭据或带有敏感参数的链接"}
 	}
 	return r.change(`INSERT INTO bot_memory_candidates

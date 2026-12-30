@@ -52,8 +52,9 @@ export function validDirectWrite({ method, path, body, branchProject }: Pick<Wri
       (project_id === undefined || validId(project_id));
   }
   if (path === branchesPath) {
-    const { bot_id, title, source, model, worktree } = body as BranchInput;
-    return only("bot_id", "title", "source", "model", "worktree") && validId(bot_id) && validBranchSource(source) &&
+    const { bot_id, title, source, model, worktree, team_host_id } = body as BranchInput;
+    return only("bot_id", "title", "source", "model", "worktree", "team_host_id") &&
+      (team_host_id === undefined || validId(team_host_id)) && validId(bot_id) && validBranchSource(source) &&
       (branchProject === undefined || !!source.direct_chat_id && (branchProject === "" || validId(branchProject))) &&
       (worktree === undefined || !!(source.project_id || branchProject) && validPin(worktree) && Object.keys(worktree).length === 3) &&
       (title === undefined || typeof title === "string") && (model === undefined || branchModel(model));
@@ -77,7 +78,7 @@ export function inDirectChat(message: Message, path: string) {
 function confirmedBranch(chat: DirectChat, input: BranchInput, project?: string) {
   const branch = chat.branch;
   const source = branch?.source;
-  return !!branch && validBranchSource(source) && source.direct_chat_id === input.source.direct_chat_id &&
+  return chat.team_host_id === input.team_host_id && !!branch && validBranchSource(source) && source.direct_chat_id === input.source.direct_chat_id &&
     source.project_id === input.source.project_id && source.channel_id === input.source.channel_id &&
     source.subarea_id === input.source.subarea_id && source.message_id === input.source.message_id &&
     chat.id !== source.direct_chat_id && chat.project_id === (source.project_id || project || undefined) &&

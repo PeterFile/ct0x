@@ -15,9 +15,10 @@ func (r repository) InsertExecutionNode(node domain.ExecutionNodeID) error {
 
 func (r repository) Workspace() (domain.Workspace, error) {
 	return readOne(r, func(s scanner) (w domain.Workspace, err error) {
-		err = s.Scan(&w.ID, &w.Name)
+		err = s.Scan(&w.ID, &w.Name, &w.TeamHostID)
 		return
-	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
+	}, `SELECT id, name, COALESCE((SELECT value FROM schema_meta WHERE key='team_host_id'), '')
+		FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
 const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at, archived_at,
@@ -53,15 +54,17 @@ const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_i
 
 const channelAdministrator = `COALESCE(
  (SELECT m.id FROM channel_members m WHERE m.id=c.default_chat_member_id` + administratorEligibility + `),
- (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id` + administratorEligibility + `),'')`
+ (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id
+ AND NOT EXISTS(SELECT 1 FROM bot_groups WHERE channel_id=c.id)` + administratorEligibility + `),'')`
 
-const channelList = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
+const channelList = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `,
+ EXISTS(SELECT 1 FROM bot_groups WHERE channel_id=c.id)
  FROM channel_labels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy
 
 const channelSelect = channelList + ` WHERE c.project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
-	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)
+	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID, &c.BotGroup)
 	if c.Name == c.LookupName {
 		c.LookupName = ""
 	}
@@ -122,7 +125,8 @@ const memberRows = `SELECT id, project_id, channel_id, name, role, provider_id, 
 	creator_id, owner_id, status, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
 	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at,
  COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='member' AND owner_id=channel_members.id),''),
- COALESCE(bot_id,''),overrides_json,avatar_json
+ COALESCE(bot_id,''),overrides_json,avatar_json,
+ COALESCE((SELECT defaults_json->>'$.public_role' FROM bots WHERE id=bot_members.bot_id),'')
 	FROM channel_members LEFT JOIN bot_members ON bot_members.member_id=channel_members.id`
 
 const memberSelect = memberRows + ` WHERE project_id=? AND channel_id=?`
@@ -131,7 +135,7 @@ func scanMember(s scanner) (m domain.Member, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.Name, &m.Role, &m.ProviderID, &m.Model, &m.ThinkingLevel,
 		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
 		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt), &m.AssignedAccount.AccountID,
-		&m.BotID, jsonInto(&m.BotOverrides), jsonInto(&m.Avatar))
+		&m.BotID, jsonInto(&m.BotOverrides), jsonInto(&m.Avatar), &m.BotPublicRole)
 	return
 }
 
@@ -171,6 +175,9 @@ func (r repository) Member(s domain.Scope, id domain.ID) (domain.Member, error) 
 }
 
 func (r repository) SaveMember(m domain.Member) error {
+	if err := r.checkGroupMember(m); err != nil {
+		return err
+	}
 	err := r.change(`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, thinking_level,
 		lifecycle, creator_id, owner_id, status, join_kind, preset_template_id, skills_json, tools_json,
 		task_id, origin_message_id, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

@@ -213,6 +213,7 @@ func TestDelegateFollowupOwnerInput(t *testing.T) {
 
 func TestDelegateQueueRestartsWithoutReplay(t *testing.T) {
 	f := collaborationSetup(t, false)
+	f.child = f.joinReferenceBot(t, f.documentBot(t, "日期校对员"))
 	owner := f.next(t)
 	f.requestDelegation(t)
 	child := f.next(t)
@@ -275,6 +276,13 @@ func TestDelegateQueueRestartsWithoutReplay(t *testing.T) {
 		if m.ReplyToMessageID == one.Message.ID && m.SenderID == f.child.ID {
 			if m.Content != "按月份保留日期" || m.SubareaID != "" || m.TaskID != f.task.ID {
 				t.Fatal("续答没有回到原始消息位置")
+			}
+			log, err := f.s.BotWorkLog(f.ctx, f.child.BotID, domain.BotWorkQuery{})
+			want := domain.BranchSource{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, MessageID: m.ID}
+			if err != nil || !slices.ContainsFunc(log.Items, func(item domain.BotWorkEntry) bool {
+				return item.ID == follow && item.Source == want
+			}) {
+				t.Fatalf("排队委派的工作日志应定位到主频道的公开续答，得到 %+v %v", log, err)
 			}
 			replies++
 		}

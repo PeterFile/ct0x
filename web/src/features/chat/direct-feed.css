@@ -10,7 +10,7 @@
   font-size: 1rem;
 }
 
-.discussion-feed[data-direct] .message-date:not(.unread) {
+.discussion-feed[data-time-dividers] .message-date:not(.unread) {
   justify-content: center;
   margin-top: 20px;
   font-size: var(--text-compact);
@@ -18,9 +18,9 @@
   font-weight: var(--weight-normal);
   letter-spacing: normal;
 }
-.discussion-feed[data-direct] .message-date:first-child { margin-top: 0; }
-.discussion-feed[data-direct] .message-date:not(.unread)::before,
-.discussion-feed[data-direct] .message-date:not(.unread)::after { content: none; }
+.discussion-feed[data-time-dividers] .message-date:first-child { margin-top: 0; }
+.discussion-feed[data-time-dividers] .message-date:not(.unread)::before,
+.discussion-feed[data-time-dividers] .message-date:not(.unread)::after { content: none; }
 
 .discussion-feed[data-direct] .message[data-outgoing] {
   grid-template-columns: fit-content(var(--bubble-width)) minmax(0, 1fr);

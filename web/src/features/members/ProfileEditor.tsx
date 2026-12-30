@@ -1,7 +1,8 @@
 import { t } from "../../i18n/members";
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
-import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
+import { useCatalog } from "../../api/queries";
+import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus, SkillSnapshot } from "../../api/types";
 import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { Button } from "../../ui/Button";
@@ -13,11 +14,23 @@ import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
 
-export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
-  return <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
+export function SkillInput({ skills, autoFocus, onChange, workspace }: {
+  skills?: string[]; autoFocus?: boolean; onChange: () => void; workspace?: boolean;
+}) {
+  const [browse, setBrowse] = useState(false);
+  const pinned = skills?.some(item => /^[a-f0-9]{64}$/.test(item));
+  const catalog = useCatalog<SkillSnapshot>(workspace && (browse || pinned) ? api + "/skills" : "", 0);
+  const suggestions = catalog.data?.filter(item => (item.source === "user" || item.source === "builtin") &&
+    !item.project_id && !item.channel_id && !item.source_missing && !item.conflict).map(item => ({
+    value: item.id, matchName: item.name, label: item.name + " · " + item.content_sha256.slice(0, 8), description: item.description,
+  }));
+  const field = <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
     placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
+    suggestions={suggestions} inlineSuggestions={workspace}
+    hint={workspace && (catalog.error ? t("技能库读取失败，仍可输入技能名称。") : t("输入名称查找工作区技能，选择后绑定该版本。"))}
     defaultValue={skills} onValueChange={onChange} />;
+  return workspace ? <div onFocusCapture={() => setBrowse(true)}>{field}</div> : field;
 }
 
 function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProfile) {
@@ -37,6 +50,7 @@ type EditorProps = {
 export function ProfileEditor({ kind, record, template, providers, close, saved, blocked }: EditorProps) {
   const bot = kind === "bot";
   const profile = record ?? template;
+  const publicRole = bot ? record?.public_role : undefined;
   const [original] = useState(() => bot && storedAppearance(record?.id ?? crypto.randomUUID(), record?.avatar));
   const [avatar, setAvatar] = useState<Appearance>();
   const form = useRef<HTMLFormElement>(null);
@@ -95,7 +109,8 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
     if (busy || exit || composing.current || (blocked && !pending)) return;
     let body = pending?.body as ProfileInput | (BotInput & { template_profile_id?: string }) | undefined;
     if (!body) {
-      const input = peopleInput(new FormData(event.currentTarget));
+      const data = new FormData(event.currentTarget);
+      const input = peopleInput(data);
       const { name, role, provider_id } = input;
       if (!name || !role || !provider_id) {
         setInvalid({ name: !name, role: !role, agent: !provider_id });
@@ -105,7 +120,8 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       if (original) {
         const { shape, tint } = resolveAppearance(avatar ?? original);
         const { model, thinking_level, skills } = input;
-        body = { name, role, provider_id, model, thinking_level, skills,
+        const summary = String(data.get("public_role") ?? "").trim();
+        body = { name, role, public_role: summary !== (publicRole ?? "") ? summary : undefined, provider_id, model, thinking_level, skills,
           avatar: { shape: shape.id, tint: tint.id }, template_profile_id: template?.id };
       } else body = { ...input, name, role, provider_id };
     }
@@ -145,11 +161,14 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       <Input name="name" autoFocus label={<>{t("名称")}<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label={t("名称")} aria-required="true" placeholder={bot ? undefined : t("例如：后端工程师")} defaultValue={profile?.name}
         error={invalid.name && (bot ? t("请输入 Bot 名称。") : t("请输入模板名称。"))} />
+      {bot && <Input name="public_role" label={t("公开职责")} aria-label={t("公开职责")} maxLength={80}
+        placeholder={t("例如：核对发票并整理月报")} defaultValue={publicRole}
+        hint={t("其他 Bot 可按公开职责分工。下方的角色和规则不会加入花名册。")} />}
       <Textarea name="role" label={<>{t("角色")}<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label={t("角色")} aria-required="true" placeholder={t("描述职责、偏好与协作边界")}
         defaultValue={profile?.role} error={invalid.role && (bot ? t("请输入 Bot 角色。") : t("请输入模板角色。"))} />
       <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
-      <SkillInput skills={profile?.skills} onChange={changed} />
+      <SkillInput skills={profile?.skills} onChange={changed} workspace={bot} />
     </fieldset>
     {!pending && blocked}
     {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「写入待确认」。")}</div>}

@@ -9,6 +9,7 @@ import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { formatDateTime, timestamp } from "../../ui/format";
+import { Switch } from "../../ui/Switch";
 import { Input } from "../../ui/Input";
 import { MemoryList } from "../../ui/MemoryList";
 import { Textarea } from "../../ui/Textarea";
@@ -30,7 +31,8 @@ function expiry(iso?: string) {
   return iso ? t("{0} 到期", formatDateTime(iso)) : t("长期有效");
 }
 
-function scopePurpose({ channel_id, project_id }: MemoryFields) {
+function scopePurpose({ channel_id, project_id, private: privateOnly }: MemoryFields) {
+  if (privateOnly) return project_id ? t("仅在此项目关联的私聊中参考。") : t("只在此 Bot 的私聊中参考。");
   return channel_id ? t("仅在此频道和子区中参考。") : project_id ? t("仅在此项目的全部频道和子区中参考。") :
     t("此 Bot 在所有项目和私聊中都能参考。");
 }
@@ -67,7 +69,8 @@ function actionFor(draft: MemoryDraft): EntryAction {
   const base = { base_revision: revision, content: memoryContent(content), expires_at };
   if (candidate) return { ...base, action: "approve", candidate_id: candidate.candidate_id,
     ...(project_id ? { project_id, channel_id } : { confirm_global: true }) };
-  const fields = { ...base, project_id, channel_id };
+  const fields = { ...base, project_id, channel_id,
+    ...(draft.private || original?.private ? { private: !!draft.private } : {}) };
   return original?.issue === "conflict" ? { ...fields, action: "resolve", id: original.id } :
     { ...fields, action: "save", id: original?.id };
 }
@@ -96,7 +99,8 @@ function Impact({ choice, original, candidate, scopes }: {
     <span className="memory-text">{original?.content}</span></>;
   return <>{t("将替换原记忆。原范围为 {0}，{1}。 保存后适用于 {2}，{3}。",
       original ? scopes.label(original) : "", expiry(original?.expires_at), scopes.label(choice), expiry(choice.expires_at))}
-    {!choice.project_id && t("此 Bot 在其他项目和私聊中也能参考。")}
+    {choice.private ? t("保密记忆不会在频道中使用。") :
+      original?.private ? t("解除保密后，此 Bot 在所选范围内的频道中也能参考。") : !choice.project_id && t("此 Bot 在其他项目和私聊中也能参考。")}
     <span className="memory-text">{choice.content}</span></>;
 }
 
@@ -195,7 +199,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
     setSelected(item?.id);
     trigger.current = null;
     returning.current = true;
-    edit({ original: item, revision: disk.revision, content, project_id, channel_id, expires_at });
+    edit({ original: item, revision: disk.revision, content, project_id, channel_id, expires_at, private: item?.private });
   }
 
   function review(item: PendingCandidate) {
@@ -334,6 +338,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           <Textarea label={t("记忆内容")} rows={5} autoGrow={false} ref={editor} spellCheck={false} autoComplete="off"
             value={draft.content} onValueChange={content => edit({ ...draft, content })} />
           <ScopeFields draft={draft} edit={edit} scopes={scopes} />
+          {!draft.candidate && <Switch size="sm" checked={!!draft.private} label={t("保密，仅供此 Bot 私聊参考")}
+            disabled={!!draft.channel_id} onCheckedChange={checked => edit({ ...draft, private: checked })} />}
           {scopes.missingSource ? <AlertBanner size="sm" variant="warning" title={t("来源项目或频道不可用，无法批准。可取消编辑后拒绝这条建议。")} /> :
             invalidScope && <AlertBanner size="sm" variant="warning" title={t("原项目或频道不可用，请重新选择范围。")} />}
           <div className="memory-expiry">
@@ -365,7 +371,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
         </div> : !view && <>
           {!disk.items.length && controls}
           {!disk.items.length && !disk.conflict && <EmptyState compact announce={false}
-            title={t("暂无记忆")} />}
+            title={t("暂无记忆")} description={t("在私聊里说“记住并保密，周报周五归档”，或问“这次用了哪些记忆？”")} />}
           {!!disk.items.length && <MemoryList title={t("记忆列表")} first={page.first} actions={controls}
             count={query.trim() ? t("匹配 {0} 条，共 {1} 条", matches.length, disk.items.length) : undefined}
             search={{ value: query, onChange: value => { setQuery(value); page.reset(); } }}

@@ -103,7 +103,8 @@ async page => {
   await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
-  await button("项目变更").click();
+  await button("更多频道操作").click();
+  await page.getByRole("menuitem", { name: "项目变更", exact: true }).click();
   await rows.nth(1).click();
   const current = await check(1440, "current", 1);
   await page.setViewportSize({ width: 390, height: 844 });

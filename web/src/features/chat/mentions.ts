@@ -41,43 +41,76 @@ function protectedWords(text: string) {
   };
 }
 
-export function highlightMentions(ids: readonly string[], names: RecipientNames) {
+function groupAddresses(text: string, ids: readonly string[], names: RecipientNames) {
+  const delimiter = /[\s,，:：、。!！?？；;]/;
+  const seen = new Set<string>();
+  const addresses = new Map<number, { length: number; id?: string }>();
+  let start = 0;
+  while (text[start] === "@") {
+    const tail = text.slice(start + 1);
+    let name = tail.split(delimiter, 1)[0];
+    const broadcast = !start && ids.length > 1 && name.toLowerCase() === "everyone";
+    if (!broadcast) {
+      for (const entry of names.values()) {
+        const end = entry.name.length;
+        if (end > name.length && tail.startsWith(entry.name) && (tail.length === end || delimiter.test(tail[end]))) name = entry.name;
+      }
+    }
+    if (!name) break;
+    const id = ids[seen.size];
+    const entry = names.get(id);
+    const bound = !broadcast && !seen.has(name) && entry?.active && !entry.shared && entry.name === name;
+    addresses.set(start, { length: name.length, id: bound ? id : undefined });
+    if (broadcast) break;
+    seen.add(name);
+    start += name.length + 1;
+    while (start < text.length && delimiter.test(text[start])) start++;
+  }
+  return addresses;
+}
+
+export function highlightMentions(ids: readonly string[], names: RecipientNames, groupAddress = false) {
   return () => (tree: Root) => {
     const remaining = new Set(ids);
-    function split(text: string): ElementContent[] {
+    const first = tree.children[0];
+    const head = groupAddress && first?.type === "element" && first.tagName === "p" ? first.children[0] : undefined;
+    function split(text: string, leading: boolean): ElementContent[] {
       const children: ElementContent[] = [];
       const protectedText = protectedWords(text);
       let cursor = 0;
+      const addresses = leading ? groupAddresses(text, ids, names) : undefined;
       for (const match of text.matchAll(/(?:^|[\s\p{P}])@/gu)) {
         const start = match.index + match[0].length - 1;
         if (start < cursor) continue;
         const tail = text.slice(start + 1);
-        const id = [...remaining].find(id => {
+        const address = addresses?.get(start);
+        const id = address ? address.id : [...remaining].find(id => {
           const entry = names.get(id);
           return entry?.active && !entry.shared && tail.startsWith(entry.name) &&
             !/^[a-zA-Z0-9_]/.test(tail.slice(entry.name.length)) &&
             ![...names.values()].some(other => other.name.length > entry.name.length && tail.startsWith(other.name));
         });
-        if (!id) continue;
-        const stop = start + 1 + names.get(id)!.name.length;
+        const length = id ? names.get(id)!.name.length : address?.length;
+        if (!length) continue;
+        const stop = start + 1 + length;
         if (protectedText(start, stop)) continue;
-        remaining.delete(id);
+        if (id) remaining.delete(id);
         if (start > cursor) children.push({ type: "text", value: text.slice(cursor, start) });
         cursor = stop;
         children.push({
           type: "element",
-          tagName: "mark",
-          properties: { className: ["message-mention"], dataMemberId: id },
+          tagName: id ? "mark" : "span",
+          properties: id ? { className: ["message-mention"], dataMemberId: id } : { dataGroupAddress: true },
           children: [{ type: "text", value: text.slice(start, cursor) }],
         });
-        if (!remaining.size) break;
+        if (!remaining.size && !addresses) break;
       }
       if (cursor < text.length) children.push({ type: "text", value: text.slice(cursor) });
       return children;
     }
     function visit(node: Element | Root) {
       node.children = node.children.flatMap(child => {
-        if (child.type === "text" && remaining.size && child.value.includes("@")) return split(child.value);
+        if (child.type === "text" && remaining.size && child.value.includes("@")) return split(child.value, child === head);
         if (child.type === "element" && !["pre", "code", "a"].includes(child.tagName)) visit(child);
         return [child];
       });
@@ -96,7 +129,8 @@ export function highlightMentions(ids: readonly string[], names: RecipientNames)
 const taskUrlPrefixPattern = /[a-z][a-z0-9+.-]*:\/\/\S*$/i;
 const asciiWordChar = /[A-Za-z0-9_]/;
 
-function hasMentionBarClass(node: Element) {
+function isMention(node: Element) {
+  if (node.tagName === "mark" || node.properties.dataGroupAddress) return true;
   const classes = node.properties?.className;
   return Array.isArray(classes) && classes.includes("message-mentions");
 }
@@ -154,7 +188,7 @@ export function highlightTaskReferences(references: readonly MessageReference[])
     function visit(node: Element | Root) {
       node.children = node.children.flatMap(child => {
         if (child.type === "text" && child.value.includes("#")) return split(child.value);
-        if (child.type === "element" && !["pre", "code", "a", "mark"].includes(child.tagName) && !hasMentionBarClass(child)) {
+        if (child.type === "element" && !["pre", "code", "a"].includes(child.tagName) && !isMention(child)) {
           visit(child);
         }
         return [child];
@@ -211,7 +245,7 @@ export function botTextParts(text: string, matchName: NameMatch) {
 export function highlightBots(matchName: NameMatch) {
   return () => (tree: Root) => {
     function visit(node: Element) {
-      if (["pre", "code", "a", "mark"].includes(node.tagName) || hasMentionBarClass(node) || node.properties.dataTaskId) return;
+      if (["pre", "code", "a"].includes(node.tagName) || isMention(node) || node.properties.dataTaskId) return;
       node.children = node.children.flatMap(child => {
         if (child.type === "text") return botTextParts(child.value, matchName).map<ElementContent>(({ text, name }) =>
           name ? { type: "element", tagName: "span", properties: { dataBotName: name }, children: [{ type: "text", value: text }] }

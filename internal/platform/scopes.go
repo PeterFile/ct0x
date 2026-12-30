@@ -385,6 +385,11 @@ func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.
 			return member, err
 		}
 		emit(events, domain.EventMember, scope, member.ID)
+		if id == "" {
+			if err := recordGroupChange(tx, events, scope, member); err != nil {
+				return member, err
+			}
+		}
 		_, err = s.refreshAdministrator(tx, events, scope)
 		return member, err
 	})
@@ -403,6 +408,9 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 		if _, err := s.refreshAdministrator(tx, events, scope); err != nil {
 			return member, err
 		}
+		if err := recordGroupChange(tx, events, scope, member); err != nil {
+			return member, err
+		}
 		if err := freezeAssignedTasks(tx, events, scope, member); err != nil {
 			return member, err
 		}
@@ -419,6 +427,15 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		previous, err := policy(tx, scope)
 		if err != nil {
 			return p, err
+		}
+		if in.DiscussionBudget == 0 {
+			c, err := tx.Channel(scope)
+			if err != nil {
+				return p, err
+			}
+			if c.BotGroup {
+				in.DiscussionBudget = domain.MaxBotGroupMembers
+			}
 		}
 		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, CreatedAt: now()}
 		if p.CoordinatorMemberID != "" && previous.CoordinatorMemberID != "" && p.CoordinatorMemberID != previous.CoordinatorMemberID {

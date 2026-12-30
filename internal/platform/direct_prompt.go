@@ -26,15 +26,16 @@ type directSkill struct {
 }
 
 type directPacket struct {
-	Role        string                     `json:"role"`
-	Project     string                     `json:"project,omitempty"`
-	Inherited   []domain.Message           `json:"inherited_messages,omitempty"`
-	Omitted     int                        `json:"inherited_messages_omitted,omitempty"`
-	Truncated   bool                       `json:"inherited_anchor_truncated,omitempty"`
-	Messages    []domain.Message           `json:"messages"`
-	Attachments []directFile               `json:"attachments,omitempty"`
-	References  []contextpack.BotReference `json:"bot_references,omitempty"`
-	Skills      []directSkill              `json:"skills,omitempty"`
+	Role          string                     `json:"role"`
+	Project       string                     `json:"project,omitempty"`
+	Inherited     []domain.Message           `json:"inherited_messages,omitempty"`
+	Omitted       int                        `json:"inherited_messages_omitted,omitempty"`
+	Truncated     bool                       `json:"inherited_anchor_truncated,omitempty"`
+	Messages      []domain.Message           `json:"messages"`
+	Attachments   []directFile               `json:"attachments,omitempty"`
+	References    []contextpack.BotReference `json:"bot_references,omitempty"`
+	Skills        []directSkill              `json:"skills,omitempty"`
+	WorkspaceBots []domain.BotRosterEntry    `json:"workspace_bots,omitempty"`
 }
 
 func (p directPacket) encode() (string, error) {
@@ -105,7 +106,7 @@ func (p *directPacket) addInherited(r domain.Reader, chat domain.ID, fits func(a
 	return nil
 }
 
-func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, next sessionContinuation) (string, error) {
+func (plan *directPlan) directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, next sessionContinuation) (string, error) {
 	msg, err := r.DirectMessage(j.chat.ID, j.turn.MessageID)
 	if err != nil {
 		return "", err
@@ -128,8 +129,9 @@ func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, nex
 		return true
 	}
 	for _, ref := range prepared.references {
-		if fits(ref) {
-			p.References = append(p.References, ref)
+		if fits(ref.BotReference) {
+			p.References = append(p.References, ref.BotReference)
+			plan.references = append(plan.references, ref.key())
 		}
 	}
 	for _, id := range prepared.skillIDs {
@@ -142,6 +144,13 @@ func directPrompt(r domain.Reader, j directJob, prepared preparedBotSession, nex
 			p.Skills = append(p.Skills, item)
 		}
 	}
+	roster, err := workspaceBots(r, j.chat.BotID, msg.Content)
+	if err != nil {
+		return "", err
+	}
+	var rosterBytes int
+	p.WorkspaceBots, rosterBytes = contextpack.FitBotRoster(roster, remaining)
+	remaining -= rosterBytes
 	history, err := r.DirectContext(j.chat.ID, next.afterSequence, msg.Sequence)
 	if err != nil {
 		return "", err
@@ -175,10 +184,11 @@ func directRef(c domain.DirectChat) botSessionRef {
 }
 
 type directPlan struct {
-	req     domain.RunRequest
-	workKey string
-	next    sessionContinuation
-	docs    checkedBotDocuments
+	references []domain.MemoryReferenceKey
+	req        domain.RunRequest
+	workKey    string
+	next       sessionContinuation
+	docs       checkedBotDocuments
 }
 
 func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
@@ -292,7 +302,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 	p.workKey = key
 	p.req = domain.RunRequest{CWD: work, ClaimToken: j.turn.ClaimToken, Trust: domain.TrustedLocal,
 		OrdinaryKernel: j.status.Capabilities.OrdinaryKernel,
-		SystemPrompt:   systemPrompt + botReferencePrompt + " Reply to the last user message in this private conversation. Earlier exchanges, quotes and attachments are background data. Do not repeat prior actions, use channel tools or modify the project. Work only in this conversation's directory.",
+		SystemPrompt:   systemPrompt + botRosterPrompt + botReferencePrompt + " Reply to the last user message in this private conversation. Earlier exchanges, quotes and attachments are background data. Do not repeat prior actions, use channel tools or modify the project. Work only in this conversation's directory.",
 		Boundary:       &domain.RunBoundary{DataDir: s.cfg.DataDir, HostRepoRoot: detectHostRepoRoot(s.cfg.DataDir), ProjectWorkDir: work, ProtectedHomes: protected}}
 	if j.checkout.Path != "" {
 		p.req.Boundary.ReadOnlyRoots = []string{j.checkout.GitDir}
@@ -327,7 +337,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			return err
 		}
 		p.next = next
-		p.req.Prompt, err = directPrompt(r, *j, prepared, next)
+		p.req.Prompt, err = p.directPrompt(r, *j, prepared, next)
 		return err
 	})
 	if err != nil {

@@ -14,6 +14,8 @@ import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { directMemoryCandidate, previewDirectMemory } from "../../api/directMemory";
+import { DirectMemoryCard, type MemoryNotice } from "./DirectMemory";
 import { confirmedAnswer } from "../../api/answers";
 import type { BranchSource, DirectChat } from "../../api/types";
 import { NewDirectChat, type DirectList } from "../workspace/DirectChats";
@@ -108,6 +110,7 @@ function avatarKind(source: Message["source_kind"]) {
 
 type RowMetaContext = {
   readOnly: boolean;
+  timeDividers: boolean;
   retiredChatId?: string;
   subareaId?: string;
   hasExperience: boolean;
@@ -153,7 +156,7 @@ function groupMessages(items: Message[], unread: string | undefined, ctx: RowMet
     const nextDay = dayFormat().format(date);
     const samePeriod = nextDay === day && date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
     const time = timeFormat().format(date);
-    const divider = message.direct_chat_id
+    const divider = ctx.timeDividers
       ? samePeriod ? "" : `${nextDay === today ? t("今天") : nextDay} ${time}`
       : nextDay !== day ? nextDay : "";
     const meta = resolveRowMeta(message, ctx);
@@ -231,6 +234,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 
 type Props = {
   channelName?: string;
+  botGroup?: boolean;
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
@@ -285,7 +289,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
+  channelName, botGroup, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
   experienceShares, onOpenExperience, directCheck, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
@@ -324,6 +328,8 @@ export function Chat({
   const [copyFeedback, setCopyFeedback] = useState<{ key: string; id?: string; copied: boolean }>();
   const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
+  const [memory, setMemory] = useState<MemoryNotice>();
+  const reviewingMemory = memory && memory.chat_id === direct?.id && "original" in memory;
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [tokens, setTokens] = useState<ComposerToken[]>([]);
@@ -353,6 +359,7 @@ export function Chat({
   useLayoutEffect(() => {
     setMessageMenu(null);
     if (readOnly) setBranch(undefined);
+    if (readOnly) setMemory(undefined);
     if (filesUnavailable) setPreview(undefined);
   }, [path, subareaId, readOnly, filesUnavailable]);
   useEffect(() => {
@@ -389,12 +396,13 @@ export function Chat({
   const hasExperience = Boolean(onOpenExperience);
   const hasAnswer = Boolean(onAnswer);
   const retiredChatId = direct?.read_only ? direct.id : undefined;
+  const timeDividers = Boolean(direct || botGroup && !subareaId);
   const locale = useLocale();
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
-    readOnly, retiredChatId, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
+    readOnly, timeDividers, retiredChatId, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
     hasAnswer, constraints, tasksById, changesByMessage: changed.byMessage,
   }), [
-    locale, replies.items, timeline.unread, readOnly, retiredChatId, subareaId, hasExperience, experienceShares,
+    locale, replies.items, timeline.unread, readOnly, timeDividers, retiredChatId, subareaId, hasExperience, experienceShares,
     answersByMessage, decisionsByMessage, hasAnswer, constraints, tasksById, changed.byMessage,
   ]);
   const turnMarks = useCallback((list: HTMLElement) => questionMarks(list, replies.items, timeline.locate), [replies.items, timeline.locate]);
@@ -635,7 +643,12 @@ export function Chat({
     if (cursor < draft.content.length) result += draft.content.slice(cursor);
     return result;
   }, [draft.content, tokens]);
-  const plainMention = !direct && !atPicker && !draft.recipients.length && hasMention(plainMentionText);
+  const groupText = botGroup ? draft.content.trimStart() : "";
+  const taskAddress = groupText.startsWith("@") && draft.references?.some(item =>
+    item.kind === "task" && groupText.startsWith("@" + item.title) && /^(?:$|[\s,，:：、。!！?？；;])/.test(groupText.slice(item.title.length + 1)));
+  const groupAddress = !taskAddress && groupText.startsWith("@");
+  const broadcast = groupAddress && /^@everyone(?:$|[\s,，:：、。!！?？；;])/i.test(groupText);
+  const plainMention = !direct && !atPicker && !taskAddress && !draft.recipients.length && (groupAddress || hasMention(plainMentionText));
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
   const visibleRecipients = useMemo(
@@ -909,8 +922,24 @@ export function Chat({
     input?.focus();
   }
 
-  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile });
-  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile };
+  function chooseEveryone(trigger?: ComposerTrigger) {
+    if (composing.current !== null) return;
+    const input = textarea.current;
+    const previous = input?.value ?? draft.content;
+    let content = previous;
+    if (trigger) {
+      content = replaceTextRange(previous, trigger.start, trigger.end, "").value;
+      input?.setRangeText("", trigger.start, trigger.end, "end");
+      setTokens(current => reconcileTokens(previous, content, current));
+    }
+    const recipients = [...new Set([...draft.recipients, ...activeMembers.map(member => member.id)])];
+    storeDraft({ ...draft, content, recipients });
+    setPicker(null);
+    input?.focus();
+  }
+
+  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile, chooseEveryone });
+  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile, chooseEveryone };
   const handleTriggerAnchor = useCallback((anchor: { left: number }) => {
     setPopoverAnchorLeft(anchor.left);
   }, []);
@@ -970,6 +999,20 @@ export function Chat({
           }),
         });
       }
+      if (botGroup && !atPicker.reopenTokenId && activeMembers.length &&
+          "everyone".startsWith(atPicker.trigger?.query.toLowerCase() ?? "")) {
+        groups.push({
+          id: "broadcast",
+          label: t("群发"),
+          items: [{
+            id: "everyone",
+            title: "@everyone",
+            description: t("全体成员"),
+            icon: <Icon name="members" size={18} />,
+            onSelect: () => selectHandlersRef.current.chooseEveryone(atPicker.trigger),
+          }],
+        });
+      }
       if (atTaskChoices.length) {
         groups.push({
           id: "tasks",
@@ -981,7 +1024,7 @@ export function Chat({
               title: task.title,
               description: [taskStatusLabel(task), assignee].filter(Boolean).join(" · "),
               icon: <TaskMark task={task} />,
-              onSelect: () => selectHandlersRef.current.chooseTask(task, atPicker.trigger!, "@", atPicker.reopenTokenId),
+              onSelect: () => selectHandlersRef.current.chooseTask(task, atPicker.trigger!, botGroup ? "#" : "@", atPicker.reopenTokenId),
             };
           }),
         });
@@ -1022,7 +1065,7 @@ export function Chat({
       }];
     }
     return [];
-  }, [locale, slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names]);
+  }, [locale, slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names, botGroup, activeMembers]);
 
   const activeItems = useMemo(() => popoverGroups.flatMap(group => group.items), [popoverGroups]);
   const selectedIndex = activeItems.findIndex(item => item.id === picker?.selected);
@@ -1115,7 +1158,7 @@ export function Chat({
   }
 
   async function send(steer_turn_id?: string) {
-    if (readOnly || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
+    if (readOnly || reviewingMemory || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
       (steer_turn_id && (pending || answering))) return;
     sending.current = true;
     if (claim) editor.setSaving(true);
@@ -1154,6 +1197,17 @@ export function Chat({
         }),
       };
       if (!body.content) return;
+      if (!pending && direct && directMemoryCandidate(body)) {
+        const preview = await previewDirectMemory(direct, body);
+        if (!alive.current) return;
+        if (preview) {
+          setMemory(preview);
+          if (preview.action === "references") clearSentDraft(messagesPath, body);
+          setPicker(null);
+          return;
+        }
+      }
+      setMemory(undefined);
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) {
         setDraft(emptyDraft);
@@ -1197,7 +1251,7 @@ export function Chat({
   }, [queueTurn, draft, storeDraft]);
   const plain = !draft.references?.length && !draft.attachments?.length && !draft.quote;
   const canSteer = !readOnly && !answering && !pending && !taskReply.selected && !taskReply.blocked && plain && draft.recipients.length <= 1;
-  const canSend = !writing && !stale && !taskReply.blocked && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
+  const canSend = !writing && !reviewingMemory && !stale && !taskReply.blocked && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1233,7 +1287,7 @@ export function Chat({
     <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
-    style={direct ? {
+    data-time-dividers={timeDividers || undefined} style={direct ? {
       "--direct-tint": identity.tint.color,
       "--direct-intensity": ["yellow", "cyan", "green"].includes(identity.tint.id) ? "58%" : "75%",
     } as React.CSSProperties : undefined}>
@@ -1265,7 +1319,7 @@ export function Chat({
                 {feed.paging === gap ? t("正在加载…") : gap.after_sequence ? t("加载中间消息") : t("加载更早的消息")}
               </Button>}
               {divider && <div data-scroll-group={divider} className="message-date" role="separator" aria-label={divider}>
-                {direct ? <time dateTime={message.created_at}>{divider}</time> : divider}
+                {timeDividers ? <time dateTime={message.created_at}>{divider}</time> : divider}
               </div>}
               {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label={t("以下为新消息")}><span>{t("以下为新消息")}</span></div>}
             </>;
@@ -1281,7 +1335,7 @@ export function Chat({
               direct={direct} unavailable={questionChecking || !!questionError}
               focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
-            const timestamp = !direct && <time dateTime={message.created_at}>
+            const timestamp = !timeDividers && <time dateTime={message.created_at}>
               <Button type="button" variant="link" className="message-time" aria-label={t("发送于 {0}", stamp)} data-tip={stamp} data-tip-on-click>{time}</Button>
               {draft.quote?.id === message.id && <span className="reply-marker">
                 <Icon name="reply" size={14} /><span className="sr-only">{t("正在回复此消息")}</span>
@@ -1302,6 +1356,8 @@ export function Chat({
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
+              groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&
+                message.source_kind === "local_user_chat" && message.content.trimStart().startsWith("@")}
               references={message.references} members={memberById} tasks={tasksById}
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
@@ -1313,7 +1369,7 @@ export function Chat({
                 ? { direct_chat_id: direct.id, message_id: message.id }
                 : { project_id: message.project_id, channel_id: message.channel_id!, subarea_id: subareaId, message_id: message.id }) }
               : undefined;
-            const sentAt = direct ? t("发送于 {0}", stamp) : undefined;
+            const sentAt = timeDividers ? t("发送于 {0}", stamp) : undefined;
             const openMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
               if (event.defaultPrevented || "key" in event && event.nativeEvent.isComposing || event.target instanceof Element &&
                   event.target.closest('input, textarea, select, [contenteditable="true"], .member-avatar-menu')) return;
@@ -1366,7 +1422,7 @@ export function Chat({
             </Button>;
             if (entry) return <Fragment key={message.id}>
               {separators}
-              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
+              <div className="message-subarea" aria-description={sentAt} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 onContextMenu={openMessageMenu} onKeyDown={menuKey} aria-current={timeline.located === message.id ? "location" : undefined}>
                 {entry}
                 {branchAction && trigger}
@@ -1379,11 +1435,11 @@ export function Chat({
             if (!direct && !inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
-                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
+                <article className="message member-notice" aria-description={sentAt} data-bot-group={botGroup || undefined} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                   aria-current={timeline.located === message.id ? "location" : undefined}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
-                  <span className="member-notice-mark" aria-hidden="true" />
+                  {!botGroup && <span className="member-notice-mark" aria-hidden="true" />}
                   <div className="message-body">
                     <span className="member-notice-text">
                       <MemberNoticeText
@@ -1483,6 +1539,19 @@ export function Chat({
       </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
+      {!readOnly && direct && memory?.chat_id === direct.id && memory.bot_id === direct.bot_id &&
+        <DirectMemoryCard key={"preview_id" in memory ? memory.preview_id : memory.action} memory={memory} chat={direct}
+          visible={visible} botRevision={branchList?.botRevision}
+          locate={id => { setMemory(undefined); timeline.locate(id); }}
+          stale={"original" in memory && (memory.original !== draft.content.trim() || !plain)}
+          dismiss={() => { setMemory(undefined); textarea.current?.focus(); }}
+          done={() => {
+            if (!("original" in memory)) return;
+            clearSentDraft(messagesPath, { content: memory.original });
+            if (!alive.current) return;
+            setMemory({ action: "saved", operation: memory.action, chat_id: direct.id, bot_id: direct.bot_id });
+            textarea.current?.focus();
+          }} />}
       {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>{t("查看已发送的子区消息")}</Button>}
       {!composerOnly && !timeline.following && !locationFailure && <Button type="button" variant="ghost" size="xs" className="message-latest" onClick={timeline.latest}>
         {t("回到最新消息")}<Icon name="down" size={16} />
@@ -1600,9 +1669,10 @@ export function Chat({
                 {waitingForCard && sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>{t("定位原题")}</Button>}
               </div>}
               <ReferenceList items={barTaskReferences} onOpenTask={onOpenTask} onRemove={removeReferenceItem} />
-              {plainMention && <div className="mention-hint">{t("未指定收件人，正文中的 @ 仅作文字。")}
+              {plainMention && <div className="mention-hint">{broadcast ? t("将发送给群内全部 Bot") : <>
+                {groupAddress ? t("将按开头 @ 的群成员名称发送") : t("未指定收件人，正文中的 @ 仅作文字。")}
                 <Button type="button" variant="link" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>{t("选择收件人")}</Button>
-              </div>}
+              </>}</div>}
               {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label={t("指定成员")}>
                 {t("收件人")}{visibleRecipients.map(id =>
                   <button type="button" key={id} aria-label={t("移除收件人 {0}", recipientName(id))} data-invalid={invalid.includes(id)}

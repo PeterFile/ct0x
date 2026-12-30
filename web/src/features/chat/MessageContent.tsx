@@ -204,11 +204,12 @@ const inlineComponents: Components = {
 };
 
 export const MessageContent = memo(function MessageContent({
-  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
+  content, path, onPreview, recipients, groupAddress, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
 }: InlineLinks & {
   streamTail?: string;
   discussion?: boolean;
   recipients?: readonly string[];
+  groupAddress?: boolean;
   references?: readonly MessageReference[];
   hoverPreviews?: boolean;
   content: string;
@@ -228,12 +229,12 @@ export const MessageContent = memo(function MessageContent({
   const isPlan = Boolean(discussion && /^## 方案[ \t]*\r?\n/.test(content));
   const activeRehypePlugins = useMemo(() => {
     const base = isPlan ? planPlugins : rehypePlugins;
-    const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names)] : [];
+    const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names, groupAddress)] : [];
     const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
     const botPlugin = matchName && !staticLinks ? [highlightBots(matchName)] : [];
     const tailPlugin = streamTail ? [animateStreamTail(streamTail)] : [];
     return [...base, ...mentionPlugin, ...taskPlugin, ...botPlugin, ...tailPlugin];
-  }, [isPlan, recipients, names, taskReferences.size, references, matchName, staticLinks, streamTail]);
+  }, [isPlan, recipients, groupAddress, names, taskReferences.size, references, matchName, staticLinks, streamTail]);
 
   return <InlineData value={{ staticLinks, members, names, showPreviews, tasks, taskReferences }}>
     <div className="chat-markdown">

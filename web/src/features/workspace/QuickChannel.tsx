@@ -2,7 +2,9 @@ import { t } from "../../i18n/workspace";
 import { useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { channelPath, errorText, quickChannelsPath, request } from "../../api/client";
-import type { Channel, ConversationIndex, Project, QuickChannelInput } from "../../api/types";
+import { maxBotGroupMembers, minBotGroupMembers, type Channel, type ConversationIndex, type Project, type QuickChannelInput } from "../../api/types";
+import { SegmentedControl } from "../../ui/SegmentedControl";
+import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
@@ -78,7 +80,7 @@ export function QuickChannel({ projects, conversations, removedScopes, updating,
         onClick={event => recent && !error ? void create({ project_id: recent.id }) : choose(event.currentTarget)}>
         <Icon name="plus" size={15} />{t("新建")}
       </Button>
-      <Button variant="icon" aria-label={t("选择项目和成员")} aria-haspopup="dialog" data-tip={t("自定义")} disabled={busy}
+      <Button variant="icon" aria-label={t("选择项目和成员")} aria-description={t("自定义频道或创建群聊")} aria-haspopup="dialog" data-tip={t("自定义")} disabled={busy}
         onClick={event => choose(event.currentTarget)}><Icon name="down" size={14} /></Button>
     </div>
     {!entry && failure && <AlertBanner variant="danger" size="sm" title={failure} dismissible onOpenChange={() => setFailure("")} />}
@@ -95,6 +97,9 @@ function QuickChannelForm({ entry, choices, conversations, busy, loading, failur
   }) {
   const dialog = useDialogExit(onClose);
   const [target, setTarget] = useState(entry.projectId);
+  const [kind, setKind] = useState<"channel" | "group">("channel");
+  const [groupName, setGroupName] = useState("");
+  const group = kind === "group";
   const [folder, setFolder] = useState("");
   const [members, setMembers] = useState<string[]>([]);
   const projectSelect = useRef<HTMLSelectElement>(null);
@@ -102,37 +107,52 @@ function QuickChannelForm({ entry, choices, conversations, busy, loading, failur
   const bots = conversations?.bots ?? [];
   const missingProject = !!target && target !== "folder" && !choices.some(p => p.id === target);
   const missingMember = members.some(id => !bots.some(bot => bot.id === id));
-  const invalid = !!error || loading || missingProject || missingMember || target === "folder" && !folder;
+  const invalid = !!error || loading || missingMember || (group
+    ? members.length < minBotGroupMembers || members.length > maxBotGroupMembers
+    : missingProject || target === "folder" && !folder);
 
   return <Dialog {...dialog} trigger={entry.trigger} initialFocus={projectSelect} title={t("新建会话")} icon={false}
     closeLabel={false} busy={busy} footer={<>
       <Button variant="secondary" disabled={busy} onClick={dialog.onDismiss}>{t("取消")}</Button>
-      <Button type="submit" form={formId} disabled={invalid || busy} loading={busy}>{t("创建会话")}</Button>
+      <Button type="submit" form={formId} disabled={invalid || busy} loading={busy}>{group ? t("创建群聊") : t("创建会话")}</Button>
     </>}>
     <form id={formId} className="ws-form" onSubmit={event => {
       event.preventDefault();
       if (invalid || !dialog.open) return;
+      const ids = [...members].sort();
+      if (group) {
+        void create({ bot_group: true, group_name: groupName.trim() || undefined, bot_ids: ids }, dialog.onDismiss);
+        return;
+      }
       const input: QuickChannelInput = target === "folder" ? { root_path: folder } : target ? { project_id: target } : {};
-      if (members.length) input.bot_ids = [...members].sort();
+      if (ids.length) input.bot_ids = ids;
       void create(input, dialog.onDismiss);
     }}>
-      <label>{t("选择项目")}
+      <SegmentedControl label={t("会话类型")} items={[
+        { value: "channel", label: t("频道"), disabled: busy },
+        { value: "group", label: t("Bot 群聊"), disabled: busy },
+      ]} value={kind} onChange={setKind} />
+      {group ? <label>{t("群聊名称")}
+        <Input value={groupName} placeholder={t("新群聊")} onChange={event => setGroupName(event.target.value)} maxLength={120} disabled={busy} />
+      </label> : <label>{t("选择项目")}
         <Select ref={projectSelect} value={target} disabled={busy} onChange={event => setTarget(event.target.value)}>
           <option value="">{t("不选择项目，创建空白会话")}</option>
           <option value="folder">{t("选择本地文件夹")}</option>
           {missingProject && <option value={target} disabled>{t("原项目已不可用，请重新选择")}</option>}
           {choices.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </Select>
-      </label>
-      {target === "folder" && <DirectoryField label={t("本机目录路径")} path={folder} disabled={busy} onSelect={setFolder} />}
+      </label>}
+      {!group && target === "folder" && <DirectoryField label={t("本机目录路径")} path={folder} disabled={busy} onSelect={setFolder} />}
       <fieldset disabled={busy} className="quick-channel-members">
-        <legend>{t("群聊成员")}</legend>
+        <legend>{group ? t("选择 2 到 6 个 Bot，已选 {0} 个", members.length) : t("频道成员")}</legend>
         {bots.map(bot => <label key={bot.id}>
-          <input type="checkbox" checked={members.includes(bot.id)} onChange={event =>
+          <input type="checkbox" checked={members.includes(bot.id)}
+            disabled={group && members.length >= maxBotGroupMembers && !members.includes(bot.id)} onChange={event =>
             setMembers(event.target.checked ? [...members, bot.id] : members.filter(id => id !== bot.id))} />
           <BotPortrait bot={bot} size={22} /><span>{bot.name}</span>
         </label>)}
-        {!bots.length && !loading && !error && <small>{t("暂无可选 Bot，可以先创建会话。")}</small>}
+        {group && bots.length < minBotGroupMembers && !loading && !error && <small>{t("请先在工作区创建至少两个 Bot。")}</small>}
+        {!group && !bots.length && !loading && !error && <small>{t("暂无可选 Bot，可以先创建会话。")}</small>}
       </fieldset>
       {missingMember && <AlertBanner variant="warning" size="sm" title={t("部分成员已不可用，请重新选择。")}
         action={{ label: t("移除不可用成员"), onClick: () => setMembers(members.filter(id => bots.some(bot => bot.id === id))) }} />}

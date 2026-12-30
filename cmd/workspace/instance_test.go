@@ -311,3 +311,135 @@ func TestRemoteSettingsStartDisabled(t *testing.T) {
 	}
 	instance.stop(t, false)
 }
+
+func TestTeamWorkspaceStartup(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AW_PROVIDER_ADAPTERS", "")
+	root, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--team-workspace"},
+		{"--team-workspace", "--data-dir", filepath.Join(root, "agent-workspace")},
+	} {
+		if _, err := parseConfig(args, io.Discard); err == nil {
+			t.Fatal("未指定专用目录却进入团队模式")
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "team")
+	const flag = "--team-workspace"
+	const listen = "127.0.0.1:0"
+	busy := t.TempDir()
+	if err := os.Mkdir(filepath.Join(busy, "remote"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rejectWorkspaceStart(t, busy, "空目录", flag)
+	if _, err := os.Stat(filepath.Join(busy, "workspace.db")); !os.IsNotExist(err) {
+		t.Fatal("向非空目录写入了团队数据库")
+	}
+	open := func(dir string, args ...string) string {
+		t.Helper()
+		child := launchInstance(t, dir, listen, args...)
+		client := &http.Client{Timeout: 3 * time.Second}
+		res, err := client.Get(child.url(t) + "/api/v1/workspace")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var workspace struct {
+			Name       string `json:"name"`
+			TeamHostID string `json:"team_host_id"`
+		}
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&workspace) != nil ||
+			(len(args) > 0) != (workspace.Name == "团队工作区" && workspace.TeamHostID != "") {
+			t.Fatal("主机没有正确公开工作区身份")
+		}
+		child.stop(t, false)
+		return workspace.TeamHostID
+	}
+	host := open(dir, flag)
+	rejectWorkspaceStart(t, dir, "--team-workspace")
+	if open(dir, flag) != host || open(t.TempDir(), flag) == host {
+		t.Fatal("重启后主机身份变化，或多个工作区复用了同一个主机身份")
+	}
+	personal := t.TempDir()
+	if open(personal) != "" {
+		t.Fatal("默认启动不应共享个人 Bot")
+	}
+	rejectWorkspaceStart(t, personal, "个人工作区", flag)
+	if open(personal) != "" {
+		t.Fatal("拒绝转换后原个人工作区被修改")
+	}
+}
+
+func rejectWorkspaceStart(t *testing.T, dir, reason string, args ...string) {
+	t.Helper()
+	child := launchInstance(t, dir, "127.0.0.1:0", args...)
+	select {
+	case <-child.done:
+		if child.err == nil || !strings.Contains(child.stderr.String(), reason) {
+			t.Fatalf("启动未按预期被拒绝，期望 %q，得到 %v %s", reason, child.err, &child.stderr)
+		}
+	case <-child.ready:
+		t.Fatal("意外允许切换工作区身份")
+	case <-time.After(10 * time.Second):
+		t.Fatal("启动没有及时返回")
+	}
+}
+
+func TestTeamWorkspaceDefaultDirectoryAlias(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("AW_PROVIDER_ADAPTERS", "")
+	for _, tc := range []struct {
+		name               string
+		existing, varyCase bool
+	}{
+		{"未创建时使用配置根链接", false, false},
+		{"空目录时使用配置根链接", true, false},
+		{"未创建时使用大小写别名", false, true},
+		{"空目录时使用大小写别名", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			root, err := os.UserConfigDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			personal := filepath.Join(root, "agent-workspace")
+			if tc.existing {
+				if err := os.Mkdir(personal, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var dir string
+			if tc.varyCase {
+				if err := os.Mkdir(filepath.Join(root, "Probe"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(root, "probe")); os.IsNotExist(err) {
+					t.Skip("当前文件系统区分大小写")
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				dir = filepath.Join(root, "Agent-Workspace")
+			} else {
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(root, alias); err != nil {
+					t.Fatal(err)
+				}
+				dir = filepath.Join(alias, "agent-workspace")
+			}
+			rejectWorkspaceStart(t, dir, "默认个人数据目录", "--team-workspace")
+			if files, err := os.ReadDir(personal); err != nil && !os.IsNotExist(err) || len(files) != 0 {
+				t.Fatalf("默认个人目录被写入或无法检查：%v", err)
+			}
+		})
+	}
+}

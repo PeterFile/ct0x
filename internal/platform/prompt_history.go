@@ -154,11 +154,12 @@ func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input
 		if member.ID == job.member.ID || member.Status != domain.MemberActive {
 			continue
 		}
-		card := contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)}
+		peer := publicMember(member)
+		card := contextpack.Teammate{ID: member.ID, Name: textExcerpt(peer.Name, 100), Role: textExcerpt(peer.Role, 200)}
 		if member.TaskID == "" && len(input.Teammates) < 20 {
 			if choosePeers {
 				card.Discussion = &contextpack.DiscussionCandidate{Available: s.eligibleChatMember(job.node, p, member), LatestPost: latest[member.ID]}
-				for _, skill := range member.Skills[:min(6, len(member.Skills))] {
+				for _, skill := range peer.Skills[:min(6, len(peer.Skills))] {
 					card.Discussion.Skills = append(card.Discussion.Skills, textExcerpt(skill, 80))
 				}
 			}

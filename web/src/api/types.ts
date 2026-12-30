@@ -24,6 +24,7 @@ export type RunState =
   | "failed_reconciled" | "aborted_after_crash";
 
 export interface Workspace {
+  team_host_id?: ID;
   id: ID;
   name: string;
 }
@@ -83,10 +84,13 @@ export interface RepositorySetupConfirmation {
   expires_at: number;
 }
 
-export type QuickChannelInput = { bot_ids?: ID[] } & (
-  | { project_id?: ID; root_path?: never }
-  | { root_path: string; project_id?: never }
-);
+export const minBotGroupMembers = 2;
+export const maxBotGroupMembers = 6;
+
+export type QuickChannelInput =
+  | { bot_group: true; group_name?: string; bot_ids: ID[]; project_id?: never; root_path?: never }
+  | { bot_group?: false; bot_ids?: ID[]; project_id?: ID; root_path?: never }
+  | { bot_group?: false; bot_ids?: ID[]; root_path: string; project_id?: never };
 
 export interface ChannelInput {
   name: string;
@@ -94,6 +98,7 @@ export interface ChannelInput {
 }
 
 export interface Channel extends ChannelInput {
+  bot_group?: boolean;
   default_chat_member_id?: ID;
   id: ID;
   project_id: ID;
@@ -148,9 +153,11 @@ export interface BotAvatar {
 
 export interface BotInput extends Omit<ProfileInput, "account_policy"> {
   avatar: BotAvatar;
+  public_role?: string;
 }
 
 export interface Bot extends BotInput {
+  primary?: boolean;
   id: ID;
   workspace_id: ID;
   template_profile_id?: ID;
@@ -167,6 +174,8 @@ export type ConversationItem = {
 );
 
 export interface BotConversation {
+  primary?: boolean;
+  team_host_id?: ID;
   id: ID;
   name: string;
   avatar: BotAvatar;
@@ -176,6 +185,7 @@ export interface BotConversation {
 }
 
 export interface ConversationIndex {
+  team_host_id?: ID;
   items: ConversationItem[];
   bots: BotConversation[];
 }
@@ -191,6 +201,16 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BotWorkEntry {
+  id: ID;
+  created_at: Timestamp;
+  state: RunState | "queued";
+  title: string;
+  project_name?: string;
+  task_title?: string;
+  source: BranchSource;
+}
+
 export interface BranchWorktreeInput {
   repository_id: ID;
   base_commit: string;
@@ -202,6 +222,7 @@ export interface BranchWorktree extends BranchWorktreeInput {
 }
 
 export interface BranchInput {
+  team_host_id?: ID;
   source: BranchSource;
   bot_id: ID;
   title?: string;
@@ -219,6 +240,7 @@ export interface ChatBranch {
 }
 
 export interface DirectChat extends DirectChatInput {
+  team_host_id?: ID;
   id: ID;
   branch?: ChatBranch;
   bot_name: string;
@@ -1492,11 +1514,13 @@ export type REST = {
   "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/schedules": Paged<import("./schedules").Schedule>;
-  "POST /api/v1/schedules/preview": Command<import("./schedules").ScheduleRule, { times: Timestamp[] }>;
+  "GET /api/v1/bots/{bot}/schedules": Paged<import("./schedules").Schedule>;
+  "POST /api/v1/schedules/preview": Command<import("./schedules").SchedulePreviewInput, import("./schedules").SchedulePreview>;
   "POST /api/v1/schedules": Command<import("./schedules").ScheduleInput, import("./schedules").Schedule>;
   "GET /api/v1/schedules/{schedule}": Response<import("./schedules").Schedule>;
+  "PUT /api/v1/schedules/{schedule}": Command<import("./schedules").ScheduleEdit, import("./schedules").Schedule>;
   "POST /api/v1/schedules/{schedule}/actions": Command<{ action: keyof typeof import("./schedules").scheduleActions; version: number }, import("./schedules").Schedule>;
-  "GET /api/v1/schedules/{schedule}/runs": Paged<import("./schedules").ScheduleRun>;
+  "GET /api/v1/schedules/{schedule}/runs": Query<PageQuery, import("./schedules").ScheduleRunPage>;
   "POST /api/v1/schedules/{schedule}/runs": Command<{ version: number }, import("./schedules").ScheduleRun>;
   "GET /api/v1/schedule-failures": Query<PageQuery & { state?: "open" | "archived" }, Page<import("./schedules").ScheduleFailure>>;
   "POST /api/v1/schedule-failures/{run}/archive": Command<Record<string, never>, import("./schedules").ScheduleFailure>;

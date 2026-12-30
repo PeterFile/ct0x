@@ -48,7 +48,7 @@
   --radius-ui-pill: var(--radius-pill);
 }
 
-@scope (:has(> .ui-kit)) to (:scope > :not(.ui-kit)) {
+@scope (*) to (:scope > :not(.ui-kit)) {
   :where(button, input, textarea, select):where(.flex, .grid, .inline-flex, .outline-none, .bg-transparent) {
     min-height: 0;
     padding: 0;

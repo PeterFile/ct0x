@@ -427,7 +427,7 @@ describe("design tokens and base cascade", () => {
       expect(themeBlock).toContain(`--radius-ui-${step}: var(--radius-${step});`);
     }
 
-    const scopeStart = componentsSource.indexOf("@scope (:has(> .ui-kit)) to (:scope > :not(.ui-kit))");
+    const scopeStart = componentsSource.indexOf("@scope (*) to (:scope > :not(.ui-kit))");
     const utilitiesIndex = componentsSource.indexOf("@tailwind utilities source(none);", scopeStart);
     const roundedFullMatch = componentsSource.match(/\.rounded-full\s*\{([^}]*)\}/);
     expect(scopeStart).toBeGreaterThan(-1);

@@ -16,7 +16,7 @@ async page => {
   await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
-  await button("项目经验").click();
+  await button("资料库").click();
   const search = page.getByRole("searchbox", { name: "问题、组件或版本" });
   await search.fill("  不存在的版本-000  ");
   await search.press("Enter");
@@ -157,7 +157,7 @@ async page => {
     await button(label).click();
     await action.getByText(text, { exact: true }).waitFor();
     await button("频道侧栏").click();
-    await button("项目经验").click();
+    await button("资料库").click();
     await page.getByRole("button", { name: /旧版导出顺序/ }).click();
   }
   await button("查看原始消息").click();

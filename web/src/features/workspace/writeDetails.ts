@@ -84,7 +84,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
     kind === "quick-channels" && (context.projects?.find(item => item.id === field("project_id"))?.name ||
-      field("project_id") || field("root_path") || t("空白会话")),
+      field("project_id") || field("root_path") || (input.bot_group ? t("Bot 群聊") : t("空白会话"))),
     kind === "primary-chat" && "Bot " + decode(segments[1]),
     (direct || source || pin && chatId) && (chat ? t("私聊 {0} · {1}", chat.title, chat.bot_name) : chatId ? t("私聊 ") + chatId : "Bot " + field("bot_id")),
     kind === "bots" && t("工作区"),
@@ -117,7 +117,8 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     summary = segments[5] ? t("运行 ") + decode(segments[5]) : t("终端程序 ") + field("provider_id");
     warning = t("仅按原请求查询回执，不会重新启动或向终端发送命令。");
   } else if (kind === "quick-channels") {
-    action = "创建新频道";
+    action = input.bot_group ? "创建群聊" : "创建新频道";
+    if (input.bot_group) summary = field("group_name") || t("新群聊");
     if (Array.isArray(input.bot_ids)) scope = t("群聊成员　") + input.bot_ids.join(t("、"));
   } else if (pin) {
     action = input.pinned ? "置顶会话" : "取消置顶";
@@ -163,6 +164,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
       blocked = t("关联项目已永久删除，此私聊已只读。");
       warning = "";
     } else if (segments[1] && !chat || projectId && (!project || project.archived_at)) unavailable = t("暂时无法核对原私聊或项目，请重新读取后重试。");
+  } else if (kind === "bots" && last === "primary") {
+    action = "设为主 Bot";
+    summary = "Bot " + decode(segments[1]);
   } else if (kind === "bots") {
     action = write.method === "POST" ? "新建 Bot" : "编辑 Bot";
     if (write.method === "PUT") warning = t("已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。");

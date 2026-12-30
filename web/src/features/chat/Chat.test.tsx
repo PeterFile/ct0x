@@ -3097,3 +3097,195 @@ it.each([0, 44])("顶栏遮挡 %ipx 时对话刻度按提问定位，优先显�
   fireEvent.lostPointerCapture(track, { pointerId: 1 });
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
+
+it("群聊 @everyone 显示当前活跃名单，成员变更不会扩大已选的收件范围", async () => {
+  const writes = captureMessage();
+  const former = { ...member, id: "former", name: "旧人", status: "left" as const };
+  const team = [member, whale, former];
+  const props = chat(team).props;
+  const { rerender } = render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "核对 @everyone" } });
+  fireEvent.click(screen.getByRole("button", { name: /@everyone/ }));
+  expect(screen.getAllByRole("button", { name: /^移除收件人/ })).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "移除收件人 旧人" })).toBeNull();
+  rerender(<Chat {...props} botGroup members={[...team, { ...member, id: "new", name: "新人" }]} />);
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content: "核对", recipient_member_ids: [member.id, whale.id] });
+});
+
+it("只有群聊开头未绑定收件人的 @everyone 提示群发", async () => {
+  captureMessage();
+  const props = chat([member, whale]).props;
+  const { rerender } = render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@everyone 核对材料" } });
+  expect(screen.getByText("将发送给群内全部 Bot")).toBeVisible();
+  fireEvent.change(input, { target: { value: "@林青 @蓝鲸 核对材料" } });
+  expect(screen.getByText("将按开头 @ 的群成员名称发送")).toBeVisible();
+  fireEvent.change(input, { target: { value: "消息中有 @everyone 这个词" } });
+  expect(screen.getByText(/未指定收件人/)).toBeVisible();
+  rerender(<Chat {...props} />);
+  fireEvent.change(input, { target: { value: "@everyone 核对材料" } });
+  expect(screen.getByText(/未指定收件人/)).toBeVisible();
+  fireEvent.change(input, { target: { value: "@everyone" } });
+  expect(screen.queryByRole("button", { name: /@everyone/ })).toBeNull();
+});
+
+it("群聊开头的群发词和曾用名不指向同名的其他 Bot，已核对的收件人和正文可分别打开", async () => {
+  const open = vi.fn();
+  const avatar = { shape: "star", tint: "blue" };
+  const bots = [
+    { id: "original", name: "林青", avatar }, { id: "review", name: "蓝鲸", avatar },
+    { id: "another", name: "小青", avatar }, { id: "outside", name: "everyone", avatar },
+  ];
+  const members = [{ ...member, bot_id: bots[0].id }, { ...whale, bot_id: bots[1].id }];
+  const ids = members.map(item => item.id);
+  const sent: Message = { ...message, sender_id: "self", source_kind: "local_user_chat",
+    content: "@everyone，给 everyone 留言", recipient_member_ids: ids };
+  const renamed = { ...sent, id: "m2", sequence: 2, content: "@小青 @小青 @蓝鲸 核对，也问问小青。" };
+  const missing = { ...sent, id: "m3", sequence: 3, content: "@小青 核对", recipient_member_ids: ["missing"] };
+  const confirmed = { ...sent, id: "m4", sequence: 4, content: "@林青，@林青 @蓝鲸 核对" };
+  const exchanged = { ...confirmed, id: "m5", sequence: 5, recipient_member_ids: [whale.id, member.id] };
+  const reply = { ...message, id: "m6", sequence: 6, content: "@小青 收到" };
+  vi.stubGlobal("fetch", vi.fn(async () => page(reply, exchanged, confirmed, missing, renamed, sent)));
+  render(<BotLinks bots={bots} members={members} onOpen={open}>
+    <Chat {...chat(members).props} botGroup />
+  </BotLinks>);
+  const rows = await screen.findAllByRole("article");
+  const bodies = rows.map(row => row.querySelector<HTMLElement>(".chat-markdown p")!);
+  expect(bodies.map(item => item.textContent)).toEqual([sent, renamed, missing, confirmed, exchanged, reply].map(item => item.content));
+  const links = bodies.map(item => within(item).queryAllByRole("button"));
+  expect(links.map(list => list.map(link => link.textContent))).toEqual([
+    ["everyone"], ["@蓝鲸", "小青"], [], ["@林青", "@蓝鲸"], [], ["@小青"],
+  ]);
+  const recipients = [rows[0], rows[1], rows[2], rows[4]].map(row => row.querySelector<HTMLElement>(".message-mentions")!);
+  expect(recipients.map(item => item.textContent)).toEqual(["@林青@蓝鲸", "@林青", "@成员 missing", "@蓝鲸@林青"]);
+  fireEvent.click(within(recipients[0]).getByRole("button", { name: "查看 Bot 林青" }));
+  fireEvent.click(within(recipients[0]).getByRole("button", { name: "查看 Bot 蓝鲸" }));
+  fireEvent.click(within(recipients[1]).getByRole("button", { name: "查看 Bot 林青" }));
+  expect(within(recipients[2]).queryByRole("button")).toBeNull();
+  fireEvent.click(within(recipients[3]).getByRole("button", { name: "查看 Bot 蓝鲸" }));
+  fireEvent.click(within(recipients[3]).getByRole("button", { name: "查看 Bot 林青" }));
+  for (const link of links.flat()) fireEvent.click(link);
+  expect(open.mock.calls).toEqual([
+    ["original"], ["review"], ["original"], ["review"], ["original"],
+    ["outside"], ["review"], ["another"], ["original"], ["review"], ["another"],
+  ]);
+});
+
+it("群聊进退通知可切换语言，保留历史名称和同文的普通消息", async () => {
+  const joined: Message = { ...message, source_kind: "platform", content: "小青 加入了群聊" };
+  const left = { ...joined, id: "m2", sequence: 2, content: "小青 退出了群聊" };
+  const unknown = { ...joined, id: "m3", sequence: 3, sender_id: "missing" };
+  const ordinary = { ...message, id: "m4", sequence: 4, content: joined.content };
+  vi.stubGlobal("fetch", vi.fn(async () => page(ordinary, unknown, left, joined)));
+  const open = vi.fn();
+  const avatar = { shape: "star", tint: "blue" };
+  const bots = [{ id: "original", name: "林青", avatar }, { id: "another", name: "小青", avatar }];
+  const members = [{ ...member, bot_id: bots[0].id }];
+  const pageView = () => <BotLinks bots={bots} members={members} onOpen={open}>
+    <Chat {...chat(members).props} botGroup />
+  </BotLinks>;
+  const view = render(pageView());
+  const rows = await screen.findAllByRole("article");
+  expect(rows).toHaveLength(4);
+  const events = rows.slice(0, 3).map(row => row.querySelector<HTMLElement>(".member-notice-text")!);
+  expect(events[0]).toHaveTextContent(/^小青 加入了群聊$/);
+  expect(events[1]).toHaveTextContent(/^小青 退出了群聊$/);
+  expect(events[1]).toBeVisible();
+  fireEvent.click(within(events[0]).getByRole("button", { name: "查看 Bot 小青（林青）" }));
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    view.rerender(pageView());
+    expect(events[0]).toHaveTextContent(/^小青 joined the group$/);
+    expect(events[1]).toHaveTextContent(/^小青 left the group$/);
+    expect(events[2]).toHaveTextContent(/^小青 joined the group$/);
+    for (const event of events) expect(event).toBeVisible();
+    fireEvent.click(within(events[1]).getByRole("button", { name: "View Bot 小青 (林青)" }));
+    expect(within(events[2]).queryByRole("button")).toBeNull();
+    const body = rows[3].querySelector<HTMLElement>(".chat-markdown")!;
+    expect(body).toBeVisible();
+    expect(body.textContent).toBe(ordinary.content);
+    fireEvent.click(within(body).getByRole("button", { name: "View Bot 小青" }));
+    expect(open.mock.calls).toEqual([["original"], ["original"], ["another"]]);
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+});
+
+it.each(["核对导出口径", "everyone"])("群聊里用 @ 选择任务 %s 不会变成点名或群发", async title => {
+  const writes = captureMessage();
+  const task: Task = { ...scope, id: "t-sync", title, status: "running", revision: 2, assignee_member_id: member.id };
+  render(<Chat {...chat([member, whale]).props} botGroup tasksById={new Map([[task.id, task]])} />);
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+  const picker = screen.getByRole("group", { name: "选择要提及的成员" });
+  fireEvent.click(within(picker).getByRole("button", { name: new RegExp("^" + title) }));
+  expect(input).toHaveValue("#" + title);
+  expect(screen.queryByText(/将按开头|将发送给群内|未指定收件人/)).toBeNull();
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content: "#" + title, references: [{ kind: "task", task_id: task.id, title, revision: 2 }] });
+});
+
+it("群聊恢复 @everyone 任务旧草稿时保留引用和原文，不提示全员投递", async () => {
+  const writes = captureMessage();
+  const references = [{ kind: "task", task_id: "t-sync", title: "everyone", revision: 2 }];
+  const content = "@everyone 看一下进度";
+  const props = chat([member, whale]).props;
+  localStorage.setItem("aw:v1:draft:" + props.path, JSON.stringify({ content, references, recipients: [] }));
+  render(<Chat {...props} botGroup />);
+  await screen.findByText(message.content);
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue(content);
+  expect(screen.queryByText(/将按开头|将发送给群内/)).toBeNull();
+  await readyToSend();
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ content, references });
+});
+
+it("群聊满七分钟和跨日分段，逐条菜单保留完整时间和原发言人", async () => {
+  const first = { ...message, created_at: "2026-12-02T23:45:00" };
+  const second = { ...message, id: "m2", sequence: 2, sender_id: whale.id, content: "我来核对", created_at: "2026-12-02T23:51:59" };
+  const joined: Message = { ...message, id: "m3", sequence: 3, source_kind: "platform", content: "林青 加入了群聊", created_at: "2026-12-02T23:58:59" };
+  const mine: Message = { ...message, id: "m4", sequence: 4, source_kind: "local_user_chat", sender_id: "me", content: "继续", created_at: "2026-12-03T00:01:00" };
+  const quoted = { ...second, id: "m5", sequence: 5, reply_to_message_id: first.id, quote_excerpt: first.content, created_at: "2026-12-03T00:01:01" };
+  const messages = [first, second, joined, mine, quoted];
+  vi.stubGlobal("fetch", vi.fn(async () => page(...messages)));
+  render(<Chat {...chat([member, whale]).props} botGroup />);
+  const rows = await screen.findAllByRole("article");
+  expect(rows).toHaveLength(messages.length);
+  expect(screen.getAllByRole("separator").map(node => node.querySelector("time")?.dateTime)).toEqual(
+    [first.created_at, joined.created_at, mine.created_at]);
+  expect(screen.queryByRole("button", { name: /^发送于 / })).toBeNull();
+  for (const [index, row] of rows.entries()) {
+    const stamp = "发送于 " + new Date(messages[index].created_at).toLocaleString("zh-CN");
+    expect(row).toHaveAccessibleDescription(stamp);
+    fireEvent.click(within(row).getByRole("button", { name: "消息操作" }));
+    const menu = screen.getByRole("menu", { name: "消息操作" });
+    expect(within(menu).getByText(stamp)).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "回复" })).toBeEnabled();
+    fireEvent.keyDown(menu, { key: "Escape" });
+  }
+  for (const [row, author] of [[rows[0], "林青"], [rows[1], "蓝鲸"], [rows[4], "蓝鲸"]] as const) {
+    expect(within(row).getByRole("button", { name: "成员头像 " + author })).toBeVisible();
+    expect(within(row).getByText(author)).toBeVisible();
+  }
+  expect(within(rows[4]).getByRole("button", { name: first.content })).toHaveAccessibleDescription("跳转到林青的原消息");
+});
+
+it("群聊的任务子区仍逐条显示时间", async () => {
+  const taskMessage = { ...message, task_id: "task", subarea_id: "task" };
+  vi.stubGlobal("fetch", vi.fn(async () => page(taskMessage)));
+  render(<Chat {...chat([member]).props} botGroup subareaId="task" />);
+  const row = await screen.findByRole("article");
+  expect(within(row).getByRole("button", { name: /^发送于 / })).toBeVisible();
+  expect(screen.getByRole("separator")).toHaveTextContent("2026年12月2日");
+});
