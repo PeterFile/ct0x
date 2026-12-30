@@ -340,7 +340,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			return err
 		}
 		p.next = next
-		if action.kind == createTeam || action.kind == planTeam {
+		if action.planning() {
 			p.req.Prompt, err = (directPacket{Role: "dr eggbot", Messages: []domain.Message{msg}}).encode()
 			return err
 		}

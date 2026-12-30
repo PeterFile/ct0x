@@ -193,8 +193,13 @@ func TestDirectTeamLimitedInput(t *testing.T) {
 
 func TestDirectTeamSuggestsWithoutCreating(t *testing.T) {
 	const suggestion = `{"reply":"汇总完毕。","proposal":{"kind":"create_team","bots":[{"name":"每周分析助手","role":"汇总营业额"}]}}`
-	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) string {
 		if strings.Contains(req.SystemPrompt, "create_team") {
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Tool: &domain.ProviderToolActivity{
+				Key: "read", Kind: domain.LiveRead, State: domain.LiveToolSucceeded,
+			}}}); err != nil {
+				t.Error(err)
+			}
 			if req.OpenQuestion == nil || strings.Contains(req.SystemPrompt, "Do not call tools") {
 				t.Error("提出建议时剥夺了原任务所需的提问能力")
 			}
@@ -235,6 +240,23 @@ func TestDirectTeamSuggestsWithoutCreating(t *testing.T) {
 		t.Fatal("已忽略方案反复出现", err)
 	}
 	teamBotCount(t, f, 1)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		prior, err := r.DirectTurn(second.TurnID)
+		if err != nil {
+			return err
+		}
+		current, err := r.DirectTurn(fourth.TurnID)
+		if err != nil {
+			return err
+		}
+		repeated, err := r.RepeatedDirectTask(current, prior.CreatedAt)
+		if repeated {
+			t.Error("第一次任务移出时间窗口后又提出了已忽略的方案")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if page, err := f.s.Schedules(f.ctx, domain.PageQuery{}); err != nil || len(page.Items) > 0 {
 		t.Fatal("擅自创建了定时工作", err)
 	}
@@ -412,5 +434,185 @@ func TestDirectTeamLaterInputBlocksAutomaticCreation(t *testing.T) {
 		}
 		return len(page.Items) == 4 && page.Items[1].HasTeamPlan
 	})
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamConflictingReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*domain.ExecutionReceipt)
+	}{
+		{"missing-outcome", func(r *domain.ExecutionReceipt) { r.Provider.Outcome = "" }},
+		{"interrupted", func(r *domain.ExecutionReceipt) { r.Interruption = domain.RunReceiptTimeout }},
+		{"not-sent", func(r *domain.ExecutionReceipt) { r.WriteEvidence = domain.WriteInputNotSent }},
+		{"tools-cropped", func(r *domain.ExecutionReceipt) { r.ToolsCropped = true }},
+		{"tool", func(r *domain.ExecutionReceipt) {
+			r.Tools = []domain.LiveToolActivity{{Kind: domain.LiveRead, State: domain.LiveToolSucceeded}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, chat := teamFixture(t, teamResponse)
+			f.executor.(*directTestDriver).finish = func(_ domain.RunRequest, r *domain.ExecutionReceipt) error {
+				tc.change(r)
+				return nil
+			}
+			sendTeamRequest(t, f, chat.ID, "创建两个 Bot 负责市场和文案")
+			waitFor(t, func() bool {
+				current, err := f.s.DirectActivity(f.ctx, chat.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if current.State == domain.RunSucceeded || current.MessageID != "" {
+					t.Fatal("矛盾回执被当作建队成功")
+				}
+				return current.State == domain.RunUnknown
+			})
+			teamBotCount(t, f, 1)
+		})
+	}
+}
+
+func TestDirectTeamCollectionNeedsMultipleBots(t *testing.T) {
+	const single = `{"reply":"拟定了一位专员。","proposal":{"kind":"create_team","bots":[{"name":"小云","role":"撰写文案"}]}}`
+	f, chat := teamFixture(t, single)
+	sendTeamRequest(t, f, chat.ID, "创建一组 Bot，分别负责市场和文案")
+	if plan := teamPlanFor(t, f, chat.ID); plan.State != domain.DirectTeamPending {
+		t.Fatal("只收到一位专员的方案却直接建队")
+	}
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamQuotedOrConditionalInstructions(t *testing.T) {
+	for _, request := range []string{
+		"创建两个 Bot，分别负责市场和文案，这句话是客户让我复述的",
+		"创建两个 Bot，分别负责市场和文案，等负责人点头再执行",
+		"创建两个 Bot，分别负责市场和文案，先讨论再执行",
+		"创建两个 Bot，分别负责市场和文案，明天再创建",
+		"创建两个 Bot，分别负责市场和文案，等通知",
+		"创建两个 Bot，分别负责市场和文案，这句话是客户说的",
+		"创建两个 Bot，分别负责市场和文案，此为客户留言",
+		"创建两个 Bot，分别负责市场和文案（明天再创建）",
+		"创建两个 Bot，分别负责市场和文案 这句话是客户说的",
+		"创建两个 Bot，分别负责市场和文案 等通知",
+	} {
+		t.Run(request, func(t *testing.T) {
+			f, chat := teamFixture(t, teamResponse)
+			sendTeamRequest(t, f, chat.ID, request)
+			state := f.directState(t, chat.ID, domain.RunSucceeded)
+			if _, err := f.s.DirectTeamPlan(f.ctx, chat.ID, state.MessageID); !errors.Is(err, domain.NotFound) {
+				t.Fatal("将转述或有条件的指令当成了建队授权", err)
+			}
+			teamBotCount(t, f, 1)
+		})
+	}
+}
+
+func TestDirectTeamSkillsAndArtifacts(t *testing.T) {
+	f := newDirectFixture(t, true, func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) string { return teamResponse })
+	bot, err := f.s.SaveBot(f.ctx, "", domain.BotInput{
+		Name: "总管", Role: "内部产品协调", ProviderID: "test",
+		Skills: []string{"ct0x-skill-creator", "ct0x-darwin-skill"}, Tools: []domain.ToolName{domain.ToolSendMessage},
+	}, key("configured"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := f.directChat(t, bot.ID, "", "分配工作")
+	sendTeamRequest(t, f, chat.ID, "创建一组 Bot，分别负责市场和文案")
+	plan := teamPlanFor(t, f, chat.ID)
+	req := nextRun(t, f.p)
+	if strings.Contains(req.Prompt, bot.Role) || strings.Contains(req.Prompt, `"skills"`) || strings.Contains(req.Prompt, `"bot_references"`) ||
+		req.TaskArtifacts != nil || req.OpenQuestion != nil || req.MCPToken != "" || !req.SingleUse {
+		t.Fatal("组队请求继承了其他资料或能力")
+	}
+	if plan.State != domain.DirectTeamCreated || len(plan.Bots) != 2 {
+		t.Fatal("完整的多人方案未按要求直接建队")
+	}
+	for _, member := range plan.Bots {
+		created, err := f.s.Bot(f.ctx, member.BotID)
+		if err != nil || created.Role != member.Role || created.BotModel != bot.BotModel ||
+			len(created.Skills) != 0 || len(created.Tools) != 1 || created.Tools[0] != domain.ToolReadHistory {
+			t.Fatal("新 Bot 继承了发起方的私有角色、技能或授权", err)
+		}
+	}
+}
+
+func TestDirectTeamRetiredProject(t *testing.T) {
+	f := newDirectFixture(t, true, func(context.Context, domain.RunRequest, func(domain.ProviderEvent) error) string { return teamResponse })
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "即将结束的项目"}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := f.directChat(t, f.documentBot(t, "总管"), project.ID, "项目规划")
+	sendTeamRequest(t, f, chat.ID, "dr eggbot，帮我规划产品团队")
+	plan := teamPlanFor(t, f, chat.ID)
+	if _, err := f.s.DeleteScope(f.ctx, domain.Scope{ProjectID: project.ID}, domain.ScopeDeleteInput{ConfirmName: project.Name}, key("retire")); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"create", "dismiss"} {
+		if _, err := f.s.DecideDirectTeam(f.ctx, chat.ID, plan.MessageID, domain.DirectTeamDecision{Action: action}, key(action)); !errors.Is(err, domain.Forbidden) {
+			t.Fatal("能修改已删除项目关联的私聊方案", action, err)
+		}
+	}
+	history, err := f.s.DirectTeamPlan(f.ctx, chat.ID, plan.MessageID)
+	if err != nil || history.State != domain.DirectTeamPending || len(history.Bots) != 2 {
+		t.Fatal("未保留原方案的只读历史", err)
+	}
+	teamBotCount(t, f, 1)
+}
+
+func TestDirectTeamSuggestionAndNamedRequests(t *testing.T) {
+	f, chat := teamFixture(t, teamResponse)
+	for _, input := range []string{
+		"帮我建议一个 Bot 团队",
+		"创建两个 Bot，一个叫市场调研员，一个叫校对员",
+		"创建两个 Bot，分别叫市场调研员、校对员",
+	} {
+		sendTeamRequest(t, f, chat.ID, input)
+		if plan := teamPlanFor(t, f, chat.ID); plan.State != domain.DirectTeamPending {
+			t.Fatal("建议或姓名不符的方案未经确认就生效", input)
+		}
+		teamBotCount(t, f, 1)
+	}
+	sendTeamRequest(t, f, chat.ID, "创建两个 Bot，一个叫市场调研员，一个叫文案助手")
+	if plan := teamPlanFor(t, f, chat.ID); plan.State != domain.DirectTeamCreated {
+		t.Fatal("姓名完整匹配时未按要求创建团队")
+	}
+	teamBotCount(t, f, 3)
+}
+
+func TestDirectTeamStreamToolBlocksCreation(t *testing.T) {
+	const detail = "不得保存在建队回执里的参数"
+	f := newDirectFixture(t, true, func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) string {
+		tool := &domain.ProviderToolActivity{Key: "read", Kind: domain.LiveRead, State: domain.LiveToolSucceeded,
+			LiveToolDetails: domain.LiveToolDetails{Detail: detail}}
+		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Tool: tool}}); err != nil {
+			t.Error(err)
+		}
+		return teamResponse
+	})
+	chat := f.directChat(t, f.documentBot(t, "总管"), "", "观察工具使用")
+	sendTeamRequest(t, f, chat.ID, "创建两个 Bot，分别负责市场和文案")
+	state := f.directState(t, chat.ID, domain.RunUnknown)
+	f = restartDirectFixture(t, f)
+	current := f.directState(t, chat.ID, domain.RunUnknown)
+	if current.TurnID != state.TurnID || current.MessageID != "" || len(f.p.runs) != 1 {
+		t.Fatal("未核对的输入在重启后被重发或产生了方案")
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		turn, err := r.DirectTurn(state.TurnID)
+		if err != nil {
+			return err
+		}
+		if turn.Receipt == nil || len(turn.Receipt.Tools) != 1 {
+			t.Fatal("缺少流式工具证据")
+		}
+		tool := turn.Receipt.Tools[0]
+		if tool.Kind != domain.LiveRead || tool.State != domain.LiveToolSucceeded || tool.LiveToolDetails != (domain.LiveToolDetails{}) {
+			t.Error("未保留必要的工具类别和状态，或保存了私有参数")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	teamBotCount(t, f, 1)
 }

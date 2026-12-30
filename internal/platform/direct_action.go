@@ -35,20 +35,28 @@ const (
 type directAction struct {
 	kind  directActionKind
 	count int
-	name  string
+	names []string
+}
+
+func (a directAction) planning() bool {
+	return a.kind == createTeam || a.kind == planTeam
 }
 
 const teamPrefix = `(?i)^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|你来|我需要你|替我|现在|直接|自动|按需|为我|马上|立即|please)\s*)*`
+
+const teamClause = `(?:专门|用来|用于|目标|分工|分别|负责|处理|管理|做|写|帮助?|取名|名叫|名为|叫|名字|另?一个|另?一位|每个|每位|作为|for\b|to\b|named\b|that\b|who\b)[^，,。；;！？!?\r\n]+`
+const teamNameLabel = `(?:名叫|叫[作做]?|名为|取名为?|名字是|named\b)`
 
 var (
 	teamPlanner       = regexp.MustCompile(`(?i)^/?dr\s+eggbot(?:$|[\s:：，,。])`)
 	directTeamRequest = regexp.MustCompile(teamPrefix + `(?:创建|新建|建立|建|新增|组建|搭建|设立|create\b|build\b|set up\b)\s*`)
 	teamPreview       = regexp.MustCompile(teamPrefix + `(?:先)?(?:规划|设计|推荐|建议|策划|plan\b|suggest\b)\s*`)
-	teamSubject       = regexp.MustCompile(`(?i)^[\p{L}\p{N}_.· +、-]{0,52}?(?:bots?\b|机器人|助手|智能体)\s*(?:团队方案|团队|小组|team\b)?\s*(?:[，,:：、]?\s*(?:专门|用来|用于|目标|分工|分别|负责|处理|管理|做|写|帮助?|取名|名叫|名为|叫|名字|一个|一位|每个|每位|作为|for\b|to\b|named\b|that\b|who\b).+)?$`)
-	teamUnclear       = regexp.MustCompile(`(?i)[不勿没若吗呢？?]|(?:^|[^分识区特级性类鉴个])别|假设|假如|如果|撤回|暂缓|暂停|确认|先问|先告诉|先告知|先征|先让|先预|先拟|批准|同意|是否|能否|再决定|等我|稍后|通过后|取消|停止|只要|仅|先看|先给|以后|示例|例子|举例|例如|原话|转述|引用|预览|草拟|模拟|演示|群聊|\b(?:if|unless|when|once|wait|later|no|not|never|stop|example|quote|before|after|approval|explain|preview)\b`)
+	teamSubject       = regexp.MustCompile(`(?i)^[\p{L}\p{N}_.· +、-]{0,52}?(?:bots?\b|机器人|助手|智能体)\s*(?:团队方案|团队|小组|team\b)?\s*(?:[，,:：、]?\s*` + teamClause + `(?:[，,]\s*` + teamClause + `)*)?$`)
+	teamUnclear       = regexp.MustCompile(`(?i)[不勿没若吗呢？?]|(?:^|[^分识区特级性类鉴个])别|假设|假如|如果|撤回|暂缓|暂停|确认|先问|先告诉|先告知|先征|先让|先预|先拟|批准|同意|是否|能否|再决定|等我|稍后|通过后|取消|停止|只要|仅|先看|先给|以后|示例|例子|举例|例如|原话|转述|复述|引述|引用|(?:再|才)(?:执行|操作|创建|新建|建队|开始|动手|做)|[等待].*(?:通知|点头|指示)|这(?:句|段)话|此为|说的|预览|草拟|模拟|演示|群聊|\b(?:if|unless|when|once|wait|later|no|not|never|stop|example|quote|before|after|approval|explain|preview)\b`)
 	teamOtherObject   = regexp.MustCompile(`(?i)^(?:[一两二三四五六七八九十0-9]*[份封段篇条句行张本页]|文档|评论|注释|笔记|报告|文件|目录|群组|按钮|界面|需求|模板|教程|示意图|[a-z]+\s+(?:guide|post|report|article|file)\b)|转发|暗示|写着|原文|样例|标题为|提到|展示|包含|提示词|不要|假想|倘若|尚未|还未|讲解`)
-	teamQuotedName    = regexp.MustCompile(`(?i)(名叫|叫[作做]?|名为|取名为?|名字是|named\b)\s*(?:“([\p{L}\p{N}_.· -]{1,40})”|「([\p{L}\p{N}_.· -]{1,40})」|"([\p{L}\p{N}_.· -]{1,40})")`)
-	teamNamed         = regexp.MustCompile(`(?i)(?:名叫|叫[作做]?|名为|取名为?|名字是|named\b)\s*([\p{L}\p{N}_.· -]{1,40}?)(?:的\s*(?:bot|机器人|助手|智能体))?\s*(?:[,，。.!！]|$)`)
+	teamNameHint      = regexp.MustCompile(`(?i)` + teamNameLabel)
+	teamQuotedName    = regexp.MustCompile(`(?i)(` + teamNameLabel + `)\s*(?:“([\p{L}\p{N}_.· -]{1,40})”|「([\p{L}\p{N}_.· -]{1,40})」|"([\p{L}\p{N}_.· -]{1,40})")`)
+	teamNamed         = regexp.MustCompile(`(?i)` + teamNameLabel + `\s*([\p{L}\p{N}_.· -]{1,40}?)(?:的\s*(?:bot|机器人|助手|智能体))?\s*(?:[,，。.!！]|$)`)
 	teamSize          = regexp.MustCompile(`(?i)^(?:([一两二三四五六七八九十百0-9]+)\s*(?:个|名|位|只|款)|([0-9]+|a|an|one|two|three|four|five|six)\s+)`)
 	teamCollection    = regexp.MustCompile(`(?i)^一[组队批]|团队|小组|多个|几[个位名]|\bteam\b|\bbots\b`)
 	teamUnit          = regexp.MustCompile(`(?i)^(?:一个|一支|a\b|one\b).*?(?:bot|机器人|助手|智能体)\s*(?:团队|小组|team\b)`)
@@ -78,10 +86,10 @@ func requestedTeam(text string) directAction {
 	if teamPlanner.MatchString(text) {
 		return directAction{kind: planTeam}
 	}
-	prefix := directTeamRequest.FindString(text)
-	preview := prefix == ""
-	if preview {
-		prefix = teamPreview.FindString(text)
+	prefix := teamPreview.FindString(text)
+	preview := prefix != ""
+	if !preview {
+		prefix = directTeamRequest.FindString(text)
 	}
 	if prefix == "" {
 		return directAction{}
@@ -96,8 +104,11 @@ func requestedTeam(text string) directAction {
 		return directAction{kind: planTeam}
 	}
 	action := directAction{kind: createTeam, count: 1}
-	if named := teamNamed.FindStringSubmatch(object); named != nil {
-		action.name = strings.TrimSpace(named[1])
+	for _, named := range teamNamed.FindAllStringSubmatch(object, maxTeamSize) {
+		action.names = append(action.names, strings.TrimSpace(named[1]))
+	}
+	if len(action.names) != len(teamNameHint.FindAllStringIndex(object, maxTeamSize+1)) {
+		return directAction{kind: planTeam}
 	}
 	if teamUnit.MatchString(object) {
 		action.count = 0

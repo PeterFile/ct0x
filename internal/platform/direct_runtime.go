@@ -15,13 +15,15 @@ import (
 )
 
 type directStream struct {
-	mu       sync.Mutex
-	closed   bool
-	process  domain.ProcessIdentity
-	accepted time.Time
-	native   string
-	text     strings.Builder
-	token    string
+	mu           sync.Mutex
+	closed       bool
+	process      domain.ProcessIdentity
+	accepted     time.Time
+	native       string
+	text         strings.Builder
+	token        string
+	planningTool *domain.LiveToolActivity
+	toolsCropped bool
 }
 
 func (stream *directStream) snapshot() string {
@@ -45,7 +47,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer s.directStreams.Delete(j.turn.ID)
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if (p.action.kind == "" || p.action.kind == suggestTeam) && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
+		if !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				stream.mu.Lock()
@@ -74,6 +76,10 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			err = domain.PreconditionFailed
 		}
 		stream.closed = true
+		if stream.planningTool != nil && len(receipt.Tools) == 0 {
+			receipt.Tools = []domain.LiveToolActivity{*stream.planningTool}
+			receipt.ToolsCropped = receipt.ToolsCropped || stream.toolsCropped
+		}
 		cancel()
 		stream.mu.Unlock()
 	}
@@ -151,6 +157,15 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			stream.accepted, stream.native = *e.AcceptedAt, e.NativeSessionID
 		}
 	}
+	if p.action.planning() && e.Activity != nil && e.Activity.Tool != nil {
+		if stream.planningTool == nil {
+			tool := e.Activity.Tool
+			stream.planningTool = &domain.LiveToolActivity{Index: 1, Kind: tool.Kind, State: tool.State,
+				Uncertain: tool.State != domain.LiveToolSucceeded && tool.State != domain.LiveToolFailed}
+		} else {
+			stream.toolsCropped = true
+		}
+	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
 		if p.action.kind != "" {
 			return nil
@@ -188,6 +203,10 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 			r.Provider.ObservedAt.IsZero() || r.Provider.Outcome != "" && r.Provider.Outcome != domain.ModelResponse ||
 			p.req.NativeSessionID != "" && p.req.NativeSessionID != r.NativeSessionID ||
 			strings.TrimSpace(r.Text) == "" || !utf8.ValidString(r.Text) || len(r.Text) > maxChatMessageBytes {
+			return domain.RunUnknown, uncertain
+		}
+		if p.action.kind != "" && (r.Provider.Outcome != domain.ModelResponse || r.Interruption != "" || r.WriteEvidence == domain.WriteInputNotSent ||
+			p.action.planning() && (len(r.Tools) != 0 || r.ToolsCropped)) {
 			return domain.RunUnknown, uncertain
 		}
 		return domain.RunSucceeded, ""

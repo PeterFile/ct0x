@@ -49,8 +49,37 @@ async page => {
   if (await button("忽略").count()) throw Error("已处理方案重新出现可执行操作");
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("窄屏溢出");
   await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
+  const completed = page.locator(".message-stream").getByText("已整理营业报表。", { exact: true });
+  for (const [i, period] of ["上周", "本周"].entries()) {
+    await request("整理" + period + "的营业报表");
+    await completed.nth(i).waitFor();
+    if (await team.count() !== 3) throw Error("第三次之前就提出建专员");
+  }
+  await request("整理今天的营业报表");
+  const specialist = team.nth(3);
+  await button("创建 1 个 Bot", specialist).waitFor();
+  await specialist.getByText("报表专员", { exact: true }).waitFor();
+  await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
+  await page.screenshot({ path: "suggest-specialist.png", animations: "disabled" });
+  await button("忽略", specialist).click();
+  await specialist.getByText("已忽略", { exact: true }).waitFor();
+  await request("整理昨天的营业报表");
+  await completed.nth(2).waitFor();
+  if (await team.count() !== 4 || await button("忽略").count()) throw Error("重复提出已忽略的方案");
+  await assertBots(["总管", "市场调研员", "文案助手", "校对员"]);
   await button("与校对员私聊", team.nth(1)).click();
   await page.getByRole("heading", { name: "校对员", exact: true }).waitFor();
   await composer.waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
+  const query = page.getByRole("searchbox", { name: "查找设置项" });
+  await query.fill("language");
+  await query.press("Enter");
+  await button("English").click();
+  await button("Back to workspace").click();
+  const translated = button("dr eggbot · Plan a Bot team");
+  await translated.hover();
+  await page.getByRole("tooltip", { name: "Plan team", exact: true }).waitFor();
+  await page.screenshot({ path: "planner-language.png", animations: "disabled" });
   return "direct-team-e2e passed";
 }

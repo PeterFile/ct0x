@@ -35,8 +35,9 @@ func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) 
 	return readOne(r, func(row scanner) (match bool, err error) {
 		err = row.Scan(&match)
 		return
-	}, `SELECT count(*)=2 FROM (
-		SELECT 1 FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
+	}, `SELECT count(*)=2 AND count(reply_id)=0 FROM (
+		SELECT p.reply_id FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
+		LEFT JOIN direct_team_plans p ON p.turn_id=t.id
 		WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(SELECT task_key FROM direct_input_origins WHERE turn_id=?)
 		AND t.chat_id=? AND t.state='succeeded' AND t.input_sequence<? AND t.created_at>=? LIMIT 3
 	)`, turn.ID, turn.ChatID, turn.ContextThrough, stamp(since))

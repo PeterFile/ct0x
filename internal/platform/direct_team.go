@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -83,12 +84,16 @@ func (s *Service) createPlannedBots(tx domain.Transaction, events *[]domain.Even
 	return created, nil
 }
 
-func teamCreatedText(bots []domain.PlannedBot) string {
+func teamNames(bots []domain.PlannedBot) []string {
 	names := make([]string, len(bots))
 	for i, bot := range bots {
 		names[i] = bot.Name
 	}
-	return "已创建 Bot " + strings.Join(names, "、") + "。"
+	return names
+}
+
+func teamCreatedText(bots []domain.PlannedBot) string {
+	return "已创建 Bot " + strings.Join(teamNames(bots), "、") + "。"
 }
 
 func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Event, j directJob, action directAction, message *domain.Message) (*domain.DirectTeamPlan, []domain.Bot, error) {
@@ -141,7 +146,8 @@ func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Even
 		message.Content = "收到了更新的消息。请先核对分工。"
 		return plan, nil, nil
 	}
-	if action.count != 0 && action.count != len(bots) || action.name != "" && action.name != bots[0].Name {
+	sizeMatches := action.count == len(bots) || action.count == 0 && len(bots) >= 2
+	if !sizeMatches || len(action.names) != 0 && !slices.Equal(action.names, teamNames(bots)) {
 		message.Content = "方案中的名称或人数与请求不同，请先核对。"
 		return plan, nil, nil
 	}

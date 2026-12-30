@@ -14,6 +14,15 @@ func TestDirectTeamBrowser(t *testing.T) {
 		t.Skip("设置 AW_RUN_DIRECT_TEAM_E2E=1 验证私聊规划和创建 Bot")
 	}
 	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) string {
+		if strings.Contains(req.Prompt, "的营业报表") && !strings.Contains(req.SystemPrompt, "dr eggbot") {
+			if !strings.Contains(req.SystemPrompt, "create_team") {
+				return "已整理营业报表。"
+			}
+			if !req.SingleUse || req.NativeSessionID != "" || req.MCPToken != "" || req.OpenQuestion == nil {
+				t.Error("建议轮次错误地复用了会话或变更了工作能力")
+			}
+			return `{"reply":"报表已整理。","proposal":{"kind":"create_team","bots":[{"name":"报表专员","role":"整理营业报表"}]}}`
+		}
 		if !req.SingleUse || req.NativeSessionID != "" || !strings.Contains(req.SystemPrompt, "dr eggbot") || req.MCPToken != "" || req.OpenQuestion != nil {
 			t.Error("建队轮次未隔离会话或收到越权工具")
 		}
