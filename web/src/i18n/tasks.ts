@@ -1,6 +1,8 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "任务变更": "Task changes",
+  "返回任务活动": "Back to task activity",
   "任务产物": "Task artifacts",
   "收起全文": "Collapse full text",
   "展开全文": "Show full text",

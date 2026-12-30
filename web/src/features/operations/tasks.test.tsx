@@ -33,7 +33,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更�
   expect(more.textContent).toBe("");
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "工作树"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "任务变更", "工作树"]);
   expect(within(menu).queryByRole("menuitem", { name: "停止任务" })).toBeNull();
   expect(request.mock.calls.some(([endpoint]) => /\/(attempts|verifica|submissions|reviews)/.test(endpoint))).toBe(false);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
@@ -64,7 +64,33 @@ it.each([
   expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
   fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树", "停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["任务变更", "工作树", "停止任务"]);
+});
+
+it("从任务更多按需查看本任务的变更，过滤其他任务和频道，返回保留当前任务", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = { ...scope, id: "report", title: "核对账单", status: "completed", revision: 2 };
+  const run = { ...scope, run_id: "r", task_id: task.id, member_id: "小林", created_at: "2026-12-25T10:00:00Z",
+    source: "worktree", files: [{ key: "one", path: "账单.txt", type: "add", additions: 4, deletions: 0 }] };
+  const history = vi.fn(async () => ({ items: [run, { ...run, channel_id: "other" }, { ...run, task_id: "other" }] }));
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks/report")) return task;
+    if (path.includes("/changes")) return history();
+    return { items: [task] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} focusedTask={task.id} request={request as ApiRequest} />);
+  const trigger = await screen.findByRole("button", { name: "更多任务操作" });
+  fireEvent.click(trigger);
+  expect(history).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("menuitem", { name: "任务变更" }));
+  const list = within(screen.getByRole("region", { name: "任务变更记录" }));
+  expect(await list.findByText("账单.txt")).toBeVisible();
+  expect(list.getAllByRole("article")).toHaveLength(1);
+  expect(request.mock.calls.filter(([path]) => path.includes("/changes")).map(([path]) => path))
+    .toEqual(["/api/v1/projects/project/changes?channel_id=channel&task_id=report&limit=10"]);
+  fireEvent.click(screen.getByRole("button", { name: "返回任务活动" }));
+  expect(screen.queryByRole("region", { name: "任务变更记录" })).toBeNull();
+  expect(trigger).toHaveFocus();
 });
 
 it("交接只显示当前任务当前修订的问题，过期后不允许作答", async () => {
@@ -238,7 +264,7 @@ it("任务详情直接展示目标，更多菜单提供工作树，任务完成�
 
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "工作树", "停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "任务变更", "工作树", "停止任务"]);
   expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
   expect(discuss).toHaveBeenCalledExactlyOnceWith({ id: "t1", title: "修复导出排序" });
@@ -248,7 +274,7 @@ it("任务详情直接展示目标，更多菜单提供工作树，任务完成�
     request={request as ApiRequest} />);
   expect(await pane.findByText("已完成")).toBeVisible();
   fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
-  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树"]);
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["任务变更", "工作树"]);
 });
 
 it("任务列表支持右键与键盘上下文菜单，可引用、定位原话、查看详情并在按 Esc 时恢复焦点", async () => {

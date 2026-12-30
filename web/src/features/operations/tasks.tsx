@@ -4,6 +4,7 @@ import { StatusMark } from "./StatusMark";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
+import { ChangeHistory } from "../changes/ChangeHistory";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Disclosure } from "../../ui/Accordion";
 import { AgentTodos, type CompactTodo } from "../../ui/AgentTodos";
@@ -476,6 +477,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
+  const [history, setHistory] = useState(false);
   const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -503,6 +505,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   const question = [...decisions.values()].find(item => item.status === "open");
   const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
   const moreActions: TaskMoreActions = {
+    changes: { onSelect: () => setHistory(true) },
     worktrees: { onSelect: () => setDialog("worktrees") },
     ...(context.onDiscussTask ? {
       quote: {
@@ -519,8 +522,15 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   return <>
     <TaskOverview task={task} activity={activity} context={context} moreActions={moreActions} moreTriggerRef={moreTriggerRef}
       dependencies={<TaskDependencies task={task} context={context} write={write} />}
-      showLatest={behind && !question ? showLatest : undefined} />
-    <div className="task-body" ref={body} onScroll={onScroll}>
+      showLatest={!history && behind && !question ? showLatest : undefined} />
+    {history && <div className="task-body">
+      <Button size="sm" variant="ghost" autoFocus onClick={() => {
+        setHistory(false);
+        moreTriggerRef.current?.focus();
+      }}>{t("返回任务活动")}</Button>
+      <ChangeHistory key={context.changesAccessRevision} context={context} taskId={task.id} />
+    </div>}
+    <div className="task-body" hidden={history} ref={body} onScroll={onScroll}>
       {!done && task.handover_pending && <p role="status">{t("等待指定接手成员")}</p>}
       {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
         <div className="task-byline"><span>{t("完成时间")}</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : t("未检测")}</div>}

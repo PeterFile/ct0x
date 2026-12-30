@@ -27,6 +27,9 @@ click() {
     snapshot
     ref=$(awk -v label="$1" 'index($0, label) && match($0,/\[ref=[^]]+\]/) {print substr($0,RSTART+5,RLENGTH-6); exit}' "$evidence/current.yml")
     if [[ -n "$ref" ]]; then
+      if [[ "${2:-}" == "expand" ]] && rg -Fq "$1 [expanded]" "$evidence/current.yml"; then
+        return 0
+      fi
       browser click "$ref"
       return
     fi
@@ -39,7 +42,8 @@ click() {
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 browser resize 1440 900
-click "button \"$project\""
+click 'button "项目"'
+click "button \"$project\"" expand
 click "button \"$channel\""
 status=已完成
 click 'button "频道侧栏"'

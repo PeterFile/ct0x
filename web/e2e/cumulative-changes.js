@@ -11,6 +11,9 @@ async page => {
   await page.getByRole("region", { name: "当前子区" }).getByText("请修改文件并发布结果", { exact: true }).waitFor();
   await question.getByText("工作已恢复 是", { exact: true }).click();
   await question.getByText("继续处理吗？", { exact: true }).waitFor();
+  const changed = question.getByRole("region", { name: "变更文件，共 1 个", exact: true });
+  const toggle = changed.getByRole("button", { name: /^变更文件 1 / });
+  await toggle.click();
   const summary = question.getByRole("button", { name: /1 个文件有变更/ });
   await summary.waitFor();
   const text = await summary.innerText();
@@ -20,6 +23,7 @@ async page => {
   await page.screenshot({ path: "summary.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await toggle.press("Enter");
   await summary.press("Enter");
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByRole("region", { name: "文件差异" }).getByText("提问前的内容", { exact: true }).waitFor();
