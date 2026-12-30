@@ -1217,7 +1217,9 @@ it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息�
     view.rerender(show(closed));
     expect(screen.getByText(frame.text)).toBeVisible();
     const stream = screen.getByText(frame.text).closest("article")!;
-    const avatar = within(stream).getAllByRole("button", { name: /^查看成员 林青/ }).find(link => link.querySelector("svg"))!;
+    const avatar = within(stream).getByRole("button", { name: "查看成员 林青" });
+    expect(avatar).toHaveTextContent(/^林青 开发$/);
+    expect(avatar.querySelector("svg")).toBeVisible();
     fireEvent.click(avatar);
     const menu = screen.getByRole("menu", { name: "林青 开发" });
     fireEvent.keyDown(menu, { key: "Escape" });

@@ -347,6 +347,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
   function renderRun({ run, first, text, tools, receipt }: Segment) {
     const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? t("成员");
+    const identity = text ? <MemberName id={run.member_id} tinted>{member}</MemberName> : member;
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     const result = receipt && liveReceipt(run, receipt.reason);
     const generating = fresh && !run.closed && run.state === "running" && typeof stops.get(run.turn_id) !== "string"
@@ -357,11 +358,10 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
       <div>
         <header>
           <span className="message-heading">
-            {text && (run.closed ? <BotLink member={record} plain><Avatar id={run.member_id} size={32} /></BotLink> :
-              <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />)}
+            {text && !run.closed && <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />}
             <span className="message-author">
               <BotLink member={record} plain={!!text}>
-                {text ? <MemberName id={run.member_id} tinted>{member}</MemberName> : member}
+                {text && run.closed ? <span className="live-sender"><Avatar id={run.member_id} size={32} />{identity}</span> : identity}
               </BotLink>
               {text && administratorId === run.member_id && <AdminMark />}
               {text && generating && <small className="live-generating">{t("生成中")}</small>}

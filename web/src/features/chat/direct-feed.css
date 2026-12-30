@@ -122,7 +122,7 @@
   margin-inline-start: -4px;
   color: var(--color-muted);
 }
-.direct-step .chat-bot-link { display: inline-flex; flex: none; border-radius: 50%; }
+.direct-step .chat-bot-link { display: inline-flex; flex: none; border-radius: 50%; corner-shape: round; }
 .direct-step small { font-size: var(--text-body); }
 .direct-step .avatar-art[data-shape] { transform: scale(1.25); }
 .chat-markdown + .direct-step { margin-top: 8px; }
