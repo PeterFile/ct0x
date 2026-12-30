@@ -713,6 +713,12 @@ func restRoutes(s domain.Service) []Route {
 			in.LocalInput = localPromptRequest(q.r)
 			return s.SendDirectMessage(q.ctx, q.id("chat"), in, m)
 		})),
+		localAccountRoute(read(directChatPath+"/bot-lookups/{message}", "", func(q request) (domain.DirectLookup, error) {
+			if forwardedOrAuthorized(q.r) {
+				return domain.DirectLookup{}, domain.Forbidden
+			}
+			return s.DirectLookup(q.ctx, q.id("chat"), q.id("message"))
+		})),
 		localAccountRoute(read(directChatPath+"/team-plans/{message}", "", func(q request) (domain.DirectTeamPlan, error) {
 			return s.DirectTeamPlan(q.ctx, q.id("chat"), q.id("message"))
 		})),
