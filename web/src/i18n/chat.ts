@@ -2,6 +2,17 @@ import { translator } from "./index";
 
 export const t = translator({
   "组队": "Plan team",
+  "创建并建群": "Create Bots and group",
+  "为 {0} 个 Bot 建群": "Group {0} Bots",
+  "打开群聊": "Open group chat",
+  "群聊「{0}」": "Group chat “{0}”",
+  "群聊已归档或移除。": "The group chat was archived or removed.",
+  "向工作区公开以上职责": "Share these roles with the workspace",
+  "确认后，其他 Bot 可按这些职责分工。": "After confirmation, other Bots can use these roles to assign work.",
+  "以上职责已向工作区公开。": "These roles are shared with the workspace.",
+  "团队资料已变化，请重新核对成员。": "Team details changed. Review the members again.",
+  "建群需要同一主机上的 2 到 6 个 Bot。": "A group needs 2 to 6 Bots on the same host.",
+  "同一主机上的 2 到 6 个 Bot 可建群。仅邀请以上成员，不分配任务或新增权限。": "Groups support 2 to 6 Bots on the same host. Only the listed members join. No tasks or extra permissions are assigned.",
   "dr eggbot · 规划 Bot 团队": "dr eggbot · Plan a Bot team",
   "dr eggbot，帮我规划一组 Bot，目标是": "dr eggbot, plan a team of Bots to ",
   "正在核对组队结果，请稍候。": "Checking the team setup. Please wait.",

@@ -26,27 +26,35 @@ func projectForNewChannel(r domain.Reader, id domain.ID) (domain.Project, error)
 }
 
 func (s *Service) CreateQuickChannel(ctx context.Context, in domain.QuickChannelInput, m domain.Mutation) (domain.Channel, error) {
+	change, err := s.prepareQuickChannel(in)
+	if err != nil {
+		return domain.Channel{}, err
+	}
+	return mutate(ctx, s, "create_quick_channel", domain.LocalUser, "workspace", m, change)
+}
+
+func (s *Service) prepareQuickChannel(in domain.QuickChannelInput) (command[domain.Channel], error) {
 	in.GroupName = strings.TrimSpace(in.GroupName)
 	if in.BotGroup {
 		if in.ProjectID != "" || in.RootPath != "" {
-			return domain.Channel{}, domain.Problem{Code: domain.Invalid, Message: "群聊不能绑定项目或本地文件夹"}
+			return nil, domain.Problem{Code: domain.Invalid, Message: "群聊不能绑定项目或本地文件夹"}
 		}
 		if len(in.BotIDs) < domain.MinBotGroupMembers || len(in.BotIDs) > domain.MaxBotGroupMembers {
-			return domain.Channel{}, domain.Problem{Code: domain.Invalid, Message: "请选择 2 到 6 个 Bot 创建群聊"}
+			return nil, domain.Problem{Code: domain.Invalid, Message: "请选择 2 到 6 个 Bot 创建群聊"}
 		}
 		if !validDirectTitle(in.GroupName) {
-			return domain.Channel{}, domain.Problem{Code: domain.Invalid, Message: "请填写不超过 120 个字符的群聊名称"}
+			return nil, domain.Problem{Code: domain.Invalid, Message: "请填写不超过 120 个字符的群聊名称"}
 		}
 		if in.GroupName == "" {
 			in.GroupName = "新群聊"
 		}
 	} else if in.GroupName != "" || in.ProjectID != "" && in.RootPath != "" {
-		return domain.Channel{}, domain.Invalid
+		return nil, domain.Invalid
 	}
 	seen := make(map[domain.ID]bool, len(in.BotIDs))
 	for _, id := range in.BotIDs {
 		if id == "" || seen[id] {
-			return domain.Channel{}, domain.Problem{Code: domain.Invalid, Message: "群聊成员不能为空或重复"}
+			return nil, domain.Problem{Code: domain.Invalid, Message: "群聊成员不能为空或重复"}
 		}
 		seen[id] = true
 	}
@@ -59,11 +67,11 @@ func (s *Service) CreateQuickChannel(ctx context.Context, in domain.QuickChannel
 		var err error
 		project, err = s.prepareProject(s.defaultNode, domain.ProjectInput{Name: name, RootPath: in.RootPath})
 		if err != nil {
-			return domain.Channel{}, err
+			return nil, err
 		}
 		project.Unassigned = in.RootPath == ""
 	}
-	return mutate(ctx, s, "create_quick_channel", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+	return func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
 		if in.ProjectID == "" {
 			if err := insertProject(tx, events, &project); err != nil {
 				return domain.Channel{}, err
@@ -116,7 +124,7 @@ func (s *Service) CreateQuickChannel(ctx context.Context, in domain.QuickChannel
 			}
 		}
 		return tx.Channel(scope)
-	})
+	}, nil
 }
 
 func recordGroupChange(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, member domain.Member) error {

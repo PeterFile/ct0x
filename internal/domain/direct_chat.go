@@ -172,6 +172,7 @@ type DirectChatTransaction interface {
 	RecordDirectInput(ID, DirectInputOrigin, string) error
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error
+	LinkDirectTeamGroup(ID, Scope) error
 	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error
