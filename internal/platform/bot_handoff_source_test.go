@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/platform"
 )
 
 func TestBotHandoffReportedRequest(t *testing.T) {
@@ -95,29 +94,38 @@ func TestBotHandoffReportedLegacyApproval(t *testing.T) {
 }
 
 func TestBotHandoffReportedClaim(t *testing.T) {
-	f := newDirectFixture(t, false, nil)
-	source := f.directChat(t, f.documentBot(t, "小云"), "", "待领取")
+	release := make(chan struct{})
+	f := newDirectFixture(t, false, func(ctx context.Context, _ domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "完成"
+	})
+	f.serviceConfig.MaxActive = 1
+	f = restartDirectFixture(t, f)
+	sender := f.documentBot(t, "小云")
+	source := f.directChat(t, sender, "", "待领取")
 	recipient := f.documentBot(t, "来源")
-	if err := f.s.Close(); err != nil {
-		t.Fatal(err)
+	busy := f.directChat(t, sender, "", "先执行")
+	f.directSend(t, busy.ID, "占用运行名额")
+	if req := nextRun(t, f.p); req.SingleUse || !strings.Contains(req.Prompt, "占用运行名额") {
+		t.Fatal("未用普通私聊占用运行名额")
 	}
-	s, err := platform.New(f.serviceConfig, f.db, f.executor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	f.s = s
 	msg := localHandoff(t, f, source.ID, plainHandoffSource, "queued")
 	delivery := handoffReceiver(t, f, recipient)
+	f.directState(t, delivery.ID, domain.DirectQueued)
 	markHandoffSource(t, f, source.ID)
-	if err := s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	close(release)
+	f.directState(t, busy.ID, domain.RunSucceeded)
 	f.directState(t, delivery.ID, domain.RunNotStarted)
 	if len(f.p.runs) != 0 {
 		t.Fatal("旧转述在领取时传给了收件人")
 	}
-	f.directNotice(t, source.ID, msg.ID, attributedHandoffSource)
+	notice := f.directNotice(t, source.ID, msg.ID, attributedHandoffSource)
+	if !strings.Contains(notice.Content, "请重新发起交接") {
+		t.Fatal("未提示旧交接授权已失效")
+	}
 }
 
 func TestBotHandoffReportedReturn(t *testing.T) {
