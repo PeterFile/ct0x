@@ -211,6 +211,9 @@ func TestBotRoutineBoundChannelMember(t *testing.T) {
 	bot := f.documentBot(t, "频道校对员")
 	member := f.joinReferenceBot(t, bot)
 	owner := f.member(t, "频道负责人", domain.Permanent)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	input := domain.ScheduleInput{Title: "定时提醒", Target: scheduledDeliveryTarget(f, member.ID), Rule: domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1}}
 	if _, err := f.s.CreateSchedule(f.ctx, input, key("short-member")); !errors.Is(err, domain.Invalid) {
 		t.Fatal("绑定 Bot 的频道成员绕过了间隔限制", err)
