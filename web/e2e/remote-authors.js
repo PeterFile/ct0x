@@ -53,14 +53,22 @@ async page => {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, /团队选题.*团队群聊/).click();
-  const active = message("团队回复 2").locator(".client-author button");
+  const active = message("团队回复 3").locator(".client-author button");
   const former = message("团队回复 1").locator(".client-author button");
+  const discussion = message("团队回复 2");
   const prior = message("请研究员核对原稿");
   const after = message("请编辑接着核对");
   const membership = chat.locator(".client-group-date[data-message]");
   await former.waitFor();
   if ((await former.innerText()).trim() !== "编辑（已退出）" || (await active.innerText()).trim() !== "编辑") {
     throw Error("重入后未区分历史和当前成员身份");
+  }
+  if (await message("团队回复 1").locator(".client-group-quote").count() ||
+      (await discussion.locator(".client-author button").innerText()).trim() !== "编辑（已退出）" ||
+      !(await discussion.locator(".client-group-quote").innerText()).includes("回复 我 · 请讨论一下原稿的修改意见") ||
+      !(await after.locator(".client-group-quote").innerText()).includes("编辑（已退出） · 团队回复 1") ||
+      !(await message("团队回复 3").locator(".client-group-quote").innerText()).includes("回复 我 · 请讨论一下，请编辑接着核对")) {
+    throw Error("普通接话、讨论或直接引用的原消息错误");
   }
   if ((await button(page, "群成员").innerText()).trim() !== "3") throw Error("在群人数混入已退出身份");
   await capture("authors-desktop", former);
@@ -76,7 +84,7 @@ async page => {
   await capture("authors-mobile", after.locator(".client-group-quote button"));
   await inspect(after.locator(".client-group-quote button"), "编辑", "svg", "协作主机", "author-profile-mobile");
   await inspect(chat.locator(".client-progress button"), "编辑", "strong");
-  await button(message("团队回复 2"), "回复 编辑").click();
+  await button(message("团队回复 3"), "回复 编辑").click();
   await inspect(chat.locator(".message-composer .client-group-quote button.chat-bot-link"), "编辑", "strong");
   await button(page, "取消回复").click();
   await button(page, "选择收件人").click();
@@ -94,7 +102,7 @@ async page => {
   await page.reload();
   await button(page, /团队选题.*团队群聊/).click();
   await inspect(membership.filter({ hasText: "编辑" }).locator("button"), "编辑", "svg", "第二团队", "author-other-team");
-  if (await former.count() || await active.count() || await profile.count()) throw Error("另一团队仍有旧消息或资料");
+  if (await former.count() || await discussion.count() || await active.count() || await profile.count()) throw Error("另一团队仍有旧消息或资料");
   if (forbidden.length || opened.length !== 11) throw Error("资料打开次数或远程访问范围错误");
   return "remote-authors-e2e passed";
 }

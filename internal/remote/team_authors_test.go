@@ -10,13 +10,21 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (f groupHost) authorReply(t *testing.T, group domain.TeamGroupReceipt, path string, member domain.ID, key, content string, quote domain.ID) domain.Message {
+func (f groupHost) authorReply(t *testing.T, group domain.TeamGroupReceipt, path string, member domain.ID, key, content string, quote domain.ID, discussion bool) domain.Message {
 	t.Helper()
 	body := groupJSON(t, map[string]any{"team_host_id": f.host, "content": content, "recipient_member_ids": []domain.ID{member}, "reply_to_message_id": quote})
-	var sent domain.MessageResult
+	var sent struct {
+		Host    domain.ExecutionNodeID `json:"team_host_id"`
+		Message domain.Message         `json:"message"`
+	}
 	raw := teamCallWithKey(t, f.writer, path+"/messages", body, key, 201)
-	if json.Unmarshal([]byte(raw), &sent) != nil || sent.Message.ID == "" || sent.Message.Scope != group.Scope {
-		t.Fatal("未确认群内原消息")
+	if json.Unmarshal([]byte(raw), &sent) != nil || sent.Host != f.host || sent.Message.ID == "" || sent.Message.Scope != group.Scope ||
+		sent.Message.SenderID != domain.LocalUser || sent.Message.ReplyToMessageID != quote || len(sent.Message.RecipientMemberIDs) != 1 || sent.Message.RecipientMemberIDs[0] != member {
+		t.Fatal("未确认群内原消息、收件人或引用")
+	}
+	var replyTo domain.ID
+	if discussion {
+		replyTo = sent.Message.ID
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -26,10 +34,24 @@ func (f groupHost) authorReply(t *testing.T, group domain.TeamGroupReceipt, path
 		}
 		for _, msg := range history.Items {
 			if msg.SourceKind == domain.SourceMember && msg.Sequence > sent.Message.Sequence {
-				if msg.SenderID != member || msg.ReplyToMessageID != sent.Message.ID {
-					t.Fatal("群内回复的作者或引用错误")
+				if msg.SenderID != member || msg.Scope != group.Scope {
+					t.Fatalf("%s 群内回复的作者或范围错误", key)
 				}
-				return msg
+				if msg.ReplyToMessageID != replyTo {
+					t.Fatalf("%s 群内回复的引用错误", key)
+				}
+				runs, err := f.service.AgentRuns(t.Context(), group.Scope, member, domain.PageQuery{Limit: 5})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, run := range runs.Items {
+					if run.MemberID == member && run.State == domain.RunSucceeded && run.Trigger != nil && run.Trigger.ID == sent.Message.ID &&
+						run.Reply != nil && run.Reply.ID == msg.ID && run.Reply.SenderID == member && run.Reply.ReplyToMessageID == replyTo {
+						t.Logf("%s 发言人、投递与运行回执匹配，用户引用=%t，自动回复引用=%t", key, quote != "", msg.ReplyToMessageID != "")
+						return msg
+					}
+				}
+				t.Fatalf("%s 缺少原消息和自动回复对应的运行回执", key)
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -54,7 +76,8 @@ func (f groupHost) rejoinAuthor(t *testing.T) (domain.TeamGroupReceipt, string, 
 	if prior == "" {
 		t.Fatal("初始名单没有编辑")
 	}
-	reply := f.authorReply(t, group, path, prior, "before", "请研究员核对原稿", "")
+	reply := f.authorReply(t, group, path, prior, "before", "请研究员核对原稿", "", false)
+	f.authorReply(t, group, path, prior, "discussion", "请讨论一下原稿的修改意见", "", true)
 	if _, err := f.service.LeaveMember(t.Context(), group.Scope, prior, domain.Mutation{Key: "leave", PayloadSHA256: strings.Repeat("a", 64)}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +86,7 @@ func (f groupHost) rejoinAuthor(t *testing.T) (domain.TeamGroupReceipt, string, 
 	if json.Unmarshal([]byte(raw), &joined) != nil || joined.MemberID == "" || joined.MemberID == prior {
 		t.Fatal("重入后未建立新成员身份")
 	}
-	f.authorReply(t, group, path, joined.MemberID, "after", "请编辑接着核对，研究员可以补充", reply.ID)
+	f.authorReply(t, group, path, joined.MemberID, "after", "请讨论一下，请编辑接着核对，研究员可以补充", reply.ID, true)
 	return group, path, prior, joined.MemberID
 }
 
@@ -132,7 +155,7 @@ func TestRemoteAuthorsBrowser(t *testing.T) {
 	f.rejoinAuthor(t)
 	other.create(t, 2, "second-host")
 	runTeamBrowser(t, "remote-authors", f.writer, other.writer)
-	if f.driver.calls.Load() != 2 || other.driver.calls.Load() != 0 {
+	if f.driver.calls.Load() != 3 || other.driver.calls.Load() != 0 {
 		t.Fatal("查看团队作者不应触发新的执行")
 	}
 }
