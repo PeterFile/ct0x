@@ -11,7 +11,7 @@ export type PromotionPreview = PromotionFields & {
 } & ({ notice: string; original_message_id?: never } | { original_message_id: string; notice?: never });
 
 export function activeMemory(item: MemoryItem) {
-  return !item.revoked && !item.issue && item.origin !== "conflict" && (!item.expires_at || Date.parse(item.expires_at) > Date.now());
+  return !item.private && !item.revoked && !item.issue && item.origin !== "conflict" && (!item.expires_at || Date.parse(item.expires_at) > Date.now());
 }
 
 function sameFields(value: PromotionFields, input: PromotionFields) {

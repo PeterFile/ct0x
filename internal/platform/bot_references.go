@@ -63,6 +63,11 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 	if ref != checked.ref {
 		return nil
 	}
+	private := false
+	switch ref.Conversation.(type) {
+	case directConversation, branchConversation:
+		private = true
+	}
 	var refs []botSessionReference
 	for _, verified := range checked.versions {
 		doc, err := r.BotDocumentVersion(verified.BotDocumentKey, "")
@@ -83,7 +88,7 @@ func (checked checkedBotDocuments) references(r domain.Reader, ref botSessionRef
 			continue
 		}
 		for _, item := range memory.Items {
-			if item.Issue != "" || item.ID == "" || item.SourceRevision == "" ||
+			if item.Private && !private || item.Issue != "" || item.ID == "" || item.SourceRevision == "" ||
 				item.ExpiresAt != nil && !at.Before(*item.ExpiresAt) ||
 				item.ProjectID != "" && item.ProjectID != scope.ProjectID ||
 				item.ChannelID != "" && (item.ProjectID == "" || item.ChannelID != scope.ChannelID) {

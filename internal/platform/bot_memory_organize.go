@@ -60,6 +60,7 @@ func memorySuggestions(items []domain.MemoryItem) []domain.MemorySuggestion {
 	type key struct {
 		content          string
 		project, channel domain.ID
+		private          bool
 		expires          time.Time
 	}
 	first := make(map[key]domain.ID)
@@ -72,7 +73,7 @@ func memorySuggestions(items []domain.MemoryItem) []domain.MemorySuggestion {
 			suggestions = append(suggestions, domain.MemorySuggestion{ID: item.ID, Reason: "expired"})
 			continue
 		}
-		k := key{content: item.Content, project: item.ProjectID, channel: item.ChannelID}
+		k := key{content: item.Content, project: item.ProjectID, channel: item.ChannelID, private: item.Private}
 		if item.ExpiresAt != nil {
 			k.expires = item.ExpiresAt.UTC()
 		}

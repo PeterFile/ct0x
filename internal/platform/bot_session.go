@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
@@ -88,7 +87,7 @@ type preparedBotSession struct {
 	role        string
 	model       domain.BotModel
 	skillIDs    []domain.ID
-	references  []contextpack.BotReference
+	references  []botSessionReference
 	botRevision string
 	generation  int64
 	progress    sessionProgress
@@ -150,12 +149,8 @@ func prepareBotSession(expected botSessionRef, read func() (botSessionData, erro
 		}
 	}
 	if ref.BotID != "" {
-		var refs []botSessionReference
 		if data.references != nil {
-			refs = data.references(ref, scope)
-			for _, item := range refs {
-				result.references = append(result.references, item.BotReference)
-			}
+			result.references = data.references(ref, scope)
 		}
 		serialized, err := json.Marshal(struct {
 			Identity   botSessionRef
@@ -166,7 +161,7 @@ func prepareBotSession(expected botSessionRef, read func() (botSessionData, erro
 			Provider   domain.ProviderSelection
 			Account    string
 			References []botSessionReference `json:",omitempty"`
-		}{ref, result.role, result.model, result.skillIDs, data.route, data.status.Selection(), data.status.Connection.AccountProvider, refs})
+		}{ref, result.role, result.model, result.skillIDs, data.route, data.status.Selection(), data.status.Connection.AccountProvider, result.references})
 		if err != nil {
 			return preparedBotSession{}, err
 		}

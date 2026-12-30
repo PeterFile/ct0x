@@ -14,6 +14,8 @@ import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { directMemoryCandidate, previewDirectMemory } from "../../api/directMemory";
+import { DirectMemoryCard, type MemoryNotice } from "./DirectMemory";
 import { confirmedAnswer } from "../../api/answers";
 import type { BranchSource, DirectChat } from "../../api/types";
 import { NewDirectChat, type DirectList } from "../workspace/DirectChats";
@@ -337,6 +339,8 @@ export function Chat({
   const [copyFeedback, setCopyFeedback] = useState<{ key: string; id?: string; copied: boolean }>();
   const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
+  const [memory, setMemory] = useState<MemoryNotice>();
+  const reviewingMemory = memory && memory.chat_id === direct?.id && "original" in memory;
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [tokens, setTokens] = useState<ComposerToken[]>([]);
@@ -366,6 +370,7 @@ export function Chat({
   useLayoutEffect(() => {
     setMessageMenu(null);
     if (readOnly) setBranch(undefined);
+    if (readOnly) setMemory(undefined);
     if (filesUnavailable) setPreview(undefined);
   }, [path, subareaId, readOnly, filesUnavailable]);
   useEffect(() => {
@@ -1128,7 +1133,7 @@ export function Chat({
   }
 
   async function send(steer_turn_id?: string) {
-    if (readOnly || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
+    if (readOnly || reviewingMemory || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
       (steer_turn_id && (pending || answering))) return;
     sending.current = true;
     if (claim) editor.setSaving(true);
@@ -1167,6 +1172,17 @@ export function Chat({
         }),
       };
       if (!body.content) return;
+      if (!pending && direct && directMemoryCandidate(body)) {
+        const preview = await previewDirectMemory(direct, body);
+        if (!alive.current) return;
+        if (preview) {
+          setMemory(preview);
+          if (preview.action === "references") clearSentDraft(messagesPath, body);
+          setPicker(null);
+          return;
+        }
+      }
+      setMemory(undefined);
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) {
         setDraft(emptyDraft);
@@ -1210,7 +1226,7 @@ export function Chat({
   }, [queueTurn, draft, storeDraft]);
   const plain = !draft.references?.length && !draft.attachments?.length && !draft.quote;
   const canSteer = !readOnly && !answering && !pending && !taskReply.selected && !taskReply.blocked && plain && draft.recipients.length <= 1;
-  const canSend = !writing && !stale && !taskReply.blocked && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
+  const canSend = !writing && !reviewingMemory && !stale && !taskReply.blocked && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1494,6 +1510,19 @@ export function Chat({
       </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
+      {!readOnly && direct && memory?.chat_id === direct.id && memory.bot_id === direct.bot_id &&
+        <DirectMemoryCard key={"preview_id" in memory ? memory.preview_id : memory.action} memory={memory} chat={direct}
+          visible={visible} botRevision={branchList?.botRevision}
+          locate={id => { setMemory(undefined); timeline.locate(id); }}
+          stale={"original" in memory && (memory.original !== draft.content.trim() || !plain)}
+          dismiss={() => { setMemory(undefined); textarea.current?.focus(); }}
+          done={() => {
+            if (!("original" in memory)) return;
+            clearSentDraft(messagesPath, { content: memory.original });
+            if (!alive.current) return;
+            setMemory({ action: "saved", operation: memory.action, chat_id: direct.id, bot_id: direct.bot_id });
+            textarea.current?.focus();
+          }} />}
       {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>{t("查看已发送的子区消息")}</Button>}
       {!composerOnly && !timeline.following && !locationFailure && <Button type="button" variant="ghost" size="xs" className="message-latest" onClick={timeline.latest}>
         {t("回到最新消息")}<Icon name="down" size={16} />

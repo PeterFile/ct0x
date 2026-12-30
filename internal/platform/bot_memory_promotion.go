@@ -78,6 +78,9 @@ func (d botDocument) promotionItem(r domain.Reader, draft domain.MemoryPromotion
 		if item.ID != draft.ID {
 			continue
 		}
+		if item.Private {
+			return empty, domain.Problem{Code: domain.Forbidden, Message: "保密记忆不能提升为项目经验"}
+		}
 		if item.Issue != "" || item.Revoked {
 			break
 		}

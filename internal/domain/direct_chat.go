@@ -125,6 +125,8 @@ type DirectTurn struct {
 }
 
 type DirectChatService interface {
+	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
+	ApplyDirectMemory(context.Context, ID, DirectMemoryConfirmation, Mutation) (DirectMemoryReceipt, error)
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
@@ -140,6 +142,7 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	DirectMemoryRecord(chat, reply ID) (DirectMemoryRecord, error)
 	DirectDecision(ID) (Decision, error)
 	DirectDecisions(ID, PageQuery) (Page[Decision], error)
 	DirectProtectedPaths(ExecutionNodeID) ([]string, error)
@@ -159,6 +162,7 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error
 	RecordDirectReply(Decision, NativeReplyState) error

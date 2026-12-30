@@ -3,6 +3,7 @@ package domain
 import "time"
 
 type MemoryItem struct {
+	Private        bool          `json:"private,omitempty"`
 	Source         *MemorySource `json:"source,omitempty"`
 	Revoked        bool          `json:"revoked,omitempty"`
 	ID             ID            `json:"id"`
@@ -32,6 +33,7 @@ type MemorySuggestion struct {
 }
 
 type MemoryAction struct {
+	Private       *bool              `json:"private,omitempty"`
 	ScheduleRunID ID                 `json:"-"`
 	Selections    []MemorySuggestion `json:"selections,omitempty"`
 	CandidateID   ID                 `json:"candidate_id,omitempty"`
