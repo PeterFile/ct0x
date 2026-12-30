@@ -357,7 +357,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
       <div>
         <header>
           <span className="message-heading">
-            {text && (run.closed ? <Avatar id={run.member_id} size={32} /> :
+            {text && (run.closed ? <BotLink member={record} plain><Avatar id={run.member_id} size={32} /></BotLink> :
               <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />)}
             <span className="message-author">
               <BotLink member={record} plain={!!text}>

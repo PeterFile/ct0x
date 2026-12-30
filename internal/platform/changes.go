@@ -74,6 +74,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job *run, seal dom
 		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-2*time.Second))
 		defer cancel()
 	}
+	before := len(job.artifacts.versions)
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
 		actual := worktreeSealFromPreview(job.treeID, preview, state.volume)
 		if seal.Revision != "" && actual != seal {
@@ -94,11 +95,13 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job *run, seal dom
 		if err != nil {
 			return err
 		}
+		job.artifacts.worktree(*job, diff, files)
 		result = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.turn.MemberID,
 			Source: "worktree", Revision: seal.Revision, Files: files, Partial: partial}
 		return nil
 	})
 	if err != nil {
+		job.artifacts.versions = job.artifacts.versions[:before]
 		slog.Warn("工作树终态差异不可用", "attempt_id", job.attempt.ID, "error", err)
 		if job.repository.ID != "" {
 			return domain.WorktreeSeal{}, domain.RunChanges{}

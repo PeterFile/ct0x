@@ -3,7 +3,7 @@ import type { BotConversation, Member } from "../../api/types";
 import { Avatar, MemberName, Portrait, resolveAppearance, storedAppearance, useIdentity } from "../../Avatar";
 import { t } from "../../i18n/chat";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
-import { botNameMatcher, botTextParts } from "./mentions";
+import { botNameMatcher, botTextParts, recipientNames } from "./mentions";
 import "./bot-link.css";
 
 function directory(bots: BotConversation[], members: Member[]) {
@@ -18,7 +18,7 @@ function directory(bots: BotConversation[], members: Member[]) {
   for (const member of members) {
     add(member.name, (member.bot_id && byID.get(member.bot_id)) || member);
   }
-  return { byID, byMember, byName, names: JSON.stringify([...byName.keys()]) };
+  return { byID, byMember, byName, recipients: recipientNames(members), names: JSON.stringify([...byName.keys()]) };
 }
 
 const Directory = createContext<(ReturnType<typeof directory> & { onOpen: (id: string) => void }) | null>(null);
@@ -59,9 +59,14 @@ export function BotLink({ plain, children, ...target }: LinkProps & Target) {
   const bot = "channel_id" in entry ? entry.bot_id && index?.byID.get(entry.bot_id) : entry;
   if (!bot || !index) return "channel_id" in entry
     ? <ChannelLink member={entry} plain={plain}>{children}</ChannelLink> : <>{children}</>;
+  const member = "channel_id" in entry ? index.recipients.get(entry.id) : undefined;
+  const visible = typeof children === "string" ? children.replace(/^@/, "") : member?.recipient;
+  const identity = member?.shared && member.name === bot.name && visible === member.recipient
+    ? member.recipient : index.byName.get(bot.name) ? bot.name : bot.name + " " + entry.id;
+  const label = visible && visible !== bot.name && visible !== identity ? t("{0}（{1}）", visible, identity) : identity;
   const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
   return <button type="button" className={plain ? "chat-bot-link" : "chat-bot-link chat-bot-name"}
-    aria-label={t("查看 Bot {0}", bot.name)} onClick={() => index.onOpen(bot.id)}>
+    aria-label={t("查看 Bot {0}", label)} onClick={() => index.onOpen(bot.id)}>
     {plain ? children : <>
       <Portrait appearance={appearance} size={24} seed={bot.id} />
       <strong data-member-tint={appearance.tint.id}>{children}</strong>

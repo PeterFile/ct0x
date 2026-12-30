@@ -686,6 +686,29 @@ it("已处理的补充不显示停止警告，未接收的投递停止仍有警�
   expect(stopped).toHaveAttribute("data-queue", "suppressed");
 });
 
+it("排队状态和投递记录按同名收件人的 ID 链接，状态文案不匹配 Bot", async () => {
+  const open = vi.fn();
+  const avatar = { shape: "star", tint: "blue" };
+  const bots = ["one", "two"].map(id => ({ id, name: "林青", avatar }));
+  const members = bots.map(bot => ({ ...member, id: "member-" + bot.id, bot_id: bot.id, role: "复核" }));
+  const ids = [members[1].id, members[0].id];
+  const queued: Message = { ...message, source_kind: "local_user_chat", sender_id: "user", content: "请林青核对",
+    route: { status: "resolved", recipient_member_ids: ids, queue_state: "queued",
+      delivery_outcomes: ids.map(recipient_member_id => ({ recipient_member_id, status: "queued" })) } };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(queued)));
+  render(<BotLinks bots={[...bots, { id: "state", name: "排队中", avatar }]} members={members} onOpen={open}>{chat(members)}</BotLinks>);
+  const status = await screen.findByLabelText("消息路由状态");
+  expect(status).toHaveTextContent("林青 复核 member-two、林青 复核 member-one 排队中");
+  expect(within(status).queryByRole("button", { name: "查看 Bot 排队中" })).toBeNull();
+  for (const id of ids) {
+    const links = within(status).getAllByRole("button", { name: "查看 Bot 林青 复核 " + id });
+    expect(links).toHaveLength(2);
+    for (const link of links) fireEvent.click(link);
+  }
+  expect(open.mock.calls).toEqual([["two"], ["two"], ["one"], ["one"]]);
+  expect(screen.getByRole("article").querySelector(".chat-markdown button")).toBeNull();
+});
+
 it("单独提及负责人时只显示有效回执，其他收件人的停止和失败仍可见", async () => {
   const stopped = { recipient_member_id: "a", status: "suppressed" as const, reason: "投递已停止，成员未继续处理此消息" };
   const route: Message["route"] = { status: "resolved", work_input_state: "processed", queue_state: "suppressed" };
@@ -985,7 +1008,7 @@ it.each(["加入了群聊", "退出了群聊"])("同名 Bot %s时从通知打开
   render(<BotLinks bots={bots} members={members} onOpen={open}>{chat(members)}</BotLinks>);
   const row = await screen.findByRole("article");
   expect(row).toHaveTextContent(action);
-  const button = within(row).getByRole("button", { name: "查看 Bot 林青" });
+  const button = within(row).getByRole("button", { name: "查看 Bot 林青 member-two" });
   expect(button.querySelector("svg")).not.toBeNull();
   fireEvent.click(button);
   expect(open).toHaveBeenCalledExactlyOnceWith("two");
@@ -1001,8 +1024,25 @@ it("成员改名后，入群通知保留原文且仍打开原来的 Bot", async 
   render(<BotLinks bots={bots} members={members} onOpen={open}>{chat(members)}</BotLinks>);
   const row = await screen.findByRole("article");
   expect(row).toHaveTextContent(notice.content);
-  fireEvent.click(within(row).getByRole("button", { name: "查看 Bot 小云" }));
+  fireEvent.click(within(row).getByRole("button", { name: "查看 Bot 小圆（小云）" }));
   expect(open).toHaveBeenCalledExactlyOnceWith("original");
+});
+
+it("临时成员与创建者改名后，历史通知保留旧名并按两个原始 ID 打开", async () => {
+  const open = vi.fn();
+  const avatar = { shape: "star", tint: "blue" };
+  const bots = ["新主管", "新审核", "旧主管", "旧审核"].map((name, i) => ({ id: String(i), name, avatar }));
+  const members = bots.slice(0, 2).map(bot => ({ ...member, name: bot.name, id: "m" + bot.id, bot_id: bot.id,
+    creator_id: bot.id === "1" ? "m0" : undefined, role: "核对资料" }));
+  const notice: Message = { ...message, source_kind: "platform", sender_id: "m1",
+    content: "旧主管创建了临时成员「旧审核」（角色：核对资料），已加入频道" };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(notice)));
+  render(<BotLinks bots={bots} members={members} onOpen={open}>{chat(members)}</BotLinks>);
+  const row = await screen.findByRole("article");
+  expect(row.querySelector(".member-notice-text")).toHaveTextContent("旧主管创建了临时成员「旧审核」，已加入频道");
+  fireEvent.click(within(row).getByRole("button", { name: "查看 Bot 旧主管（新主管）" }));
+  fireEvent.click(within(row).getByRole("button", { name: "查看 Bot 旧审核（新审核）" }));
+  expect(open.mock.calls).toEqual([["0"], ["1"]]);
 });
 
 it("增员系统消息省略角色详情，不吞掉历史附言，不把子区成员写成加入频道", async () => {
@@ -1176,6 +1216,12 @@ it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息�
   if (order === "先终态") {
     view.rerender(show(closed));
     expect(screen.getByText(frame.text)).toBeVisible();
+    const stream = screen.getByText(frame.text).closest("article")!;
+    const avatar = within(stream).getAllByRole("button", { name: /^查看成员 林青/ }).find(link => link.querySelector("svg"))!;
+    fireEvent.click(avatar);
+    const menu = screen.getByRole("menu", { name: "林青 开发" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(avatar).toHaveFocus();
     expect(screen.queryByRole("group", { name: "工具进度" })).toBeNull();
     expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
     view.rerender(show(closed, 1));

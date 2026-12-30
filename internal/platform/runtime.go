@@ -30,11 +30,14 @@ type run struct {
 	node             *executionNode
 	sources          []domain.ProjectRoot
 	worktreeEligible bool
+	useVolume        bool
 	worktreeRun
 	repositories   []worktreeRun
 	pausedWorktree domain.ID
 	nativeBefore   *workspacefs.NativeSamples
 	projectBefore  *workspacefs.ProjectSnapshot
+	taskBefore     *workspacefs.ProjectSnapshot
+	artifacts      *artifactCapture
 	gitCommon      *gitDirectory
 	view           projectRunView
 	liveChanges    *liveWorkspaceChanges
@@ -52,6 +55,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	if err := s.initializeExecutionNodes(ctx); err != nil {
 		return err
+	}
+	if err := s.registerBundledSkills(ctx); err != nil {
+		slog.Warn("加载内置技能失败", "error", err)
 	}
 	if err := s.recoverDirect(ctx); err != nil {
 		return err
@@ -861,13 +867,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	err := job.budgetError
-	var useVolume bool
 	if err == nil && len(job.repositories) > 0 {
 		err = s.prepareRepositoryWorktrees(ctx, &job)
 		defer job.closeRepositoryWorktrees()
 	} else if err == nil && (job.wakeup.UseWorktree || job.worktreeEligible) {
-		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
-		job.attempt.Worktree, err = s.prepareWorktree(ctx, &job, useVolume)
+		job.useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
+		job.attempt.Worktree, err = s.prepareWorktree(ctx, &job, job.useVolume)
 		if job.continuation != nil {
 			defer job.continuation.Close()
 		}
@@ -895,7 +900,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		privateRoot = job.attempt.Worktree.Path
 	}
 	if err == nil {
-		if job.attempt.Worktree != nil && useVolume {
+		if job.attempt.Worktree != nil && job.useVolume {
 			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
 		} else if supportsNativeScope(job.node.Transport, job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
@@ -927,7 +932,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			err = os.MkdirAll(plan.request.CWD, 0700)
 		}
 	}
-	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && plan.request.CWD == s.projectWorkDir(job.project) {
 		err = s.observeManagedProject(ctx, &job, plan.request.CWD)
 	}
 	if err == nil && plan.request.NativeScope == nil {
@@ -977,6 +982,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 				s.events.ClearWorkspaceChanges(job.project.ID)
 			}
 		}
+		job.taskBefore = s.observeTaskArtifacts(ctx, job, plan.request.TaskArtifacts)
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil {
@@ -1016,18 +1022,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 			receipt.Reason = "执行未完成，查看运行状态或对账"
 		}
 	}
-	finalizeTimeout := 10 * time.Second
-	if useVolume {
-		finalizeTimeout = 2*time.Minute + 90*time.Second
-	} else if (plan.request.NativeScope != nil || job.view.mode == independentView) && receipt.State == domain.RunSucceeded {
-		finalizeTimeout += 90 * time.Second
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
-	defer cancel()
 	if !consistentWriteEvidence(receipt) {
 		receipt.WriteEvidence = ""
 	}
-	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
+	if err := s.finishRun(context.WithoutCancel(ctx), job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
 		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账", WriteEvidence: receipt.WriteEvidence}
 		freezeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -1541,12 +1539,31 @@ func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, se
 	return tx.SaveSession(session)
 }
 
-func (s *Service) finishRun(ctx context.Context, job run, receipt domain.ExecutionReceipt, plan preparedRun) error {
+func (s *Service) finishRun(parent context.Context, job run, receipt domain.ExecutionReceipt, plan preparedRun) error {
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
 	var seal domain.WorktreeSeal
 	var changes domain.RunChanges
 	var authorTree domain.NativeVerificationTree
+	job.artifacts = &artifactCapture{service: s, turn: job.turn, remaining: 1 << 30}
+	completed := receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State)
+	local := job.projectBefore != nil || job.taskBefore != nil && job.attempt.Worktree == nil && plan.request.NativeScope == nil
+	if completed && local {
+		changes = job.artifacts.captureLocal(parent, job)
+	}
+	finalizeTimeout := 10 * time.Second
+	if job.useVolume {
+		finalizeTimeout = 2*time.Minute + 90*time.Second
+	} else if (plan.request.NativeScope != nil || job.view.mode == independentView) && receipt.State == domain.RunSucceeded {
+		finalizeTimeout += 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(parent, finalizeTimeout)
+	defer cancel()
+
+	deadline, _ := ctx.Deadline()
+	var stopArtifacts context.CancelFunc
+	job.artifacts.ctx, stopArtifacts = context.WithDeadline(ctx, deadline.Add(-2*time.Second))
+	defer stopArtifacts()
 	volume, err := s.completeVolumeWorktree(ctx, job, receipt)
 	if err != nil {
 		return err
@@ -1575,6 +1592,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
+	treeFailed := receipt.State == domain.RunFailed || receipt.State == domain.RunAborted
 	if len(job.repositories) > 0 && (receipt.State == domain.RunSucceeded || interruptedTree) {
 		if !repositoryReceipt(&receipt) {
 			receipt.State, receipt.Reason, receipt.Text = domain.RunFailed, "未收到选仓任务的系统沙箱执行回执，已保留工作树", ""
@@ -1607,18 +1625,23 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			seal, changes = s.captureWorktreeChanges(ctx, &job, seal, volume)
 		}
 	}
+	if job.attempt.Worktree != nil && !interruptedTree && treeFailed && (workerDrained || volume.sealed) {
+		if len(job.repositories) == 0 {
+			isolated := job
+			s.captureWorktreeChanges(ctx, &isolated, volume.seal, volume)
+		} else if repositoryReceipt(&receipt) {
+			isolated := job
+			isolated.repositories = append([]worktreeRun(nil), job.repositories...)
+			s.captureRepositoryChanges(ctx, isolated)
+		}
+	}
 	var observedScope *domain.NativeExecutionScope
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		observedScope = plan.request.NativeScope
 		changes = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
-	if job.projectBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
-		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting)
-		if err != nil {
-			slog.Warn("未能核对项目运行后的文件变化", "turn_id", job.turn.ID)
-		} else {
-			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
-		}
+	if completed && !local && job.taskBefore != nil {
+		job.artifacts.captureTask(job)
 	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
@@ -1628,8 +1651,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 	}
 	var edits projectEdits
-	if receipt.State == domain.RunSucceeded && job.view.mode == independentView && job.view.files != nil {
+	if receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) && job.view.mode == independentView && job.view.files != nil {
 		edits.files, edits.partial, edits.scanErr = job.view.files.Changes(ctx, job.preexisting)
+		if receipt.State != domain.RunSucceeded {
+			job.artifacts.files(job, nil, job.view.files.Artifacts(edits.files, true), "conflict", "conflict")
+		}
 	}
 	var end *time.Time
 	if scheduler.ProvenTerminal(receipt.State) {
@@ -1668,6 +1694,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				receipt.Text = discussionBody(receipt.Text)
 			}
 		}
+		var feedbackReports map[domain.ID]artifactReport
+		var acknowledged []domain.ID
+		receipt.Text, feedbackReports, acknowledged = parseArtifactReport(receipt.Text, plan.feedbackKey)
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
 		if receipt.Provider != nil && receipt.Provider.Trust == domain.OSKernelSandbox {
 			evidence := *receipt.Provider
@@ -1809,6 +1838,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 		}
+		if err := confirmFeedbackReceipt(tx, events, t, plan, feedbackReports, acknowledged); err != nil {
+			return err
+		}
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
@@ -1833,20 +1865,26 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(changes.Files) > 0 && (observedScope == nil || nativeChangesAuthorized(tx, job, *observedScope)) {
+			authorized := observedScope == nil || nativeChangesAuthorized(tx, job, *observedScope)
+			if len(changes.Files) > 0 && authorized {
 				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
 				if err := tx.InsertRunChanges(changes); err != nil {
 					return err
 				}
 			}
+			if authorized && len(job.artifacts.versions) > 0 && job.mayRecordArtifacts(tx, t) {
+				if err := tx.InsertArtifactVersions(t, job.artifacts.versions); err != nil {
+					return err
+				}
+			}
 			for _, tree := range job.repositories {
-				if err := saveWorktreeResult(tx, t, tree, tree.seal); err != nil {
+				if err := saveWorktreeResult(tx, t, job.project, tree, tree.seal); err != nil {
 					return err
 				}
 			}
 			if receipt.State == domain.RunSucceeded || interruptedTree {
 				if job.attempt.Worktree != nil && len(job.repositories) == 0 {
-					if err := saveWorktreeResult(tx, t, job.worktreeRun, seal); err != nil {
+					if err := saveWorktreeResult(tx, t, job.project, job.worktreeRun, seal); err != nil {
 						return err
 					}
 				}
@@ -1869,6 +1907,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if err := settleDelegationBatches(tx, events, t, job.wakeup, t.State); err != nil {
 					return err
 				}
+			}
+			if err := finishArtifactFeedback(tx, t, plan, feedbackReports); err != nil {
+				return err
 			}
 			if err := tx.ReleaseClaims(t.ID); err != nil {
 				return err

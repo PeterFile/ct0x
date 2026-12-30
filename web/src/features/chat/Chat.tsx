@@ -1,5 +1,6 @@
 import { byLocale, getLocale, useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
+import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
 import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -199,44 +200,26 @@ function questionMarks(list: HTMLElement, messages: Message[], locate: (id: stri
 function MemberNoticeText({ content, created, creator }: {
   content: string; created?: Member; creator?: Member;
 }) {
-  const prefix = "创建了临时成员「";
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  const memberName = (member: Member, text: string, key: string) =>
-    <BotLink key={key} member={member}>{text}</BotLink>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}{created ? memberName(created, administrator[1], "created") : administrator[1]}{t("」已加入频道")}
+    {t("新建的管理员「")}<BotLink member={created}>{administrator[1]}</BotLink>{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
   for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
     if (content.length <= event.length || !content.endsWith(event)) continue;
     const name = content.slice(0, -event.length);
-    return <>{created ? memberName(created, name, "created") : name}{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
+    return <><BotLink member={created}>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
   }
-  if (creator?.name && content.startsWith(creator.name + prefix)) {
-    parts.push(memberName(creator, creator.name, "creator"));
-    cursor = creator.name.length;
-  }
-  if (created?.name) {
-    const marker = `${prefix}${created.name}」`;
-    const markerIdx = content.indexOf(marker, cursor);
-    if (markerIdx >= 0) {
-      const nameStart = markerIdx + prefix.length;
-      parts.push(content.slice(cursor, markerIdx) + t(prefix), memberName(created, created.name, "created"));
-      cursor = nameStart + created.name.length;
-    }
-  }
-  if (cursor === 0) return <BotText text={content} />;
-  const suffix = content.slice(cursor);
-  const role = created?.role && `」（角色：${created.role}）`;
+  const temporary = content.match(/^(.+?)创建了临时成员「(.+?)」(.*)$/su);
+  if (!temporary) return <BotText text={content} />;
+  const [, author, name, suffix] = temporary;
   const joined = "，已加入频道";
-  if (role && created.role && (suffix === role || suffix === role + joined)) {
-    return <>{parts}{t("」")}{suffix === role + joined && t(joined)}</>;
-  }
-  if (suffix === "」" || suffix === "」" + joined) return <>{parts}{t("」")}{suffix.length > 1 && t(joined)}</>;
-  if (cursor < content.length) parts.push(suffix);
-  return <>{parts}</>;
+  const details = suffix.endsWith(joined) ? suffix.slice(0, -joined.length) : suffix;
+  const role = created?.role && `（角色：${created.role}）`;
+  return <>
+    <BotLink member={creator}>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created}>{name}</BotLink>{t("」")}
+    {details && details !== role ? suffix : suffix.endsWith(joined) && t(joined)}
+  </>;
 }
 
 export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "selectionEnd" | "selectionDirection" | "scrollTop">;
@@ -312,6 +295,8 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
+  const openArtifacts = useOpenArtifacts();
+  const fileMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileMenuScope = `${path}\0${subareaId ?? ""}`;
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [prevFileMenuScope, setPrevFileMenuScope] = useState(fileMenuScope);
@@ -1700,7 +1685,7 @@ export function Chat({
                     menuLabel={t("文件操作")}
                     open={fileMenuOpen}
                     onOpenChange={setFileMenuOpen}
-                    trigger={<Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件或引用文件、任务")} data-tip={t("附件")}>
+                    trigger={<Button ref={fileMenuTrigger} type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件或引用文件、任务")} data-tip={t("附件")}>
                       <Icon name="plus" size={18} />
                     </Button>}
                     groups={[{
@@ -1722,6 +1707,15 @@ export function Chat({
                           describedBy: referencesFull ? referenceLimitId : undefined,
                           onSelect: () => setReferenceOpen(true),
                         },
+                        ...openArtifacts && changes?.channel_id ? [{
+                          id: "artifacts",
+                          label: subareaId ? t("任务产物") : t("频道产物"),
+                          icon: <Icon name="folder" size={15} />,
+                          opensDialog: true,
+                          onSelect: () => openArtifacts({
+                            project_id: changes.project_id, channel_id: changes.channel_id, task_id: subareaId,
+                          }, fileMenuTrigger.current),
+                        }] : [],
                       ],
                     }]}
                     footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label={t("引用上限")}>{t("文件和任务合计最多 {0} 项，请先移除一个来源。", maxReferences)}</small> : undefined}
@@ -1819,7 +1813,10 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const route = message.route;
   if (!route) return null;
 
-  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || t("成员")).join(t("、"));
+  const names = route.recipient_member_ids?.length ? <>{route.recipient_member_ids.map((id, index) =>
+    <Fragment key={id}>
+      {index > 0 && t("、")}<BotLink memberId={id}>{memberNames.get(id)?.recipient || t("成员")}</BotLink>
+    </Fragment>)}</> : undefined;
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const { outcomes, queue } = routeDelivery(route);
@@ -1831,7 +1828,7 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
     {(text || showOutcomes) && <div className="message-route" aria-label={t("消息路由状态")} data-status={route.status} data-queue={queue}>
-      {text && <span><BotText text={text} /></span>}
+      {text && <span>{text}</span>}
       {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
       {explanation && <Disclosure key={explanation} variant="plain" label={t("安排详情")}><p>{explanation}</p></Disclosure>}
     </div>}

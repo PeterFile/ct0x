@@ -506,6 +506,34 @@ it("列表刷新故障保留当前会话和草稿，来自错误私聊的历史�
   expect(screen.getByText("采访已确认")).toBeVisible();
 });
 
+it("频道切私聊后不沿用成员别名，继承和删除项目的消息不打开当前 Bot", async () => {
+  const chats = [chat(a, "个人")];
+  const { feeds, fetcher } = setup(chats, true);
+  const local = { id: "alias", name: "频道校对", bot_id: bot.id, project_id: project.id, channel_id: "c", status: "active" };
+  const content = "频道校对请林青确认";
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path.endsWith("/members")) return Promise.resolve(page([local]));
+    if (path.endsWith("/channels/c/messages")) return Promise.resolve(page([
+      { ...message(a, content), direct_chat_id: undefined, project_id: project.id, channel_id: "c", sender_id: local.id },
+    ]));
+    return fetcher(url, init);
+  });
+  feeds.set(a, [{ ...message(a, content), inherited_author: "频道校对" }, message(a, content, 2)]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "日常" }));
+  const links = () => Array.from(document.querySelectorAll(".message-history .chat-markdown button"), node => node.textContent);
+  await waitFor(() => expect(links()).toEqual(["频道校对", "林青"]));
+  fireEvent.click(button("私聊 个人"));
+  await waitFor(() => expect(links()).toEqual(["林青"]));
+  expect(document.querySelector("[data-message=m1] .chat-bot-link")).toBeNull();
+  chats[0] = { ...chats[0], read_only: true, project_name: project.name };
+  act(() => Events.projectChanged());
+  await screen.findByText(/关联项目已永久删除/);
+  expect(links()).toEqual([]);
+  expect(document.querySelector(".message-history .chat-bot-link")).toBeNull();
+});
+
 it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次返回恢复原频道", async () => {
   setup([chat(a, "个人")], true);
   render(<App />);

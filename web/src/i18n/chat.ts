@@ -1,7 +1,10 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "任务产物": "Task artifacts",
+  "频道产物": "Channel artifacts",
   "频道成员": "Channel member",
+  "{0}（{1}）": "{0} ({1})",
   "查看 Bot {0}": "View Bot {0}",
   "查看成员 {0}": "View member {0}",
   " 加入了群聊": " joined the group",

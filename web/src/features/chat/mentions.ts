@@ -23,11 +23,30 @@ export function recipientNames(members: Member[]): RecipientNames {
   }));
 }
 
+function protectedWords(text: string) {
+  const ranges: { start: number; end: number }[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/[^\s，。！？；：、（）「」『』【】《》“”‘’,;!?()[\]{}"']+/gu)) {
+    if (match.index < end) continue;
+    const path = /[\\/]/.test(match[0]);
+    if (!path && !/[\w.-]@|[\p{L}\d]\.[\p{L}\d]/u.test(match[0])) continue;
+    end = match.index + match[0].length;
+    while (path && end < text.length && !/[\s，。！？；：、（）「」『』【】《》“”‘’"']/u.test(text[end])) end++;
+    ranges.push({ start: match.index, end });
+  }
+  let range = 0;
+  return (start: number, stop: number) => {
+    while (range < ranges.length && ranges[range].end <= start) range++;
+    return range < ranges.length && ranges[range].start < stop;
+  };
+}
+
 export function highlightMentions(ids: readonly string[], names: RecipientNames) {
   return () => (tree: Root) => {
     const remaining = new Set(ids);
     function split(text: string): ElementContent[] {
       const children: ElementContent[] = [];
+      const protectedText = protectedWords(text);
       let cursor = 0;
       for (const match of text.matchAll(/(?:^|[\s\p{P}])@/gu)) {
         const start = match.index + match[0].length - 1;
@@ -40,9 +59,11 @@ export function highlightMentions(ids: readonly string[], names: RecipientNames)
             ![...names.values()].some(other => other.name.length > entry.name.length && tail.startsWith(other.name));
         });
         if (!id) continue;
+        const stop = start + 1 + names.get(id)!.name.length;
+        if (protectedText(start, stop)) continue;
         remaining.delete(id);
         if (start > cursor) children.push({ type: "text", value: text.slice(cursor, start) });
-        cursor = start + 1 + names.get(id)!.name.length;
+        cursor = stop;
         children.push({
           type: "element",
           tagName: "mark",
@@ -168,9 +189,7 @@ export function botNameMatcher(names: Iterable<string>): NameMatch | undefined {
 
 export function botTextParts(text: string, matchName: NameMatch) {
   const parts: { text: string; name?: string }[] = [];
-  const protectedRanges = [...text.matchAll(/[^\s，。！？；：、（）「」『』【】《》“”‘’,;!?()[\]{}"']+/gu)]
-    .filter(([word]) => /[\\/]|[\w.-]@|[\p{L}\d]\.[\p{L}\d]/u.test(word));
-  let range = 0;
+  const protectedText = protectedWords(text);
   let cursor = 0;
   for (let offset = 0; offset < text.length; offset++) {
     const name = matchName(text, offset);
@@ -178,8 +197,7 @@ export function botTextParts(text: string, matchName: NameMatch) {
     const start = offset > cursor && text[offset - 1] === "@" ? offset - 1 : offset;
     const stop = offset + name.length;
     offset = stop - 1;
-    while (range < protectedRanges.length && protectedRanges[range].index + protectedRanges[range][0].length <= start) range++;
-    if (range < protectedRanges.length && protectedRanges[range].index < stop) continue;
+    if (protectedText(start, stop)) continue;
     if ((asciiWordChar.test(name[0]) && start && asciiWordChar.test(text[start - 1])) ||
       (asciiWordChar.test(name.at(-1)!) && stop < text.length && asciiWordChar.test(text[stop]))) continue;
     if (start > cursor) parts.push({ text: text.slice(cursor, start) });

@@ -42,6 +42,22 @@ it("文件路径、链接、代码、邮件地址、较长的英文单词和冻�
   expect(screen.getByRole("link", { name: "小圆" })).toHaveAttribute("href", "https://example.org/Talos");
 });
 
+it("收件人出现在路径和链接里时保留原文，只链接正文中的独立提及", () => {
+  const content = [
+    "/workspace/@小圆.txt [@小圆](https://example.org) git://host/@小圆?query=小圆",
+    "/workspace/归档(@小圆).md 请看git://host/old/(@小圆)/ref git://host/find?names=小云,小圆 git://host/find?names=小云;owner=小圆",
+    "file:///Users/trial/归档(小圆).md file:///Users/trial/doc[小圆].md 和 @小圆",
+  ].join(" ");
+  const { container } = render(<BotLinks bots={[bot]} members={[member]} onOpen={vi.fn()}>
+    <MessageContent path="/chat" content={content} recipients={[member.id]} names={recipientNames([member])}
+      members={new Map([[member.id, member]])} />
+  </BotLinks>);
+  const link = screen.getByRole("button", { name: "查看 Bot 小圆" });
+  expect(link.closest("mark")).not.toBeNull();
+  expect(container.querySelector("p")?.lastElementChild).toBe(link.closest("mark"));
+  expect(screen.getByRole("link", { name: "@小圆" }).querySelector("button")).toBeNull();
+});
+
 it("同名正文不推测身份，已指定的成员使用绑定 ID，收件人信息保持原样", () => {
   const onOpen = vi.fn();
   const bots = [bot, { ...bot, id: "b2" }, { ...bot, id: "b3", name: "小" }];
@@ -50,7 +66,7 @@ it("同名正文不推测身份，已指定的成员使用绑定 ID，收件人�
     <MessageContent path="/chat" content="请小圆核对" recipients={["m2"]} names={recipientNames(members)}
       members={new Map(members.map(item => [item.id, item]))} />
   </BotLinks>);
-  const link = screen.getByRole("button", { name: "查看 Bot 小圆" });
+  const link = screen.getByRole("button", { name: "查看 Bot 小圆 整理" });
   expect(link).toHaveTextContent("@小圆 整理");
   expect(container.querySelector("p")?.querySelector("button")).toBeNull();
   fireEvent.click(link);
@@ -94,9 +110,10 @@ it("同一角色在频道和工作区的名称均可定位，退出后保留历�
   render(<BotLinks bots={[bot]} members={[local, guest]} onOpen={open}>
     <MessageContent path="/chat" content="请小圆以审稿人身份向校对确认。" />
   </BotLinks>);
-  const links = screen.getAllByRole("button", { name: "查看 Bot 小圆" });
-  expect(links.map(link => link.textContent)).toEqual(["小圆", "审稿人"]);
-  fireEvent.click(links[1]);
+  expect(screen.getByRole("button", { name: "查看 Bot 小圆" })).toHaveTextContent("小圆");
+  const alias = screen.getByRole("button", { name: "查看 Bot 审稿人（小圆）" });
+  expect(alias).toHaveTextContent("审稿人");
+  fireEvent.click(alias);
   expect(open).toHaveBeenCalledExactlyOnceWith(bot.id);
   fireEvent.click(screen.getByRole("button", { name: "查看成员 校对" }));
   expect(screen.getByRole("menu", { name: "校对" })).toHaveTextContent("已退出");

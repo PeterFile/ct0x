@@ -24,7 +24,7 @@ func TestBotLinksBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := f.directChat(t, owner, "", "资料整理")
-	f.directSend(t, chat.ID, "小云，能找到记忆管理员吗？")
+	f.directSend(t, chat.ID, "小云，频道管理员能找到记忆管理员吗？")
 	f.directState(t, chat.ID, domain.RunSucceeded)
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)

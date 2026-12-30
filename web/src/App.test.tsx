@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { restoreLocale } from "./i18n";
 import type { BotConversation, Decision, Member, Message, RunTarget } from "./api/types";
 import { DecisionCard } from "./features/inbox/Inbox";
 import { stubDialogMethods } from "./test/dialog";
@@ -3411,4 +3412,72 @@ it.each(["page=profiles", "page=bots&tab=profiles"])("预设模板链接 %s 打�
   fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
   fireEvent.click(screen.getByRole("button", { name: "Bot" }));
   expect(screen.getByRole("button", { name: "新建 Bot" })).toBeVisible();
+});
+
+it("通用设置可通过双语搜索找到，切换界面语言时保留聊天草稿和原文", async () => {
+  const { writes } = setup();
+  const view = render(<App />);
+  const composer = await openChannel();
+  await screen.findByText(message.content);
+  fireEvent.change(composer, { target: { value: "项目 Settings {0}" } });
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  const search = screen.getByRole("searchbox", { name: "查找设置项" });
+  fireEvent.change(search, { target: { value: "Language" } });
+  expect(screen.getByRole("button", { name: "通用设置" })).toBeVisible();
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(location.hash).toContain("page=general");
+  const group = screen.getByRole("group", { name: "界面语言" });
+  expect(within(group).getByRole("button", { name: "简体中文", pressed: true })).toBeVisible();
+  const english = within(group).getByRole("button", { name: "English" });
+  try {
+    english.focus();
+    fireEvent.click(english);
+    expect(english).toHaveFocus();
+    expect(group).toHaveAccessibleName("Interface language");
+    expect(english).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.lang).toBe("en-US");
+    expect(document.title).toBe("ct0x / Workspace");
+    expect(localStorage.getItem("aw:v1:locale")).toBe('"en-US"');
+    expect(screen.getByRole("heading", { name: "General" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+    expect(search).toHaveAccessibleName("Search settings");
+    fireEvent.change(search, { target: { value: "语言" } });
+    expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Back to workspace" }));
+    expect(composer).toBeVisible();
+    expect(composer).toHaveValue("项目 Settings {0}");
+    expect(screen.getByText(message.content)).toBeVisible();
+    expect(writes.filter(write => write.path.endsWith("/messages"))).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Workspace settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "简体中文" }));
+    expect(screen.getByRole("heading", { name: "通用设置" })).toBeVisible();
+    expect(document.documentElement.lang).toBe("zh-CN");
+    expect(localStorage.getItem("aw:v1:locale")).toBe('"zh-CN"');
+  } finally {
+    view.unmount();
+    localStorage.removeItem("aw:v1:locale");
+    restoreLocale();
+  }
+});
+
+it.each([
+  ["workspace-default", "默认工作空间", "Default workspace"],
+  ["workspace-default", "我的工作空间", "我的工作空间"],
+  ["custom", "默认工作空间", "默认工作空间"],
+])("英语界面只翻译系统默认工作空间名称 %s %s", async (id, name, expected) => {
+  setup();
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+    url.split("?")[0] === base + "/workspace" ? Response.json({ id, name }) : fallback(url, init));
+  localStorage.setItem("aw:v1:locale", '"en-US"');
+  restoreLocale();
+  const view = render(<App />);
+  try {
+    expect(await screen.findByRole("heading", { name: expected })).toBeVisible();
+  } finally {
+    view.unmount();
+    localStorage.removeItem("aw:v1:locale");
+    restoreLocale();
+  }
 });
