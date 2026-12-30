@@ -184,18 +184,33 @@ func TestBotRoutineUnknownBeyondHistoryWindow(t *testing.T) {
 		}
 		bot := f.documentBot(t, "原回执")
 		target := domain.ScheduleTarget{Kind: "new_direct_chat", BotID: bot, Content: "核对未完成的任务"}
-		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5})
-		time.Sleep(5 * time.Minute)
+		due := time.Now().UTC().Add(time.Second)
+		p := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", At: &due, IntervalMinutes: 5})
+		time.Sleep(time.Second)
 		synctest.Wait()
 		first := f.waitSchedule(t, p.ID, 1, domain.ScheduleUnknown)
 		nextRun(t, f.p)
 		if first.TurnID == "" || first.DirectChatID == "" || first.MessageID == "" {
 			t.Fatal("首轮没有原始凭据", first)
 		}
-		for range 20 {
+		for range 19 {
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
 			time.Sleep(5 * time.Minute)
+			f = restartDirectFixture(t, f)
 			synctest.Wait()
 		}
+		before, err := f.s.ScheduleRuns(f.ctx, p.ID, domain.PageQuery{Limit: 20})
+		if err != nil || len(before.Items) != 20 || before.Items[19].ID != first.ID || before.ActiveRun != nil {
+			t.Fatal("未结回执在窗口内重复或缺失", before, err)
+		}
+		if err := f.s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Minute)
+		f = restartDirectFixture(t, f)
+		synctest.Wait()
 		api := libraryAPI(t, f)
 		url := schedulesPath + "/" + string(p.ID) + "/runs?limit=20"
 		if code := libraryRequest(t, api, "GET", url, "", "member", nil).Code; code != 403 {
