@@ -13,8 +13,6 @@ import (
 
 var browserUnsupported = domain.Problem{Code: domain.Unavailable, Message: "当前驱动无法核验网页分享所需的只读隔离。请使用支持的 Codex 和已登录的 ChatGPT 账号"}
 
-var browserModelUnsupported = domain.Problem{Code: domain.Unavailable, Message: "当前版本或模型无法核验无工具模式。网页分享仅支持 Codex 0.172.0 的 gpt-5.4、gpt-6.2 或 gpt-6.2-sol"}
-
 func browserCatalogSafe(profile, model string) bool {
 	path := filepath.Join(profile, "models_cache.json")
 	info, err := os.Lstat(path)
@@ -70,8 +68,9 @@ func (r *DriverRegistry) browserHost(ctx context.Context, req domain.RunRequest)
 	if binding == nil || !binding.selection.Bound() || !binding.current() {
 		return routeHost{}, "", *executableChanged
 	}
-	if binding.version != "0.172.0" || req.Model != "gpt-5.4" && req.Model != "gpt-6.2" && req.Model != "gpt-6.2-sol" {
-		return routeHost{}, "", browserModelUnsupported
+	if binding.selection.ID != d.spec.ID || binding.selection.Transport != d.spec.Transport ||
+		!verifiedBrowser.allows(d.spec, runtime.GOOS, binding.version, req.Model) {
+		return routeHost{}, "", verifiedBrowser.unsupported(d.spec)
 	}
 	home := req.AccountHome
 	if !hasNamedAccount(req) {
@@ -83,7 +82,7 @@ func (r *DriverRegistry) browserHost(ctx context.Context, req domain.RunRequest)
 		return routeHost{}, "", domain.PreconditionFailed
 	}
 	if !browserCatalogSafe(home, req.Model) {
-		return routeHost{}, "", browserModelUnsupported
+		return routeHost{}, "", verifiedBrowser.unsupported(d.spec)
 	}
 	auth, err := accountCredential(home, "auth.json")
 	if err != nil {

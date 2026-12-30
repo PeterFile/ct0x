@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -212,6 +213,9 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 		t.Fatal(err)
 	}
 	host.browserModel = reply.browserModel
+	if host.browserModel != "" && !verifiedBrowser.allows(p.spec, runtime.GOOS, host.executable.version, host.browserModel) {
+		t.Fatal("installed CLI is outside the verified model set")
+	}
 	c := routeControl{browser: host.browserModel != "", dir: zone, home: filepath.Join(zone, "home"), cwd: filepath.Join(zone, "cwd"), tmp: filepath.Join(zone, "tmp"),
 		profile: filepath.Join(zone, "codex"), auth: host.auth, alias: filepath.Join(zone, "codex", "auth.json"), executable: host.executable}
 	if err := c.prepare(); err != nil {

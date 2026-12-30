@@ -110,7 +110,7 @@ func TestBrowserNamedAccountIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.rememberExecutable(&executableBinding{version: "0.172.0", selection: domain.ProviderSelection{ID: "codex", Path: path, Version: "test", ExecutableIdentity: file.fingerprint(), Transport: "test"}, files: []executableFile{file}})
+	p.rememberExecutable(&executableBinding{version: "0.172.0", selection: domain.ProviderSelection{ID: "codex", Path: path, Version: "codex-cli 0.172.0", ExecutableIdentity: file.fingerprint(), Transport: "app-server"}, files: []executableFile{file}})
 	req := domain.RunRequest{ProviderID: "codex", Model: "gpt-5.4", AccountHome: account, AccountID: "account", AccountRevision: 2}
 	unverified := req
 	unverified.Model = "gpt-5.5"
