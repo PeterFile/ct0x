@@ -2,7 +2,7 @@ import type { InboxTab } from "./features/inbox/inboxData";
 import { validBranchSource } from "./api/directChats";
 import type { BranchSource } from "./api/types";
 
-const pages = ["schedules", "bots", "profiles", "journal", "usage", "runs", "skills", "providers", "accounts", "remote", "messaging", "reconcile"] as const;
+const pages = ["general", "schedules", "bots", "profiles", "journal", "usage", "runs", "skills", "providers", "accounts", "remote", "reconcile"] as const;
 const panels = ["tasks", "sessions", "members", "decisions", "changes", "skills", "experiences", "history"] as const;
 const tabs = ["pending", "unread", "mentions", "answered"] as const satisfies readonly InboxTab[];
 

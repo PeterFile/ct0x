@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,8 +21,15 @@ func message(sequence int64, content string) domain.Message {
 }
 
 func TestTurnControlsCountTowardsBudget(t *testing.T) {
+	for _, feedback := range []json.RawMessage{nil, json.RawMessage(`{"groups":[{"instruction":"核对三月明细"}]}`)} {
+		checkTurnControlsBudget(t, feedback)
+	}
+}
+
+func checkTurnControlsBudget(t *testing.T, feedback json.RawMessage) {
+	t.Helper()
 	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(2, "请保留原话")},
-		TurnControls: TurnControls{TurnInstructions: "Answer only this question.", CanAsk: true, ProposalHeading: "## 方案"}}
+		TurnControls: TurnControls{ArtifactRework: feedback, TurnInstructions: "Answer only this question.", CanAsk: true, ProposalHeading: "## 方案"}}
 	for _, after := range []int64{0, 1} {
 		in.AfterSequence, in.MaxBytes = after, 4096
 		raw, err := Build(in)
@@ -29,7 +37,7 @@ func TestTurnControlsCountTowardsBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		var got packet
-		if err := json.Unmarshal(raw, &got); err != nil || got.TurnControls != in.TurnControls || len(got.Pending) != 1 || got.Pending[0].Content != in.Pending[0].Content {
+		if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got.TurnControls, in.TurnControls) || len(got.Pending) != 1 || got.Pending[0].Content != in.Pending[0].Content {
 			t.Fatalf("缺少本轮指引或原话，after=%d", after)
 		}
 		in.MaxBytes = len(raw) - 1

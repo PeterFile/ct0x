@@ -39,7 +39,10 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await capture("approval-mobile", confirm);
   await confirm.click();
-  await chat.getByText("三月报表有两行缺日期", { exact: true }).waitFor();
+  const report = chat.getByRole("article").filter({ hasText: "三月报表有两行缺日期" });
+  await report.getByText("三月报表有两行缺日期", { exact: true }).waitFor();
+  await report.getByText("小圆", { exact: true }).waitFor();
+  await report.getByText("发给小圆：检查三月报表", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await send("告诉我结论");
   await chat.getByText("请补上两处日期", { exact: true }).waitFor();
@@ -50,12 +53,25 @@ async page => {
   if (await composer.count() || await chat.getByText(/四月报表/).count()) throw Error("交接会话可写或串入了另一次任务");
   await page.screenshot({ path: "recipient.png", animations: "disabled" });
   await button("工作区设置").click();
-  await button("Bot 协作").click();
+  const search = page.getByRole("searchbox", { name: "查找设置项" });
+  await search.fill("互发消息");
+  await button("通用设置").click();
+  await page.getByRole("group", { name: "界面语言" }).waitFor();
+  await page.getByText("在私聊中交接", { exact: true }).click();
+  await page.getByText(/只交接指定的文字，结果会回到原私聊/).waitFor();
   const toggle = page.getByRole("switch", { name: "Bot 间互发消息" });
+  await page.getByRole("switch", { name: "Bot 间互发消息", checked: true }).waitFor();
   await toggle.click();
   await page.getByRole("switch", { name: "Bot 间互发消息", checked: false }).waitFor();
   await page.reload();
   await page.getByRole("switch", { name: "Bot 间互发消息", checked: false }).waitFor();
   await capture("workspace", toggle);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("English").click();
+  const english = page.getByRole("switch", { name: "Messaging between Bots", checked: false });
+  await english.waitFor();
+  await capture("workspace-mobile", english);
+  await button("简体中文").click();
+  await page.getByRole("switch", { name: "Bot 间互发消息", checked: false }).waitFor();
   return "bot-handoff-e2e passed";
 }

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import { stubDialogMethods } from "../../test/dialog";
 import { RemoteClient } from "./RemoteClient";
 
@@ -103,6 +104,24 @@ afterEach(() => {
   Reflect.deleteProperty(document, "hidden");
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("配对前切换界面语言保留设备名称，不向主机或配置存储写入", async () => {
+  const { calls } = fixture({ hosts: [], camera: true, error: "配对已过期，请在主机重新生成二维码" });
+  fireEvent.change(await screen.findByLabelText("本机名称"), { target: { value: pending.name } });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "English" }));
+    expect(await screen.findByRole("heading", { name: "Connect to a host" })).toBeVisible();
+    expect(screen.getByLabelText("Device name")).toHaveValue(pending.name);
+    expect(screen.getByRole("button", { name: "Scan to pair" })).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Pairing expired. Generate a new QR code on the host.");
+    expect(localStorage.getItem("aw:v1:locale")).toBeNull();
+    expect(calls).toEqual([control + "status"]);
+    fireEvent.click(screen.getByRole("button", { name: "简体中文" }));
+    expect(await screen.findByLabelText("本机名称")).toHaveValue(pending.name);
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
 });
 
 it("扫码前不请求业务，等待时核对名称和完整指纹，取消后允许导入图片", async () => {

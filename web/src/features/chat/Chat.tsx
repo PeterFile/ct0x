@@ -1,5 +1,6 @@
 import { byLocale, getLocale, useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
+import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
 import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -307,6 +308,8 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
+  const openArtifacts = useOpenArtifacts();
+  const fileMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileMenuScope = `${path}\0${subareaId ?? ""}`;
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [prevFileMenuScope, setPrevFileMenuScope] = useState(fileMenuScope);
@@ -1696,7 +1699,7 @@ export function Chat({
                     menuLabel={t("文件操作")}
                     open={fileMenuOpen}
                     onOpenChange={setFileMenuOpen}
-                    trigger={<Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件或引用文件、任务")} data-tip={t("附件")}>
+                    trigger={<Button ref={fileMenuTrigger} type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件或引用文件、任务")} data-tip={t("附件")}>
                       <Icon name="plus" size={18} />
                     </Button>}
                     groups={[{
@@ -1718,6 +1721,15 @@ export function Chat({
                           describedBy: referencesFull ? referenceLimitId : undefined,
                           onSelect: () => setReferenceOpen(true),
                         },
+                        ...openArtifacts && changes?.channel_id ? [{
+                          id: "artifacts",
+                          label: subareaId ? t("任务产物") : t("频道产物"),
+                          icon: <Icon name="folder" size={15} />,
+                          opensDialog: true,
+                          onSelect: () => openArtifacts({
+                            project_id: changes.project_id, channel_id: changes.channel_id, task_id: subareaId,
+                          }, fileMenuTrigger.current),
+                        }] : [],
                       ],
                     }]}
                     footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label={t("引用上限")}>{t("文件和任务合计最多 {0} 项，请先移除一个来源。", maxReferences)}</small> : undefined}

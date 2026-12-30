@@ -124,11 +124,18 @@ func TestNativeDirectoryChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			artifacts := artifactsByRun(t, f, actor.TurnID)
 			if mode != "completed" && mode != "failed" {
+				if len(artifacts) != 0 {
+					t.Fatalf("未核实的执行留存了文件 %+v", artifacts)
+				}
 				if len(read("")) != 0 {
 					t.Fatal("没有可信差异时泄漏了变更")
 				}
 				return
+			}
+			if len(artifacts) != 5 || !artifacts["remove.txt"].Deleted || artifacts["新名字.txt"].OldPath != "before.txt" || artifactText(t, f, artifacts["binary"].ID, "") != "\x00\x01" || artifactText(t, f, artifacts["note.txt"].ID, "") != final {
+				t.Fatalf("原生写入快照缺失 %+v", artifacts)
 			}
 			rows := read("")
 			if len(rows) != 1 || rows[0].RunID != actor.TurnID || rows[0].MemberID != worker.ID ||

@@ -1,7 +1,6 @@
 import { translator } from "./index";
 
 export const t = translator({
-  "Bot 协作": "Bot collaboration",
   "Bot 间互发消息": "Messaging between Bots",
   "设置回执不符，请重新核对。": "The settings receipt did not match. Check the current settings.",
   "关闭后，Bot 不能再接收新的私下交接，原交接也不会继续回传结果。": "When disabled, Bots cannot receive new handoffs or return results from earlier handoffs.",
@@ -15,6 +14,8 @@ export const t = translator({
   "取消交接": "Cancel handoff",
   "仅这一次": "Just this once",
   "此交接会话仅供核对，请在原私聊继续。": "This handoff is read-only. Continue in the original chat.",
+  "任务产物": "Task artifacts",
+  "频道产物": "Channel artifacts",
   "频道成员": "Channel member",
   "你": "You",
   "成员": "Member",

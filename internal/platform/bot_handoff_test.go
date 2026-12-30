@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,6 +117,14 @@ func localHandoff(t *testing.T, f fixture, chat domain.ID, text, nonce string) d
 	return sent.Message
 }
 
+func rejectRepeatedHandoff(t *testing.T, f fixture, chat domain.ID, text string) {
+	t.Helper()
+	_, err := f.s.SendDirectMessage(f.ctx, chat, domain.DirectMessageInput{Content: text, LocalInput: true}, key("retry-with-new-key"))
+	if !errors.Is(err, domain.Conflict) {
+		t.Fatal("未决交接可以换键再次发送", err)
+	}
+}
+
 func handoffReceiver(t *testing.T, f fixture, bot domain.ID) domain.DirectChat {
 	t.Helper()
 	chats, err := f.s.DirectChats(f.ctx, domain.PageQuery{})
@@ -139,6 +148,7 @@ func TestBotHandoffAskAndDismiss(t *testing.T) {
 	localHandoff(t, f, origin.ID, "记住，不要私下联系其他 Bot，先问我。", "ask")
 	f = restartDirectFixture(t, f)
 	req := localHandoff(t, f, other.ID, "@小圆 请核对", "ask-message")
+	rejectRepeatedHandoff(t, f, other.ID, "发给小圆：请核对")
 	activity, err := f.s.DirectActivity(f.ctx, other.ID)
 	if err != nil || len(activity.Handoffs) != 1 || activity.Handoffs[0].ID != req.ID ||
 		activity.Handoffs[0].RecipientID != recipient || activity.Handoffs[0].Content != "请核对" {
@@ -250,11 +260,17 @@ func TestBotHandoffRejectsImpliedPermissionAndSecrets(t *testing.T) {
 	nextRun(t, f.p)
 	f.directState(t, origin.ID, domain.RunSucceeded)
 	for name, input := range map[string]domain.DirectMessageInput{
-		"quote":       {LocalInput: true, Content: text, ReplyToMessageID: old.ID},
-		"quoted-text": {LocalInput: true, Content: "“发给小圆：请核对”"},
-		"comment":     {LocalInput: true, Content: "> 发给小圆：请核对"},
-		"negation":    {LocalInput: true, Content: "不要发给小圆：请核对"},
-		"example":     {LocalInput: true, Content: "请解释这句话\n发给小圆：请核对"},
+		"quote":           {LocalInput: true, Content: text, ReplyToMessageID: old.ID},
+		"mention-quote":   {LocalInput: true, Content: "@小圆\n> 核对名单"},
+		"multiline-quote": {LocalInput: true, Content: "发给小圆：\n> 核对名单"},
+		"inline-quote":    {LocalInput: true, Content: "发给小圆：> 核对名单"},
+		"explain":         {LocalInput: true, Content: "@小圆 核对名单，这句话是什么意思？"},
+		"reported":        {LocalInput: true, Content: "@小圆 说过“核对名单”"},
+		"attributed":      {LocalInput: true, Content: "@小圆 说：核对名单"},
+		"quoted-text":     {LocalInput: true, Content: "“发给小圆：请核对”"},
+		"comment":         {LocalInput: true, Content: "> 发给小圆：请核对"},
+		"negation":        {LocalInput: true, Content: "不要发给小圆：请核对"},
+		"example":         {LocalInput: true, Content: "请解释这句话\n发给小圆：请核对"},
 	} {
 		if _, err := f.s.SendDirectMessage(f.ctx, origin.ID, input, key(name)); err != nil {
 			t.Fatal(err)
@@ -278,6 +294,44 @@ func TestBotHandoffRejectsImpliedPermissionAndSecrets(t *testing.T) {
 	}
 }
 
+func TestBotHandoffRequiresUnconditionalRequest(t *testing.T) {
+	f := newDirectFixture(t, false, nil)
+	origin := f.directChat(t, f.documentBot(t, "小云"), "", "原聊")
+	recipient := f.documentBot(t, "小圆")
+	for name, content := range map[string]string{
+		"hold":        "发给小圆：核对一遍，但先别发",
+		"example":     "发给小圆：这只是一句示例，别执行",
+		"quote":       "给小圆发消息：核对名单。这是我转述的原话。",
+		"pending":     "@小圆 核对名单，等我批准再发送",
+		"conditional": "发给小圆：核对名单，如果我同意才能发",
+		"ask":         "交给小圆：整理清单，发送前先问我",
+		"proxy":       "发给小圆：核对名单，替我确认发送",
+		"withdraw":    "发给小圆：核对名单，取消这次交接",
+		"deferred":    "@小圆 Review the list, but do not send it yet",
+	} {
+		if _, err := f.s.SendDirectMessage(f.ctx, origin.ID, domain.DirectMessageInput{Content: content, LocalInput: true}, key(name)); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("不明确的交接未被拦截：%s，%v", name, err)
+		}
+	}
+	localHandoff(t, f, origin.ID, "联系其他 Bot 前先问我", "ask-first")
+	if _, err := f.s.SendDirectMessage(f.ctx, origin.ID, domain.DirectMessageInput{Content: "发给小圆：核对名单，暂时别发", LocalInput: true}, key("held")); !errors.Is(err, domain.Invalid) {
+		t.Fatal("已要求先问仍接受了含有暂缓指令的消息")
+	}
+	if activity, err := f.s.DirectActivity(f.ctx, origin.ID); err != nil || len(activity.Handoffs) != 0 {
+		t.Fatal("不明确的消息产生了可执行的交接申请", err)
+	}
+	if chats, err := f.s.DirectChats(f.ctx, domain.PageQuery{}); err != nil || len(chats.Items) != 1 {
+		t.Fatal("不明确的消息触发了私下交接", err)
+	}
+	localHandoff(t, f, origin.ID, "允许联系其他 Bot", "allow")
+	const task = "请核对名单，不要改数据。明天能完成吗？"
+	localHandoff(t, f, origin.ID, "发给小圆："+task, "explicit")
+	if req := nextRun(t, f.p); !req.SingleUse || !strings.Contains(req.Prompt, task) {
+		t.Fatal("明确的交接没有按原文单次发送")
+	}
+	f.directState(t, handoffReceiver(t, f, recipient).ID, domain.RunSucceeded)
+}
+
 func TestBotHandoffRevokeDuringRun(t *testing.T) {
 	release := make(chan struct{})
 	f := newDirectFixture(t, false, func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) string {
@@ -299,6 +353,7 @@ func TestBotHandoffRevokeDuringRun(t *testing.T) {
 	if active.Text != "" {
 		t.Fatal("已接受但未核验的草稿被公开")
 	}
+	rejectRepeatedHandoff(t, f, origin.ID, "@小圆 整理数据")
 	localHandoff(t, f, origin.ID, "禁止联系其他 Bot", "revoke")
 	close(release)
 	f.directState(t, chat.ID, domain.RunFailed)
@@ -352,6 +407,7 @@ func TestBotHandoffUnknownSurvivesRestartAndReconciles(t *testing.T) {
 	if again := localHandoff(t, f, origin.ID, msg.Content, "dispatch"); again.ID != msg.ID {
 		t.Fatal("重启后重试生成了新交接")
 	}
+	rejectRepeatedHandoff(t, f, origin.ID, "给小圆发消息：请核对")
 	if primary, err := f.s.OpenPrimaryChat(f.ctx, recipient, key("primary")); err != nil || primary.ID == chat.ID {
 		t.Fatal("重启后交接会话成为主聊")
 	}
@@ -362,6 +418,12 @@ func TestBotHandoffUnknownSurvivesRestartAndReconciles(t *testing.T) {
 	f.directNotice(t, origin.ID, msg.ID, msg.Content)
 	if len(f.p.runs) != 0 {
 		t.Fatal("核对时重发了结果不明的交接")
+	}
+	localHandoff(t, f, origin.ID, "联系其他 Bot 前先问我", "ask-after-review")
+	fresh := localHandoff(t, f, origin.ID, msg.Content, "fresh-after-review")
+	current, err := f.s.DirectActivity(f.ctx, origin.ID)
+	if err != nil || len(current.Handoffs) != 1 || current.Handoffs[0].ID != fresh.ID || fresh.ID == msg.ID {
+		t.Fatal("核对后的新请求没有单独申请授权", err)
 	}
 }
 

@@ -4,9 +4,9 @@ import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { BotMessagingSettings, HandoffPreview, HandoffReceipt } from "../../api/types";
 import { t } from "../../i18n/chat";
+import { Disclosure } from "../../ui/Accordion";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
-import { PageHeader } from "../../ui/PageHeader";
 import { Switch } from "../../ui/Switch";
 
 export function BotMessaging({ revision }: { revision: number }) {
@@ -32,19 +32,17 @@ export function BotMessaging({ revision }: { revision: number }) {
     }
   }
 
-  return <div className="workspace-page ws-stack">
-    <PageHeader title={t("Bot 协作")} />
+  return <div className="ws-stack">
     {(settings.error || failure) && <AlertBanner variant="danger" title={settings.error || failure}
       action={{ label: t("重新读取"), onClick: () => { setFailure(""); reload(); } }} />}
-    {current ? <Switch checked={current.enabled} disabled={busy || !!settings.error || settings.revision !== revision + tick}
+    {current ? <Switch side="left" checked={current.enabled} disabled={busy || !!settings.error || settings.revision !== revision + tick}
       label={t("Bot 间互发消息")} onCheckedChange={update}
       description={t("关闭后，Bot 不能再接收新的私下交接，原交接也不会继续回传结果。")} /> :
       !settings.error && <p role="status">{t("正在读取协作设置…")}</p>}
-    <section className="ws-stack">
-      <h2>{t("在私聊中交接")}</h2>
+    <Disclosure label={t("在私聊中交接")}>
       <p>{t("输入「发给小圆：请核对这份名单」或「@小圆 请核对这份名单」。只交接指定的文字，结果会回到原私聊。")}</p>
       <p>{t("你可以对单个 Bot 说「不要私下联系其他 Bot，先问我」「禁止联系其他 Bot」或「允许联系其他 Bot」。")}</p>
-    </section>
+    </Disclosure>
   </div>;
 }
 

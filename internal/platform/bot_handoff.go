@@ -13,6 +13,20 @@ import (
 var handoffAddress = regexp.MustCompile(`^(?:请)?(?:发给|发消息给|交给|转交给|委托)\s*@?([^：:\r\n]{1,120})[：:]\s*(.+)$`)
 var handoffMessage = regexp.MustCompile(`^(?:请)?给\s*@?([^：:\r\n]{1,120})(?:发送消息|发消息|发条消息)\s*[：:]\s*(.+)$`)
 var handoffMention = regexp.MustCompile(`^@([^\s：:]+)(?:[：:]|\s+)\s*(.+)$`)
+
+const handoffAction = `(?:发(?:送|出|给|消息|信|起交接|这条|一条|[了呀吧啊哦。！!，,；;？?\s]|$)|转发|转交|转给|投递|交接|联系|执行|派工|委托)`
+
+var discussedHandoff = regexp.MustCompile(`(?i)^(?:>|＞|\x60|(?:刚才|曾经?|之前)?(?:说过|提到过|写道|说[：:]|回复[：:]))` +
+	`|(?:这|那|上面)(?:句|段|条)?(?:话|指令|消息|命令|说法).{0,16}(?:什么(?:意思|含义)|何意|怎么(?:理解|解释)|会不会(?:发|执行|交接))` +
+	`|\bwhat does (?:this|that) (?:command |message )?mean\b`)
+
+var withheldHandoff = regexp.MustCompile(`(?i)` +
+	`(?:` + pauseAction + `|不允许|取消|撤回|撤销|停止|推迟)(?:\s+|直接|实际|自动|立即|马上|现在|真的?|再|去|这次|这条消息|本次)*` + handoffAction +
+	`|(?:如果|假如|只有|除非|仅当|若|等到?|待|稍后|晚点|以后|能否|是否|可以)[^。；;？！?!]*` + handoffAction +
+	`|先问我|先征得|(?:发送|交接)前(?:先)?(?:问|确认|征得)|(?:等待?|待)我` + approval + `|(?:替我|代我|代替我|帮我|自行|自动)(?:确认|同意|批准|授权)(?:这次|本次)?` + handoffAction +
+	`|^(?:示例|例句|举例|转述|引用)[：:]|(?:只是?|仅是?|是|作为|属于|纯属|仅供|用来)(?:我|一?[句条个段]|做|作|在|用于)*(?:示例|样例|例子|举例|演示|转述|引用|模拟|草稿)` +
+	`|\b(?:(?:do not|don['’]t|never|stop|cancel) (?:actually )?(?:send|forward|execute|dispatch|deliver)|hold off|wait (?:for|until)|only if|just (?:an? )?(?:example|quote))\b`)
+
 var staleHandoff = domain.Problem{Code: domain.PreconditionFailed, Message: "交接对象、权限或执行配置已变化，请重新发起交接"}
 
 func directContactRule(text string) domain.BotContactMode {
@@ -110,6 +124,9 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 		return false, nil
 	}
 	text := strings.TrimSpace(source.Content)
+	if strings.ContainsAny(text, "\r\n") {
+		return false, nil
+	}
 	if mode := directContactRule(text); mode != "" {
 		return true, setContactRule(tx, events, c, mode)
 	}
@@ -126,6 +143,12 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 	name, content := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 	if content == "" || domain.RedactInlineSecrets(content) != content || chatFileLink.MatchString(content) {
 		return true, domain.Problem{Code: domain.Invalid, Message: "请填写交接内容，不要包含密钥或附件链接"}
+	}
+	if discussedHandoff.MatchString(content) {
+		return false, nil
+	}
+	if withheldHandoff.MatchString(content) {
+		return true, domain.Problem{Code: domain.Invalid, Message: "交接指令不明确，未发送。请单独写明现在要发送的内容。"}
 	}
 	recipient, err := tx.HandoffRecipient(name)
 	if errors.Is(err, domain.NotFound) {
@@ -149,6 +172,9 @@ func (s *Service) proposeHandoff(ctx context.Context, tx domain.Transaction, eve
 	}
 	h.Grant = grant
 	if err := tx.InsertBotHandoff(h); err != nil {
+		if errors.Is(err, domain.Conflict) {
+			return domain.Problem{Code: domain.Conflict, Message: "相同的交接尚未处理完，请先核对原交接。"}
+		}
 		return err
 	}
 	if rule == domain.ContactAsk {

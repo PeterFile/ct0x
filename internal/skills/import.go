@@ -117,21 +117,34 @@ func importPath(name string) bool {
 	return true
 }
 
-func (p *ImportPreview) add(dir string, files map[string]string, directory string) error {
+func snapshotFromFiles(dir string, files map[string]string) (*Snapshot, error) {
 	raw := files["SKILL.md"]
 	header, offset, err := splitHeader([]byte(raw), DefaultLimits().MaxHeaderBytes)
 	if err != nil || !utf8.ValidString(raw) {
-		return invalid("SKILL.md 必须使用 UTF-8 并包含有效的 YAML 头部")
+		return nil, invalid("SKILL.md 必须使用 UTF-8 并包含有效的 YAML 头部")
 	}
 	metadata, err := readMetadata(header)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if dir != "" && metadata.Name != dir {
-		return invalid("技能名称与父目录不符")
+		return nil, invalid("技能名称与父目录不符")
+	}
+	snapshot := &Snapshot{
+		entry: Entry{ID: Identity{Name: metadata.Name, SkillSHA256: contentHash(raw)}, Metadata: metadata},
+		files: files, body: raw[offset:],
+	}
+	snapshot.seal()
+	return snapshot, nil
+}
+
+func (p *ImportPreview) add(dir string, files map[string]string, directory string) error {
+	snapshot, err := snapshotFromFiles(dir, files)
+	if err != nil {
+		return err
 	}
 	for _, item := range p.Items {
-		if item.Snapshot.entry.ID.Name == metadata.Name {
+		if item.Snapshot.entry.ID.Name == snapshot.entry.ID.Name {
 			return invalid("来源包含重名技能")
 		}
 	}
@@ -139,11 +152,6 @@ func (p *ImportPreview) add(dir string, files map[string]string, directory strin
 	if dir != "" {
 		source.Subdir = path.Join(source.Subdir, dir)
 	}
-	snapshot := &Snapshot{
-		entry: Entry{ID: Identity{Name: metadata.Name, SkillSHA256: contentHash(raw)}, Metadata: metadata},
-		files: files, body: raw[offset:],
-	}
-	snapshot.seal()
 	p.Items = append(p.Items, ImportedSkill{Source: source, Snapshot: snapshot, DirectoryID: directory})
 	return nil
 }

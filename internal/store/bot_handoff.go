@@ -83,8 +83,11 @@ func (r repository) HandoffReports(chat domain.ID, after, before int64) ([]domai
 }
 
 func (r repository) InsertBotHandoff(h domain.BotHandoff) error {
-	return r.exec(`INSERT INTO bot_handoffs(source_chat_id,source_message_id,sender_id,recipient_id,recipient_name,content,grant_key,state)
-		VALUES(?,?,?,?,?,?,?,'pending')`, h.SourceChatID, h.ID, h.SenderID, h.RecipientID, h.RecipientName, h.Content, h.Grant)
+	return r.change(`INSERT INTO bot_handoffs(source_chat_id,source_message_id,sender_id,recipient_id,recipient_name,content,grant_key,state)
+		SELECT ?1,?2,?3,?4,?5,?6,?7,'pending' WHERE NOT EXISTS(
+			SELECT 1 FROM bot_handoffs WHERE source_chat_id=?1 AND recipient_id=?4 AND content=?6
+			AND state IN ('pending','sent','unknown')
+		)`, domain.Conflict, h.SourceChatID, h.ID, h.SenderID, h.RecipientID, h.RecipientName, h.Content, h.Grant)
 }
 
 func (r repository) AdvanceBotHandoff(h domain.BotHandoff, prior domain.HandoffState) error {

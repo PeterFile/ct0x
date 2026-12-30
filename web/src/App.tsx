@@ -20,7 +20,11 @@ import { EmptyState } from "./ui/EmptyState";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
+import { ArtifactNavigation } from "./features/artifacts/ArtifactNavigation";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
+import { useLocale } from "./i18n";
+import { t } from "./i18n/shell";
+import { GeneralSettings } from "./shell/GeneralSettings";
 import { AppShell, journalHint } from "./shell/AppShell";
 import { useChannelSearch } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
@@ -53,8 +57,6 @@ import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
 import { RemoteAccess } from "./features/workspace/RemoteAccess";
-import { BotMessaging } from "./features/chat/BotHandoffs";
-import { t as chatText } from "./i18n/chat";
 import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
@@ -71,7 +73,7 @@ type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "schedules" | "profiles" | "journal" | "remote" | "messaging" | keyof typeof globalOperations;
+type GlobalPage = "general" | "schedules" | "profiles" | "journal" | "remote" | keyof typeof globalOperations;
 type Selection = { projectId?: string; directId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = MessageJump & { path: string; subareaId?: string };
 const selectionKey = "aw:v1:selection";
@@ -146,6 +148,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
 };
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
+  useLocale();
   useIconTips();
   const [initial] = useState(() => readView());
   useLayoutEffect(() => {
@@ -332,6 +335,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
+  const workspaceName = workspace.data?.id === "workspace-default" && workspace.data.name === "默认工作空间"
+    ? t("默认工作空间") : workspace.data?.name;
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const settingsPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
@@ -860,12 +865,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
-    ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
-    { id: "remote", label: "远程访问" },
-    { id: "schedules", label: "定时工作" },
-    { id: "profiles", label: "预设模板" },
-    { id: "messaging", label: chatText("Bot 协作") },
-    ...(queued || page === "journal" ? [{ id: "journal" as const, label: "写入待确认", reminder: queued ? String(queued) : undefined }] : []),
+    { id: "general", label: t("通用设置") },
+    ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label: t(label) })) : []),
+    { id: "remote", label: t("远程访问") },
+    { id: "schedules", label: t("定时工作") },
+    { id: "profiles", label: t("预设模板") },
+    ...(queued || page === "journal" ? [{ id: "journal" as const, label: t("写入待确认"), reminder: queued ? String(queued) : undefined }] : []),
   ];
 
   const workspaceSection = page && page in globalOperations ? page as keyof typeof globalOperations : undefined;
@@ -873,10 +878,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const sessionRevision = scopedPage === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
   const total = scopeArchived || decisions.error ? 0 : channelItems.length;
   const pending = total ? channelDecisions.length : 0;
-  const pendingLabel = total ? `${pending} 项可答` : undefined;
+  const pendingLabel = total ? t("{0} 项可答", pending) : undefined;
   const unconfirmed = total - pending;
-  const decisionSummary = decisions.error ? "待答问题读取失败" :
-    unconfirmed ? `共 ${total} 项 可答 ${pending} 待确认 ${unconfirmed}` : pendingLabel;
+  const decisionSummary = decisions.error ? t("待答问题读取失败") :
+    unconfirmed ? t("共 {0} 项 可答 {1} 待确认 {2}", total, pending, unconfirmed) : pendingLabel;
   const [countVisible, setCountVisible] = useState(false);
   const observeCount = useCallback((element: HTMLSpanElement | null) => {
     if (!element || typeof IntersectionObserver === "undefined") return;
@@ -902,12 +907,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     restoreNavigation.current = false;
     sidebarNavigation.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
   }, [sidebarPage]);
-  const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
+  const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label={t("频道侧栏")} onKeyDown={moveButtonFocus}>
     {sidebarPanels.map(key => {
-      const label = channelPanels[key];
+      const label = t(channelPanels[key]);
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "设置" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? t("任务") : key === "members" ? t("设置") : key === "sessions" ? t("会话") : key === "terminal" ? t("终端") : key === "changes" ? t("变更") : key === "experiences" ? t("经验") : t("技能")} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
@@ -917,19 +922,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <Icon name={key === "members" ? "settings" : key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
         {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
-          <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
+          <span className="channel-tab-count" aria-hidden="true">{t("可答 {0}", pending)}</span>}
       </Button>;
     })}
   </nav>;
-  const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待答问题读取失败：{decisions.error}</p> : channelItems.length ? <>
+  const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">{t("待答问题读取失败：{0}", decisions.error)}</p> : channelItems.length ? <>
     <div className="channel-todos">
-      <Button type="button" variant="ghost" size="xs" className="channel-todos-toggle" aria-label="待答问题"
+      <Button type="button" variant="ghost" size="xs" className="channel-todos-toggle" aria-label={t("待答问题")}
         aria-description={decisionSummary} aria-expanded={panel === "decisions"} onClick={() => {
           setFocusedDecision(undefined);
           setPanel(panel === "decisions" ? "tasks" : "decisions");
         }}>
         <Icon name="down" size={14} />
-        <span className="channel-todos-title">待答问题</span>
+        <span className="channel-todos-title">{t("待答问题")}</span>
         <span className="channel-todos-count" ref={observeCount}>{decisionSummary}</span>
       </Button>
     </div>
@@ -995,7 +1000,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     messageRevision={scopedPage === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} skillDrafts={skillDrafts} experienceDrafts={experienceDrafts}
     taskChannelName={channel?.name} taskProject={taskProject} loadingMembers={!members.data && !members.error}
-    taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
+    taskDraftTarget={primarySubareaId ? activeTask?.title ?? t("当前子区") : channel?.name}
     decisionSummary={decisionSummary} readOnly={scopeArchived}
     onDiscussTask={path && scopedPage === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
@@ -1004,13 +1009,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[scopedPage].reduce((total, type) => total + revision(type, type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
-    request={request} closeLabel={mobile ? "返回聊天" : "关闭详情"}
+    request={request} closeLabel={mobile ? t("返回聊天") : t("关闭详情")}
     onClose={closeContext}
     onMessageJump={onMessageJump} /> : null;
 
   const answerNotice = answerIssue && <AlertBanner size="sm" variant="danger" className="ws-answer-issue"
     title={<span className="ws-answer-message">{answerIssue}</span>}
-    dismissible dismissLabel="关闭答复提示" onOpenChange={() => setAnswerIssue("")} />;
+    dismissible dismissLabel={t("关闭答复提示")} onOpenChange={() => setAnswerIssue("")} />;
   const subareas: SubareaContext = {
     channelName: channel?.name, taskProject,
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
@@ -1087,15 +1092,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const journalItem = globalItems.find(item => item.id === "journal");
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
-    {([["workspace", "工作区名称", workspace.error], ["project", "项目", projects.error], ["channel", "频道", channels.error]] as const)
+    {([["workspace", t("工作区名称"), workspace.error], ["project", t("项目"), projects.error], ["channel", t("频道"), channels.error]] as const)
       .map(([type, label, error]) => error && <AlertBanner key={type} size="sm" variant="danger"
-        title={`${label}读取失败：${error}`} action={{ label: `重新读取${label}`, onClick: () => invalidate(type) }} />)}
+        title={t("{0}读取失败：{1}", label, error)} action={{ label: t("重新读取{0}", label), onClick: () => invalidate(type) }} />)}
   </div>;
   const missingSource = source && !directId && !path && (treeFailed || projects.revision === projectRevision && !project ||
     channels.revision === channelRevision && !channel);
   const previous = origins.at(-1);
   const inboxBack = previous && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
-    <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
+    <Icon name="back" size={16} />{previous.selection.directId ? t("返回原私聊") : previous.path ? t("返回原频道") : t("返回项目列表")}
   </Button>;
   const quickCreate = <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
     updating={projects.revision !== projectRevision || !("revision" in conversations) || conversations.revision !== conversationRevision}
@@ -1112,31 +1117,31 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
-      aria-description={`${journalHint}，${journalItem.reminder} 项`}
+      aria-description={t("{0}，{1} 项", t(journalHint), journalItem.reminder)}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); }}>
       <Icon name="journal" size={15} />
       <span className="inbox-trigger-label">{journalItem.label}</span>
-      <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
+      <span className="notification-count" role="status" aria-live="off" aria-label={t("{0}：{1}", journalItem.label, journalItem.reminder)}>{journalItem.reminder}</span>
     </button>}
   </>;
-  const expandSidebar = !treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
+  const expandSidebar = !treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label={t("展开侧栏")} data-tip={t("展开")}
     aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>;
   const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
-    chatLabel={directId ? "私聊" : undefined}
+    chatLabel={directId ? t("私聊") : undefined}
     onUseChat={!mobile && location && pane === "list" ? () => setPane("chat") : undefined}
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
-    contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
+    contextLabel={scopedPage ? t(channelOperations[scopedPage]) : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); }} onChat={returnToWorkspace}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
       botVisit={botVisit} onBotTarget={openBot} leaveBot={leaveBot}
-      notifications={notifications} onOpenMembers={path ? openMembers : undefined} workspace={workspace.data?.name} projects={availableProjects}
+      notifications={notifications} onOpenMembers={path ? openMembers : undefined} workspace={workspaceName} projects={availableProjects}
       conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
       currentSubarea={subareaId ? {
-        title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
+        title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? t("子区"),
         onSelect: () => openSubarea(subareaId),
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
@@ -1161,8 +1166,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
       page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
         updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
+      page === "general" ? <GeneralSettings botRevision={revision("bot")} /> :
       page === "remote" ? <RemoteAccess /> :
-      page === "messaging" ? <BotMessaging revision={revision("bot")} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}
@@ -1178,65 +1183,65 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onDirect={(id, message) => jumpFromInbox({ directId: id }, message)} directError={directList.error}
       directChecking={!directReady || !decisionsReady} onRefresh={refreshQuestions}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item : undefined)}
-      onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
+      onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label={t("待决提醒")}>
       <div role="status">
         <Button type="button" variant="link" onMouseDown={event => event.preventDefault()}
-          onClick={() => leaveBot(() => openInbox(reminder.items[0]))}>查看 {reminder.items.length} 项新待决</Button>
+          onClick={() => leaveBot(() => openInbox(reminder.items[0]))}>{t("查看 {0} 项新待决", reminder.items.length)}</Button>
       </div>
-      <Button type="button" variant="icon" aria-label="关闭待决提醒" aria-description="只收起本批提醒，事项仍可在收件箱处理"
+      <Button type="button" variant="icon" aria-label={t("关闭待决提醒")} aria-description={t("只收起本批提醒，事项仍可在收件箱处理")}
         onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></Button>
     </section> : null)}
     </>}
     header={<header className="im-chat-header">
       {!bot && expandSidebar}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
-        {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? "项目"}</h2>}
-        {scopeArchived && <Badge size="sm">已归档</Badge>}
+        {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? t("项目")}</h2>}
+        {scopeArchived && <Badge size="sm">{t("已归档")}</Badge>}
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
-      {path && <nav className="channel-nav" aria-label="频道工具">
+      {path && <nav className="channel-nav" aria-label={t("频道工具")}>
         <ChannelMembers key={`${path}:members`} path={path} channelName={channel?.name} open={membersOpen}
           onOpenChange={open => setMembersPath(open ? path : undefined)} botRevision={revision("bot")}
           members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
           onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
           catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
           providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
-        <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索" aria-keyshortcuts="Control+f Meta+f"
+        <Button type="button" aria-controls="channel-context" aria-label={t("搜索历史")} data-tip={t("搜索")} aria-keyshortcuts="Control+f Meta+f"
           variant="icon" className="channel-search-trigger" aria-expanded={historyOpen}
           onClick={event => openSearch(event.currentTarget)}><Icon name="search" size={16} /></Button>
-        <Button type="button" ref={deadLetterButton} variant="icon" aria-label="死信中心" data-tip="死信" aria-haspopup="dialog"
+        <Button type="button" ref={deadLetterButton} variant="icon" aria-label={t("死信中心")} data-tip={t("死信")} aria-haspopup="dialog"
           onClick={event => setDeadLetters({ path, trigger: event.currentTarget })}><Icon name="deadLetters" size={16} /></Button>
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        <Button type="button" variant="icon" hidden={sidebarOpen} className="channel-sidebar-toggle" aria-label="频道侧栏" data-tip="侧栏"
+        <Button type="button" variant="icon" hidden={sidebarOpen} className="channel-sidebar-toggle" aria-label={t("频道侧栏")} data-tip={t("侧栏")}
           aria-expanded={sidebarOpen} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => showSidebar("tasks")}>
           <Icon name="panelRight" size={16} />
-          {pending > 0 && <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
+          {pending > 0 && <span className="channel-tab-count" aria-hidden="true">{t("可答 {0}", pending)}</span>}
         </Button>
       </nav>}
     </header>}
     chat={<>
       {direct?.branch && <BranchOrigin chat={direct} chats={chats} blocked={!!directCheck || !!page || !!inbox} onReturn={returnToSource} />}
       {missingSource ? <div className="channel-empty">
-        <EmptyState compact align="center" variant="error" title="暂时无法打开原消息所在的频道。"
-          primaryAction={{ label: "重新定位", onClick: () => invalidate("reset") }} />
+        <EmptyState compact align="center" variant="error" title={t("暂时无法打开原消息所在的频道。")}
+          primaryAction={{ label: t("重新定位"), onClick: () => invalidate("reset") }} />
       </div> : path || direct ? renderChat(primarySubareaId, true) : directId ? <div className="channel-empty">
         {source && directReady ?
-          <EmptyState compact align="center" variant="error" title="原消息所在的私聊已不可用。"
-            primaryAction={{ label: "重新定位", onClick: refreshDirect }} /> :
+          <EmptyState compact align="center" variant="error" title={t("原消息所在的私聊已不可用。")}
+            primaryAction={{ label: t("重新定位"), onClick: refreshDirect }} /> :
           directList.error ?
-            <EmptyState compact align="center" variant="error" title={`私聊读取失败，${directList.error}`}
-              primaryAction={{ label: "重新读取", onClick: refreshDirect }} /> :
-            <p role="status">{directList.revision !== directRevision ? "正在读取私聊…" : "此私聊已不可用，请选择其他会话。"}</p>}
+            <EmptyState compact align="center" variant="error" title={t("私聊读取失败，{0}", directList.error)}
+              primaryAction={{ label: t("重新读取"), onClick: refreshDirect }} /> :
+            <p role="status">{directList.revision !== directRevision ? t("正在读取私聊…") : t("此私聊已不可用，请选择其他会话。")}</p>}
       </div> : !treeFailed &&
         <div className="channel-empty">
           {(project ? channels.data : projects.data) ?
-            <EmptyState compact align="center" title={project ? "此项目暂无频道" : "暂无项目"} /> :
-            <p role="status">{project ? "正在读取频道…" : "正在读取项目…"}</p>}
+            <EmptyState compact align="center" title={project ? t("此项目暂无频道") : t("暂无项目")} /> :
+            <p role="status">{project ? t("正在读取频道…") : t("正在读取项目…")}</p>}
         </div>}
     </>}
     subarea={showSplitSubarea && path && subareaId ? <aside id="subarea-split" className="im-subarea-split"
-      aria-label={activeTask ? `子区 ${activeTask.title}` : "当前子区"} tabIndex={-1}>
+      aria-label={activeTask ? t("子区 {0}", activeTask.title) : t("当前子区")} tabIndex={-1}>
       <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
       {renderChat(subareaId, false)}
     </aside> : undefined}
@@ -1247,17 +1252,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onClose={closeSearch} onJump={channelJump} onLocate={locateMessage} /> :
       scopedPage === "tasks" ? <div className="task-panel">
         {operationPanel}
-        {detailArea && !(showSplitSubarea && detailArea === subareaId) && <div className="task-footer" ref={setDetailFooter} role="group" aria-label="子区讨论">
+        {detailArea && !(showSplitSubarea && detailArea === subareaId) && <div className="task-footer" ref={setDetailFooter} role="group" aria-label={t("子区讨论")}>
           {detailArea !== primarySubareaId && renderChat(detailArea, false, true)}
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
         {settingsPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
-          <h2>{contextPanels[contextPanel]}</h2>
+          <h2>{t(contextPanels[contextPanel])}</h2>
         </>}
-        <Button type="button" variant="icon" aria-label={mobile ? "返回聊天" : "关闭详情"}
-          aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></Button>
+        <Button type="button" variant="icon" aria-label={mobile ? t("返回聊天") : t("关闭详情")}
+          aria-description={activeMember && t("关闭成员工作记录")} onClick={closeContext}><Icon name="close" /></Button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {settingsPanel && channel ? <ChannelSettings drafts={channelDrafts} channel={channel} path={path} parentArchived={!!project?.archived_at}
@@ -1276,8 +1281,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
         administratorId: channel?.default_chat_member_id,
-        recipientTarget: primarySubareaId ? activeTask?.title || "当前子区" : channel?.name || "当前频道",
-        questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
+        recipientTarget: primarySubareaId ? activeTask?.title || t("当前子区") : channel?.name || t("当前频道"),
+        questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || t("子区") : channel?.name || t("频道"),
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
         onDocuments: item => openBot({ kind: "documents", id: item.id }),
@@ -1288,17 +1293,32 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPane("chat");
         },
         onRuns: member => {
-          setFocusedRun({ member: member.id, name: member.name || "成员", target: "timeline" });
+          setFocusedRun({ member: member.id, name: member.name || t("成员"), target: "timeline" });
           setPage("runs");
         },
         onRun: (member, id, target) => {
-          setFocusedRun({ member: member.id, name: member.name || "成员", id, target });
+          setFocusedRun({ member: member.id, name: member.name || t("成员"), id, target });
           setPage("runs");
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
-          <ChangeVisibility>
-            <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
-          </ChangeVisibility>
+          <ArtifactNavigation revision={revision}
+            onJump={(item, to) => leaveBot(() => {
+              if (to === "run") {
+                setFocusedRun({ member: item.member_id, name: item.member_name || "成员", id: item.run_id, target: "timeline" });
+                setPage("runs");
+                return;
+              }
+              const message = to === "message" ? item.reply_message_id : to === "request" ? item.trigger_message_id : undefined;
+              navigate(item.project_id, item.channel_id, message, selection.channels, to === "request" ? item.trigger_subarea_id : item.subarea_id);
+              if (to === "task" && item.task_id) {
+                setFocusedTask({ id: item.task_id, ticket: ++ticket.current });
+                setPanel("tasks");
+              }
+            })}>
+            <ChangeVisibility>
+              <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+            </ChangeVisibility>
+          </ArtifactNavigation>
         </AnswerWorkspace>
         {suggestions && <Suggestions {...suggestions} projects={availableProjects}
           projectError={projects.error} projectId={projectId || direct?.project_id}

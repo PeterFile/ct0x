@@ -1,5 +1,6 @@
 import { sectionTitle, t } from "../../i18n/workspace";
 import { byLocale } from "../../i18n";
+import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
 import "./project-tree.css";
 import { createPortal } from "react-dom";
 import { useLayoutEffect, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
@@ -157,6 +158,7 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
 export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, quickCreate, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
   botVisit, onBotTarget, leaveBot = action => action(),
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
+  const openArtifacts = useOpenArtifacts();
   const counts = useMemo(() => {
     const result = new Map<string, number>();
     for (const item of decisions ?? []) {
@@ -462,6 +464,10 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     return <ConversationGroup key={id} label={label} icon={project?.archived_at ? "archive" : "folder"} expanded={expanded} current={selected}
       count={unread} showCount={showCount} onToggle={() => setProjectOpen(previous => ({ ...previous, [id]: !expanded }))}
       actions={project && <>
+        {!project.archived_at && openArtifacts && <Button variant="icon" aria-label={t("查看「{0}」的产物", label)} data-tip={t("产物")}
+          aria-haspopup="dialog" onClick={event => openArtifacts({ project_id: id }, event.currentTarget)}>
+          <Icon name="file" size={15} />
+        </Button>}
         {!project.archived_at && !firstChannel && <Button type="button" variant="icon" aria-label={t("在「{0}」中新建频道", label)} data-tip={t("新频道")}
           onClick={event => show("channel", event.currentTarget, project)}><Icon name="plus" size={15} /></Button>}
         <Button type="button" variant="icon" disabled={busy} aria-label={t("管理项目 {0}", label)} data-tip={t("设置")}

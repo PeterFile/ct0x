@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { checkRemoteWrite, pendingWrites, writeLocal } from "../../api/client";
 import { restoreClientState } from "../../api/clientState";
 import { eventKey, type Changes } from "../../api/events";
 import type { Decision, DirectChat, EventType } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
+import { setLocale } from "../../i18n";
 import { RemoteActions } from "./RemoteActions";
 
 vi.hoisted(() => document.head.insertAdjacentHTML("beforeend", '<meta name="ct0x-client" content="1">'));
@@ -329,6 +330,7 @@ it("频道终端仅旁观，主机另行允许后仍需用户主动启动", asyn
     if (path === "/api/v1/providers") throw new Error("不得预取主机服务商");
   }, () => new Response(null, { status: 403 }));
   tab("终端");
+  await act(() => vi.dynamicImportSettled());
   expect(await screen.findByText(/当前仅可旁观/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "接管并启动" })).toBeNull();
   canControl = true;
@@ -338,4 +340,12 @@ it("频道终端仅旁观，主机另行允许后仍需用户主动启动", asyn
   update(changes(2), false);
   await waitFor(() => expect(button("接管并启动")).toBeDisabled());
   expect(writes).toHaveLength(0);
+  try {
+    await setLocale("en-US", false);
+    update(changes(2), false);
+    expect(button("Take control and start")).toBeDisabled();
+    expect(writes).toHaveLength(0);
+  } finally {
+    await setLocale("zh-CN", false);
+  }
 });
