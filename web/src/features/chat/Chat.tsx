@@ -28,6 +28,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
+import { BotLink, BotText } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -202,13 +203,17 @@ function MemberNoticeText({ content, created, creator }: {
   const parts: ReactNode[] = [];
   let cursor = 0;
   const memberName = (member: Member, text: string, key: string) =>
-    <MemberName key={key} id={member.id}>{text}</MemberName>;
+    <BotLink key={key} member={member}>{text}</BotLink>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}{t("」已加入频道")}
+    {t("新建的管理员「")}{created ? memberName(created, administrator[1], "created") : administrator[1]}{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
-  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}{t("已加入频道")}</>;
+  for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
+    if (content.length <= event.length || !content.endsWith(event)) continue;
+    const name = content.slice(0, -event.length);
+    return <>{created ? memberName(created, name, "created") : name}{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
+  }
   if (creator?.name && content.startsWith(creator.name + prefix)) {
     parts.push(memberName(creator, creator.name, "creator"));
     cursor = creator.name.length;
@@ -222,7 +227,7 @@ function MemberNoticeText({ content, created, creator }: {
       cursor = nameStart + created.name.length;
     }
   }
-  if (cursor === 0) return <>{content}</>;
+  if (cursor === 0) return <BotText text={content} />;
   const suffix = content.slice(cursor);
   const role = created?.role && `」（角色：${created.role}）`;
   const joined = "，已加入频道";
@@ -1272,6 +1277,8 @@ export function Chat({
             const focusable = message.source_kind === "local_user_chat" || jump?.source && timeline.located === message.id;
             const steps = inherited ? undefined : replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+            const profile = direct && message.source_kind === "member" && !filesUnavailable
+              ? { botId: message.sender_id } : { member: sender };
             const waiting = steps && replies.waitingFor(message, steps);
             const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
@@ -1409,14 +1416,16 @@ export function Chat({
                     <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
                         sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
-                        <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
+                        <BotLink {...profile} plain><Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} /></BotLink>}
                       <span className="message-author">
                         {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
-                          sender && names.get(sender.id)?.shared ? <span className="shared-sender">
-                          {sender.name && (sender.role?.length ?? 0) > 36 ?
-                            <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
-                            <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
-                        </span> : <MemberName id={sender?.id ?? (direct && message.source_kind === "member" ? message.sender_id : undefined)} tinted>{label(message)}</MemberName>}
+                          <BotLink {...profile} plain>
+                            {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
+                              {sender.name && (sender.role?.length ?? 0) > 36 ?
+                                <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
+                                <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
+                            </span> : <MemberName id={sender?.id ?? (direct && message.source_kind === "member" ? message.sender_id : undefined)} tinted>{label(message)}</MemberName>}
+                          </BotLink>}
                         {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
                       </span>
                     </span>
@@ -1426,7 +1435,7 @@ export function Chat({
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
-                        <StatusMark state={notice.result} />{notice.text}
+                        <StatusMark state={notice.result} /><BotText text={notice.text} />
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
                         onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}
@@ -1822,7 +1831,7 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
     {(text || showOutcomes) && <div className="message-route" aria-label={t("消息路由状态")} data-status={route.status} data-queue={queue}>
-      {text && <span>{text}</span>}
+      {text && <span><BotText text={text} /></span>}
       {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
       {explanation && <Disclosure key={explanation} variant="plain" label={t("安排详情")}><p>{explanation}</p></Disclosure>}
     </div>}

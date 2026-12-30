@@ -10,6 +10,7 @@ import { eventRevision, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
+import { BotLinks } from "./features/chat/BotLink";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
@@ -1293,7 +1294,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
           <ChangeVisibility>
-            <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+            <BotLinks bots={conversations.data?.bots} members={members.data} onOpen={id => openBot({ kind: "edit", id })}>
+              <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+            </BotLinks>
           </ChangeVisibility>
         </AnswerWorkspace>
         {suggestions && <Suggestions {...suggestions} projects={availableProjects}

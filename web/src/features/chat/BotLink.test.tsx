@@ -1,0 +1,103 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { BotConversation, Member } from "../../api/types";
+import { BotLinks } from "./BotLink";
+import { recipientNames } from "./mentions";
+import { MessageContent } from "./MessageContent";
+import { StreamingMessage } from "./StreamingMessage";
+
+const bot: BotConversation = { id: "b1", name: "小圆", avatar: { shape: "star", tint: "blue" } };
+const member: Member = { id: "m1", bot_id: bot.id, name: bot.name, project_id: "p", channel_id: "c",
+  status: "active", lifecycle: "permanent", join_kind: "manual", created_at: "2026-12-29T00:00:00Z" };
+
+it("中英文正文、流式回复和强调文本中的名字都打开对应 Bot，较长的名称优先", () => {
+  const onOpen = vi.fn();
+  const bots = [bot, { ...bot, id: "b2", name: "小圆组" }, { ...bot, id: "b3", name: "Talos" }];
+  const { container } = render(<BotLinks bots={bots} onOpen={onOpen}>
+    <MessageContent path="/chat" content="小圆组找到了**小圆**和 @Talos。" />
+    <StreamingMessage path="/chat" content="请小圆确认，Talos稍后答复。" active />
+  </BotLinks>);
+  const links = screen.getAllByRole("button", { name: /^查看 Bot / });
+  expect(links.map(item => item.textContent)).toEqual(["小圆组", "小圆", "@Talos", "小圆", "Talos"]);
+  for (const link of links) {
+    expect(link.querySelector("svg")).toHaveAttribute("data-shape", "star");
+    fireEvent.click(link);
+  }
+  expect(onOpen.mock.calls).toEqual([["b2"], ["b1"], ["b3"], ["b1"], ["b3"]]);
+  expect(container.textContent).toBe("小圆组找到了小圆和 @Talos。请小圆确认，Talos稍后答复。");
+});
+
+it("文件路径、链接、代码、邮件地址、较长的英文单词和冻结的分支内容不改写", () => {
+  const bots = [bot, { ...bot, id: "b2", name: "Talos" }];
+  const content = [
+    "小圆.md /workspace/小圆.txt /小圆/任务 C:\\小圆\\output Talos.js fooTalos TalosBot Talos_1 x@Talos.io",
+    "[小圆](https://example.org/Talos) `小圆`",
+    "```js\nconst Talos = '小圆'\n```",
+  ].join("\n\n");
+  render(<BotLinks bots={bots} onOpen={vi.fn()}>
+    <MessageContent path="/chat" content={content} />
+    <MessageContent path="/branch" content="小圆与 Talos" staticLinks />
+  </BotLinks>);
+  expect(screen.queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+  expect(screen.getByRole("link", { name: "小圆" })).toHaveAttribute("href", "https://example.org/Talos");
+});
+
+it("同名正文不推测身份，已指定的成员使用绑定 ID，收件人信息保持原样", () => {
+  const onOpen = vi.fn();
+  const bots = [bot, { ...bot, id: "b2" }, { ...bot, id: "b3", name: "小" }];
+  const members = [member, { ...member, id: "m2", bot_id: "b2", role: "整理" }];
+  const { container } = render(<BotLinks bots={bots} members={members} onOpen={onOpen}>
+    <MessageContent path="/chat" content="请小圆核对" recipients={["m2"]} names={recipientNames(members)}
+      members={new Map(members.map(item => [item.id, item]))} />
+  </BotLinks>);
+  const link = screen.getByRole("button", { name: "查看 Bot 小圆" });
+  expect(link).toHaveTextContent("@小圆 整理");
+  expect(container.querySelector("p")?.querySelector("button")).toBeNull();
+  fireEvent.click(link);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("b2");
+});
+
+it("明确的频道提及保留原成员和任务预览，不嵌套其他按钮", () => {
+  const onOpen = vi.fn();
+  const { container } = render(<BotLinks bots={[bot]} members={[member]} onOpen={onOpen}>
+    <MessageContent path="/chat" content="请 @小圆 检查 #小圆" recipients={["m1"]} names={recipientNames([member])}
+      references={[{ kind: "task", task_id: "t", title: "小圆" }]}
+      members={new Map([[member.id, member]])} hoverPreviews />
+  </BotLinks>);
+  const mark = container.querySelector<HTMLElement>("mark")!;
+  fireEvent.click(within(mark).getByRole("button", { name: "查看 Bot 小圆" }));
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("b1");
+  expect(container.querySelector(".message-task-ref")).toHaveTextContent("#小圆");
+  expect(container.querySelector("button button, .message-task-ref button")).toBeNull();
+});
+
+it("超长和含有符号的名字不改变其它匹配，花名册刷新后点击新身份", () => {
+  const open = vi.fn();
+  const name = "A+B(1)";
+  const other = { ...bot, id: "other", name: "图".repeat(65536) };
+  const view = (id: string) => <BotLinks bots={[{ ...bot, id, name }, other]} onOpen={open}>
+    <MessageContent path="/chat" content="由 A+B(1) 和 AB1 对照。" />
+  </BotLinks>;
+  const { rerender } = render(view("former"));
+  const link = screen.getByRole("button", { name: "查看 Bot " + name });
+  link.focus();
+  rerender(view("current"));
+  expect(link).toHaveFocus();
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledExactlyOnceWith("current");
+});
+
+it("同一角色在频道和工作区的名称均可定位，退出后保留历史资料", () => {
+  const open = vi.fn();
+  const local = { ...member, name: "审稿人" };
+  const guest = { ...member, id: "guest", bot_id: undefined, name: "校对", status: "left" as const };
+  render(<BotLinks bots={[bot]} members={[local, guest]} onOpen={open}>
+    <MessageContent path="/chat" content="请小圆以审稿人身份向校对确认。" />
+  </BotLinks>);
+  const links = screen.getAllByRole("button", { name: "查看 Bot 小圆" });
+  expect(links.map(link => link.textContent)).toEqual(["小圆", "审稿人"]);
+  fireEvent.click(links[1]);
+  expect(open).toHaveBeenCalledExactlyOnceWith(bot.id);
+  fireEvent.click(screen.getByRole("button", { name: "查看成员 校对" }));
+  expect(screen.getByRole("menu", { name: "校对" })).toHaveTextContent("已退出");
+});

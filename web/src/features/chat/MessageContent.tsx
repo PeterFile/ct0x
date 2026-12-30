@@ -1,6 +1,6 @@
 import { useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
-import { isValidElement, memo, useEffect, useMemo, useRef, useState } from "react";
+import { isValidElement, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Root } from "hast";
@@ -13,7 +13,8 @@ import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import { AlertBanner } from "../../ui/Alert";
 import type { FileContent, Member, MessageReference, Task } from "../../api/types";
-import { highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
+import { highlightBots, highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
+import { BotLink, BotMatcher } from "./BotLink";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
 import { TableScroll } from "../../ui/TableScroll";
@@ -171,6 +172,7 @@ export const MessageContent = memo(function MessageContent({
   onPreview?: (reference: PreviewReference) => void;
 }) {
   useLocale();
+  const matchName = useContext(BotMatcher);
   const showPreviews = Boolean(hoverPreviews && !staticLinks);
   const taskReferences = useMemo(() => {
     const map = new Map<string, TaskReferenceItem>();
@@ -184,9 +186,10 @@ export const MessageContent = memo(function MessageContent({
     const base = isPlan ? planPlugins : rehypePlugins;
     const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names)] : [];
     const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
+    const botPlugin = matchName && !staticLinks ? [highlightBots(matchName)] : [];
     const tailPlugin = streamTail ? [animateStreamTail(streamTail)] : [];
-    return mentionPlugin.length || taskPlugin.length || tailPlugin.length ? [...base, ...mentionPlugin, ...taskPlugin, ...tailPlugin] : base;
-  }, [isPlan, recipients, names, taskReferences.size, references, streamTail]);
+    return [...base, ...mentionPlugin, ...taskPlugin, ...botPlugin, ...tailPlugin];
+  }, [isPlan, recipients, names, taskReferences.size, references, matchName, staticLinks, streamTail]);
 
   return <div className="chat-markdown">
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
@@ -208,19 +211,22 @@ export const MessageContent = memo(function MessageContent({
         },
         mark: ({ node: _node, children, ...props }) => {
           const memberId = (props as Record<string, unknown>)["data-member-id"];
-          const member = showPreviews && typeof memberId === "string" ? members?.get(memberId) : undefined;
+          const member = !staticLinks && typeof memberId === "string" ? members?.get(memberId) : undefined;
           if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
+          const trigger = <mark {...props}><BotLink member={member}>{children}</BotLink></mark>;
+          if (!showPreviews) return trigger;
           const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
-          return (
-            <MemberHoverCard
-              member={member}
-              displayName={displayName}
-              trigger={<mark {...props} tabIndex={0}>{children}</mark>}
-            />
-          );
+          return <MemberHoverCard member={member} displayName={displayName} trigger={trigger} />;
         },
         span: ({ node: _node, children, ...props }) => {
-          const taskId = (props as Record<string, unknown>)["data-task-id"];
+          const data = props as Record<string, unknown>;
+          const botName = data["data-bot-name"];
+          if (!staticLinks && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
+          const memberId = data["data-recipient-id"];
+          if (!staticLinks && typeof memberId === "string") return <span {...props}>
+            <BotLink member={members?.get(memberId)}>{children}</BotLink>
+          </span>;
+          const taskId = data["data-task-id"];
           if (!showPreviews || typeof taskId !== "string") return <span {...props}>{children}</span>;
           const task = tasks?.get(taskId);
           const reference = taskReferences.get(taskId);

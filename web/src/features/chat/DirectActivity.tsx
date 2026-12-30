@@ -6,6 +6,7 @@ import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
+import { BotLink } from "./BotLink";
 import { Toast } from "../../ui/Toast";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
@@ -122,9 +123,11 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
       <div>
         <header>
           <span className="message-heading">
-            {data.text && <Avatar id={chat.bot_id} size={32} />}
+            {data.text && <BotLink botId={chat.bot_id} plain><Avatar id={chat.bot_id} size={32} /></BotLink>}
             <span className="message-author">
-              <MemberName id={chat.bot_id} tinted>{chat.bot_name}</MemberName>
+              <BotLink botId={chat.bot_id} plain={!!data.text}>
+                {data.text ? <MemberName id={chat.bot_id} tinted>{chat.bot_name}</MemberName> : chat.bot_name}
+              </BotLink>
               <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : t(statuses[state])}</small>
             </span>
           </span>

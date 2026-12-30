@@ -67,7 +67,7 @@ export function highlightMentions(ids: readonly string[], names: RecipientNames)
       children: [...remaining].map(id => {
         const name = names.get(id);
         const label = name ? name.recipient + (name.active ? "" : t("（已退出）")) : t("成员 {0}", id);
-        return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: "@" + label }] };
+        return { type: "element", tagName: "span", properties: { dataRecipientId: id }, children: [{ type: "text", value: "@" + label }] };
       }) });
   };
 }
@@ -140,5 +140,68 @@ export function highlightTaskReferences(references: readonly MessageReference[])
       });
     }
     visit(tree);
+  };
+}
+
+type NameMatch = (text: string, offset: number) => string | undefined;
+
+export function botNameMatcher(names: Iterable<string>): NameMatch | undefined {
+  const values = new Set(names);
+  if (!values.size) return;
+  const lengths = new Map<string, number[]>();
+  for (const name of values) {
+    const group = lengths.get(name[0]) ?? [];
+    if (!group.includes(name.length)) group.push(name.length);
+    lengths.set(name[0], group);
+  }
+  for (const group of lengths.values()) group.sort((a, b) => b - a);
+  return (text, offset) => {
+    const group = lengths.get(text[offset]);
+    if (!group) return;
+    for (const length of group) {
+      if (offset + length > text.length) continue;
+      const name = text.slice(offset, offset + length);
+      if (values.has(name)) return name;
+    }
+  };
+}
+
+export function botTextParts(text: string, matchName: NameMatch) {
+  const parts: { text: string; name?: string }[] = [];
+  const protectedRanges = [...text.matchAll(/[^\s，。！？；：、（）「」『』【】《》“”‘’,;!?()[\]{}"']+/gu)]
+    .filter(([word]) => /[\\/]|[\w.-]@|[\p{L}\d]\.[\p{L}\d]/u.test(word));
+  let range = 0;
+  let cursor = 0;
+  for (let offset = 0; offset < text.length; offset++) {
+    const name = matchName(text, offset);
+    if (!name) continue;
+    const start = offset > cursor && text[offset - 1] === "@" ? offset - 1 : offset;
+    const stop = offset + name.length;
+    offset = stop - 1;
+    while (range < protectedRanges.length && protectedRanges[range].index + protectedRanges[range][0].length <= start) range++;
+    if (range < protectedRanges.length && protectedRanges[range].index < stop) continue;
+    if ((asciiWordChar.test(name[0]) && start && asciiWordChar.test(text[start - 1])) ||
+      (asciiWordChar.test(name.at(-1)!) && stop < text.length && asciiWordChar.test(text[stop]))) continue;
+    if (start > cursor) parts.push({ text: text.slice(cursor, start) });
+    parts.push({ text: text.slice(start, stop), name });
+    cursor = stop;
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor) });
+  return parts;
+}
+
+export function highlightBots(matchName: NameMatch) {
+  return () => (tree: Root) => {
+    function visit(node: Element) {
+      if (["pre", "code", "a", "mark"].includes(node.tagName) || hasMentionBarClass(node) || node.properties.dataTaskId) return;
+      node.children = node.children.flatMap(child => {
+        if (child.type === "text") return botTextParts(child.value, matchName).map<ElementContent>(({ text, name }) =>
+          name ? { type: "element", tagName: "span", properties: { dataBotName: name }, children: [{ type: "text", value: text }] }
+            : { type: "text", value: text });
+        if (child.type === "element") visit(child);
+        return [child];
+      });
+    }
+    for (const child of tree.children) if (child.type === "element") visit(child);
   };
 }

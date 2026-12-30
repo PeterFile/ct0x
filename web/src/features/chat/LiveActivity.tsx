@@ -20,6 +20,7 @@ import { StreamingMessage } from "./StreamingMessage";
 import type { PreviewReference } from "./MessageContent";
 import { toolAction } from "../toolAction";
 import { recipientNames } from "./mentions";
+import { BotLink } from "./BotLink";
 import { useDecisionExpiry } from "../inbox/Inbox";
 import { duration } from "../trace/trace";
 import { OpenTrace } from "../trace/OpenTrace";
@@ -309,7 +310,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
-        {identity}
+        <BotLink member={record} plain>{identity}</BotLink>
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <Button type="button" variant="ghost" size="xs" aria-label={stopLabel} aria-description={target}
@@ -359,7 +360,9 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
             {text && (run.closed ? <Avatar id={run.member_id} size={32} /> :
               <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />)}
             <span className="message-author">
-              <MemberName id={run.member_id} tinted>{member}</MemberName>
+              <BotLink member={record} plain={!!text}>
+                {text ? <MemberName id={run.member_id} tinted>{member}</MemberName> : member}
+              </BotLink>
               {text && administratorId === run.member_id && <AdminMark />}
               {text && generating && <small className="live-generating">{t("生成中")}</small>}
               {failed > 0 && <span className="live-failures">{t("{0} 项失败", failed)}</span>}

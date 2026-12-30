@@ -1,0 +1,47 @@
+.chat-bot-link {
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: inherit;
+  white-space: inherit;
+  vertical-align: baseline;
+  user-select: text;
+}
+
+.chat-bot-name {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline: .08em;
+  vertical-align: baseline;
+  line-height: inherit;
+}
+
+.chat-bot-name > .avatar-art {
+  width: 1.5em;
+  height: 1.5em;
+  margin-inline: -.15em 0;
+  margin-block-start: -.1em;
+  vertical-align: -.4em;
+}
+
+.chat-bot-name > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-semibold);
+  line-height: 1.33;
+}
+
+.chat-bot-link:is(:hover, :focus-visible) strong {
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+
+.message[data-outgoing=true] .chat-markdown .chat-bot-name strong {
+  color: inherit;
+}

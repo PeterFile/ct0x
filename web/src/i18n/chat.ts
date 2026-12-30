@@ -2,6 +2,10 @@ import { translator } from "./index";
 
 export const t = translator({
   "频道成员": "Channel member",
+  "查看 Bot {0}": "View Bot {0}",
+  "查看成员 {0}": "View member {0}",
+  " 加入了群聊": " joined the group",
+  " 退出了群聊": " left the group",
   "你": "You",
   "成员": "Member",
   "平台": "Platform",
