@@ -80,6 +80,18 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, artifactsPath+"/notes", "", http.StatusOK, func(q request, in domain.ArtifactNoteAction, m domain.Mutation) (domain.ArtifactNoteResult, error) {
 			return s.ChangeArtifactNotes(q.ctx, q.id("project"), in, m)
 		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/browser-device", "", http.StatusOK, func(q request, in domain.BrowserControl, _ domain.Mutation) (domain.BrowserState, error) {
+			if !localPromptRequest(q.r) {
+				return domain.BrowserState{}, domain.Forbidden
+			}
+			return s.BrowserDevice(q.ctx, in)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/browser-messages", "", http.StatusCreated, func(q request, in domain.BrowserMessage, m domain.Mutation) (domain.MessageResult, error) {
+			if !localPromptRequest(q.r) {
+				return domain.MessageResult{}, domain.Forbidden
+			}
+			return s.SendBrowserMessage(q.ctx, q.id("chat"), in, m)
+		})),
 		localAccountRoute(read("/api/v1/me/routing", "", func(q request) (domain.RoutingReport, error) { return s.Routing(q.ctx) })),
 		localAccountRoute(change(http.MethodPut, "/api/v1/me/routing", "", http.StatusOK, func(q request, body domain.RoutingPolicy, m domain.Mutation) (domain.RoutingReport, error) {
 			return s.SaveRouting(q.ctx, body, m)

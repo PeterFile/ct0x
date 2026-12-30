@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentworkspace/internal/browserdevice"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
@@ -95,6 +96,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	models := adapter.MachineModels()
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
+		Browser:        &browserdevice.Host{},
 		DataDir:        cfg.dataDir,
 		SkillHTTP:      provider.PublicHTTPTransport(),
 		MaxActive:      cfg.maxActive,

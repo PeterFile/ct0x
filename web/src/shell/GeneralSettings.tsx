@@ -1,3 +1,4 @@
+import { BrowserSettings } from "../features/browser/BrowserDevice";
 import { useState } from "react";
 import { getLocale, setLocale, useLocale, type Locale } from "../i18n";
 import { t } from "../i18n/shell";
@@ -31,5 +32,6 @@ export function GeneralSettings() {
       </div>
       <LanguagePicker />
     </div>
+    <BrowserSettings />
   </div>;
 }

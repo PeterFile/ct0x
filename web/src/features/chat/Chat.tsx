@@ -1,3 +1,4 @@
+import { BrowserShare } from "../browser/BrowserDevice";
 import { byLocale, getLocale, useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
 import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
@@ -1684,6 +1685,11 @@ export function Chat({
               />
               <div className="composer-toolbar">
                 <div className="composer-file-wrap">
+                  {direct && <BrowserShare key={direct.id} chat={direct} disabled={!!(pending || writing || answering || stale)}
+                    onSent={result => {
+                      add([result.message]);
+                      onSent(result);
+                    }} />}
                   {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件")}
                     onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></Button> :
                   <DropdownMenu

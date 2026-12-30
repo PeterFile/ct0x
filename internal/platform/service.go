@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	Browser        BrowserHost
 	DataDir        string
 	SkillHTTP      http.RoundTripper
 	MaxActive      int
@@ -310,6 +311,9 @@ func (s *Service) Close() error {
 	s.closed = true
 	if s.cancel != nil {
 		s.cancel()
+	}
+	if s.cfg.Browser != nil {
+		s.cfg.Browser.Revoke(true)
 	}
 	s.wg.Wait()
 	return s.blobs.Close()

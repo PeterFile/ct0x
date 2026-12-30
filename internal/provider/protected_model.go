@@ -17,12 +17,14 @@ const protectedModelInterrupt = 150 * time.Millisecond
 var errProtectedModelOutput = errors.New("受限模型未返回唯一有效文本")
 
 type routeLaunch struct {
-	command *exec.Cmd
-	dir     string
-	current func() bool
-	cleanup func()
-	stop    func()
-	kernel  bool
+	command          *exec.Cmd
+	sealBrowserLogin func() bool
+	authorizeBrowser func() bool
+	dir              string
+	current          func() bool
+	cleanup          func()
+	stop             func()
+	kernel           bool
 }
 
 func (l routeLaunch) release(stopped bool) {
@@ -124,6 +126,10 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 			return "", turn, domain.Unavailable
 		}
 		turn.inspectionCurrent = launcher.current
+		if request.browser != nil {
+			request.browser.seal = launcher.sealBrowserLogin
+			request.browser.authorize = launcher.authorizeBrowser
+		}
 	}
 	if !launcher.current() {
 		return "", turn, domain.Unavailable
@@ -199,6 +205,9 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 		"environments": []any{}, "baseInstructions": request.Instructions,
 		"developerInstructions": request.Developer,
 	}
+	if request.browser != nil {
+		start["allowProviderModelFallback"] = false
+	}
 	if request.requiresBinding() && request.Model != "" {
 		start["model"] = request.Model
 	}
@@ -219,9 +228,13 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 			Status         struct{ Type string }
 		}
 	}
+	expectedProvider := "openai"
+	if request.browser != nil {
+		expectedProvider = browserModelProvider
+	}
 	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
 		started.Model == "" || started.Model != strings.TrimSpace(started.Model) || strings.ContainsAny(started.Model, "\r\n\t\x00") ||
-		started.Thread.Model != started.Model || started.ModelProvider != "openai" ||
+		started.Thread.Model != started.Model || started.ModelProvider != expectedProvider ||
 		(request.requiresBinding() && request.Model != "" && started.Model != request.Model) ||
 		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
@@ -243,11 +256,16 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	if err := request.recheckBinding(protocol.w, turn.inspectionCurrent); err != nil {
 		return "", err
 	}
-	turn.dispatched = true
-	response, err := protocol.callResponse("turn/start", map[string]any{
-		"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.Prompt}},
-		"environments": []any{}, "outputSchema": schema,
-	}, turn.consume)
+	var response codexFrame
+	if request.browser != nil {
+		response, err = request.browser.start(protocol, turn)
+	} else {
+		turn.dispatched = true
+		response, err = protocol.callResponse("turn/start", map[string]any{
+			"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.Prompt}},
+			"environments": []any{}, "outputSchema": schema,
+		}, turn.consume)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -262,6 +280,11 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	}
 	turn.id = accepted.Turn.ID
 	turn.acceptedObservations()
+	if request.browser != nil {
+		if err := request.browser.accept(); err != nil {
+			return "", err
+		}
+	}
 	for turn.terminal == nil {
 		var frame codexFrame
 		if err := protocol.w.read(&frame); err != nil {
