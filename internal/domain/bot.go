@@ -2,6 +2,10 @@ package domain
 
 import "time"
 
+func PublicBotText(text string) string {
+	return RedactInlineSecrets(RedactHistorySecrets(text))
+}
+
 type BotAvatar struct {
 	Shape string `json:"shape"`
 	Tint  string `json:"tint"`

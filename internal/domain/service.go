@@ -65,7 +65,8 @@ type Mutation struct {
 }
 
 type ReceiptQuery struct {
-	Operation string
+	TeamHostID ExecutionNodeID
+	Operation  string
 	Scope
 	TargetID ID
 	Source   BranchSource
@@ -170,6 +171,8 @@ type Service interface {
 	Channel(context.Context, Scope) (Channel, error)
 	ChannelByName(context.Context, ID, string) (Channel, error)
 	CreateQuickChannel(context.Context, QuickChannelInput, Mutation) (Channel, error)
+	CreateTeamGroup(context.Context, TeamGroupInput, Mutation) (TeamGroupReceipt, error)
+	AddTeamGroupMember(context.Context, Scope, TeamBotRef, Mutation) (TeamGroupReceipt, error)
 	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
 	UpdateChannel(context.Context, Scope, ScopeUpdate, Mutation) (Channel, error)
 	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)

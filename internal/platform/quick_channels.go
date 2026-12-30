@@ -109,7 +109,7 @@ func (s *Service) prepareQuickChannel(in domain.QuickChannelInput) (command[doma
 			}
 			emit(events, domain.EventMember, scope, member.ID)
 			if in.BotGroup {
-				if _, err := recordMessage(tx, events, scope, member.ID, domain.SourcePlatform, member.Name+" 加入了群聊"); err != nil {
+				if _, err := recordMessage(tx, events, scope, member.ID, domain.SourcePlatform, publicBotText(member.Name)+" 加入了群聊"); err != nil {
 					return domain.Channel{}, err
 				}
 			}
@@ -139,7 +139,7 @@ func recordGroupChange(tx domain.Transaction, events *[]domain.Event, scope doma
 	if member.Status == domain.MemberLeft {
 		suffix = " 退出了群聊"
 	}
-	_, err = recordMessage(tx, events, scope, member.ID, domain.SourcePlatform, member.Name+suffix)
+	_, err = recordMessage(tx, events, scope, member.ID, domain.SourcePlatform, publicBotText(member.Name)+suffix)
 	return err
 }
 

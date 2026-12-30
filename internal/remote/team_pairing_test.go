@@ -7,6 +7,12 @@ import (
 
 func PairTeamDevices(t *testing.T, business http.Handler, teamHostID string) (reader, writer, peer *http.Client, revokeWriter func()) {
 	t.Helper()
+	reader, writer, peer, revokeWriter, _ = PairTeamGroupDevices(t, business, teamHostID)
+	return
+}
+
+func PairTeamGroupDevices(t *testing.T, business http.Handler, teamHostID string) (reader, writer, peer *http.Client, revokeWriter func(), pairReadOnly func() *http.Client) {
+	t.Helper()
 	f := setupHost(t, teamHostID)
 	f.business = business
 	f.terminals, _ = business.(TerminalControl)
@@ -22,9 +28,19 @@ func PairTeamDevices(t *testing.T, business http.Handler, teamHostID string) (re
 		t.Fatal("批准工作区访问不应自动允许终端控制")
 	}
 	addr := f.host.api.Addr().String()
-	return client(t, f.state.Root, addr, &readOnly), client(t, f.state.Root, addr, &writable), client(t, f.state.Root, addr, &other), func() {
+	revokeWriter = func() {
 		f.call(command{Action: "remove", ID: second.id}, 204)
 	}
+	pairReadOnly = func() *http.Client {
+		invitation := f.scan()
+		if (<-submit(t, invitation, second.request(t, invitation))).status != http.StatusForbidden {
+			t.Fatal("撤销后旧设备身份仍能重新登记")
+		}
+		f.call(command{Action: "cancel", InvitationID: f.snapshot().InvitationID}, http.StatusNoContent)
+		downgraded := f.approve(phone(t))
+		return client(t, f.state.Root, addr, &downgraded)
+	}
+	return client(t, f.state.Root, addr, &readOnly), client(t, f.state.Root, addr, &writable), client(t, f.state.Root, addr, &other), revokeWriter, pairReadOnly
 }
 
 func TestTeamWorkspaceDeviceBinding(t *testing.T) {

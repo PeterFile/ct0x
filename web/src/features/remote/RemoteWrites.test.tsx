@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pendingWrites, readLocal, request, writeLocal, type Write } from "../../api/client";
 import { restoreClientState } from "../../api/clientState";
+import { appendDraftAttachment, draftStorageKey } from "../chat/draft";
 import { RemoteWrites } from "./RemoteWrites";
 
 vi.hoisted(() => document.head.insertAdjacentHTML("beforeend", '<meta name="ct0x-client" content="1">'));
@@ -229,4 +230,76 @@ it("主会话及分支回执带查询串时也不发给其他团队", async () =
     "/api/v1/bots/assistant/primary-chat/receipt?limit=1", "/api/v1/direct-chats/branches/receipt?limit=1",
   ]);
   expect(pendingWrites()).toEqual(writes);
+});
+
+const bots = ["小林", "小周"].map((name, i) => ({ bot_id: "b" + i, name, team_host_id: "team-a", public_role: "核对" }));
+const group = { group_name: "选题会", bots };
+const creation = { ...group, ...scope };
+const join = { ...scope, group_name: "", bots: [bots[0]], member_id: "new" };
+const sent = { ...receipt, team_host_id: "team-a", message: { ...receipt.message, recipient_member_ids: ["a", "b"] } };
+
+it.each([
+  { path: "/api/v1/bot-groups", body: group, success: creation, wrong: { ...creation, bots: bots.slice(1) } },
+  { path: "/api/v1/bot-groups", body: group, success: creation, wrong: { ...creation, bots: bots.map(b => ({ ...b, public_role: "已改" })) } },
+  { path: channel + "/bot-group/members", body: bots[0], success: join, wrong: { ...join, channel_id: "other" } },
+  { path: channel + "/bot-group/members", body: bots[0], success: join, wrong: { ...join, bots: [bots[1]] } },
+  { path: message.path, body: { ...message.body, recipient_member_ids: ["a", "b"], team_host_id: "team-a" },
+    success: sent, wrong: { ...sent, message: { ...sent.message, recipient_member_ids: ["b"] } } },
+])("团队群聊丢响应后仅原主机可确认，错位回执不能清账 $path", async ({ path, body, success, wrong }) => {
+  const write = { path, method: "POST", key: "team-write", body } as const;
+  host.mockRejectedValueOnce(new Error("断线")).mockResolvedValueOnce(Response.json(wrong)).mockResolvedValueOnce(Response.json(success));
+  await expect(request(path, write)).rejects.toThrow(/结果未知/);
+  const view = render(<RemoteWrites online teamHostID="team-b" />);
+  expect(host).toHaveBeenCalledTimes(1);
+  expect(pendingWrites()).toEqual([write]);
+  view.rerender(<RemoteWrites online teamHostID="team-a" />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(2));
+  const retry = await screen.findByRole("button", { name: "核对结果" });
+  expect(pendingWrites()).toEqual([write]);
+  fireEvent.click(retry);
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([path, path + "/receipt", path + "/receipt"]);
+  expect(host).toHaveBeenLastCalledWith(path + "/receipt", expect.objectContaining({
+    method: "POST", body: JSON.stringify(body), headers: expect.objectContaining({ "Idempotency-Key": write.key }),
+  }));
+});
+
+it("团队群的附件消息丢响应，原主机回执只清除同一主机同一附件草稿", async () => {
+  const content = "[资料.txt](" + channel + "/attachments/file/content)";
+  const body = { content, attachment_ids: ["file"], team_host_id: "team-a" };
+  appendDraftAttachment(channel, { id: "file", markdown: content }, "team-a");
+  const write = { ...message, body };
+  host.mockRejectedValueOnce(new Error("断线")).mockResolvedValueOnce(Response.json({
+    team_host_id: "team-a", message: { ...receipt.message, content },
+  }));
+  await expect(request(write.path, write)).rejects.toThrow(/结果未知/);
+  const key = draftStorageKey(channel, "team-a");
+  const view = render(<RemoteWrites online teamHostID="team-b" />);
+  expect(readLocal(key, null)).not.toBeNull();
+  view.rerender(<RemoteWrites online teamHostID="team-a" />);
+  await waitFor(() => expect(readLocal(key, null)).toBeNull());
+  expect(host.mock.calls.map(([url]) => url)).toEqual([message.path, message.path + "/receipt"]);
+  expect(readLocal(draft, null)).toEqual({ ...message.body, recipients: [] });
+});
+
+it("等待团队附件回执期间继续输入，未知结果不动草稿，确认后保留新文字和收件人", async () => {
+  const key = draftStorageKey(channel, "team-a");
+  const file = { id: "file", markdown: "[记录.txt](" + channel + "/attachments/file/content)" };
+  const body = { content: file.markdown, attachment_ids: ["file"], team_host_id: "team-a", recipient_member_ids: ["a"] };
+  const current = { team_host_id: "team-a", content: "下一条", attachments: [file], recipients: ["a"] };
+  const write = { ...message, body };
+  host.mockRejectedValueOnce(new Error("断线")).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({
+    team_host_id: "team-a", message: { ...receipt.message, content: file.markdown, recipient_member_ids: ["a"] },
+  }));
+  await expect(request(write.path, write)).rejects.toThrow(/结果未知/);
+  await writeLocal(key, current);
+  render(<RemoteWrites online teamHostID="team-a" />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(2));
+  const retry = await screen.findByRole("button", { name: "核对结果" });
+  expect(readLocal(key, null)).toEqual(current);
+  expect(pendingWrites()).toEqual([write]);
+  fireEvent.click(retry);
+  await waitFor(() => expect(readLocal(key, null)).toEqual({ team_host_id: "team-a", content: "下一条", recipients: ["a"] }));
+  expect(pendingWrites()).toEqual([]);
+  expect(host.mock.calls.map(([url]) => url)).toEqual([message.path, message.path + "/receipt", message.path + "/receipt"]);
 });
