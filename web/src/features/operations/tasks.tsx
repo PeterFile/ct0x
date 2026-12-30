@@ -396,7 +396,8 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
 
   function onScroll() {
     const panel = body.current;
-    if (question || timelineCount === 0 || !panel) {
+    if (question) return;
+    if (timelineCount === 0 || !panel) {
       setBehind(false);
       return;
     }
@@ -416,11 +417,7 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
     const panel = body.current;
     if (!panel) return;
     if (question) {
-      stickToBottom.current = false;
-      if (!editing(panel)) {
-        panel.scrollTop = 0;
-        setBehind(false);
-      }
+      if (stickToBottom.current && !editing(panel)) panel.scrollTop = 0;
       return;
     }
     if (timelineCount === 0) {

@@ -650,6 +650,63 @@ it("详情容器在异步底栏挂载收缩后保持锚定底部，用户主动�
   }
 });
 
+it.each([false, true])("问题从其他入口处理后保留原阅读方式，事先上滚 %s", async reading => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = {
+    ...scope, id: "export", title: "整理导出列", status: "running", revision: 2,
+    activity: [{ kind: "failed", actor: "m1", run: "r1", at: "2026-12-22T09:10:00Z", body: "首次执行失败" }],
+  };
+  const question: Decision = {
+    ...scope, id: "order", task_id: task.id, task_revision: task.revision, kind: "clarification", relay: "task_owner",
+    author_member_id: "m1", source_message_id: "origin", version: 1, status: "open",
+    question: { text: "要保留哪一列？" }, created_at: "2026-12-22T09:12:00Z",
+  };
+  const request = vi.fn(async (path: string) => path.endsWith("/tasks/export") ? task : { items: [] });
+  const panel = (questions: Decision[]) => <OperationsPanel section="tasks" focusedTask={task.id} scope={scope}
+    revision={0} members={[]} request={request as ApiRequest} taskDecisions={questions} />;
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(940);
+  const client = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(420);
+  try {
+    const { rerender } = render(panel([]));
+    const timeline = await screen.findByRole("region", { name: "任务活动" });
+    const body = timeline.closest(".task-body") as HTMLDivElement;
+    expect(body.scrollTop).toBe(940);
+    if (reading) {
+      body.scrollTop = 115;
+      fireEvent.scroll(body);
+      expect(screen.getByRole("button", { name: "最新活动" })).toBeVisible();
+    }
+    rerender(panel([question]));
+    expect(await screen.findByText("要保留哪一列？")).toBeVisible();
+    expect(body.scrollTop).toBe(reading ? 115 : 0);
+    fireEvent.scroll(body);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+    if (!reading) {
+      const answer = screen.getByRole("textbox", { name: "答复" });
+      answer.focus();
+      fireEvent.change(answer, { target: { value: "保留订单号" } });
+      body.scrollTop = 35;
+      fireEvent.scroll(body);
+      rerender(panel([{ ...question, id: "date", question: { text: "是否补上日期列？" } }, question]));
+      expect(answer).toHaveFocus();
+      expect(answer).toHaveValue("保留订单号");
+      expect(body.scrollTop).toBe(35);
+    }
+    height.mockReturnValue(1230);
+    rerender(panel([]));
+    expect(screen.queryByText("要保留哪一列？")).toBeNull();
+    if (reading) {
+      expect(body.scrollTop).toBe(115);
+      fireEvent.click(screen.getByRole("button", { name: "最新活动" }));
+    }
+    expect(body.scrollTop).toBe(1230);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+  } finally {
+    height.mockRestore();
+    client.mockRestore();
+  }
+});
+
 it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法组合期间忽略 Escape", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const task = { ...scope, id: "t1", title: "修复导出排序", status: "running", revision: 1 };
