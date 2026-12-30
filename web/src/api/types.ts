@@ -1507,11 +1507,13 @@ export type REST = {
   "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/schedules": Paged<import("./schedules").Schedule>;
-  "POST /api/v1/schedules/preview": Command<import("./schedules").ScheduleRule, { times: Timestamp[] }>;
+  "GET /api/v1/bots/{bot}/schedules": Paged<import("./schedules").Schedule>;
+  "POST /api/v1/schedules/preview": Command<import("./schedules").SchedulePreviewInput, import("./schedules").SchedulePreview>;
   "POST /api/v1/schedules": Command<import("./schedules").ScheduleInput, import("./schedules").Schedule>;
   "GET /api/v1/schedules/{schedule}": Response<import("./schedules").Schedule>;
+  "PUT /api/v1/schedules/{schedule}": Command<import("./schedules").ScheduleEdit, import("./schedules").Schedule>;
   "POST /api/v1/schedules/{schedule}/actions": Command<{ action: keyof typeof import("./schedules").scheduleActions; version: number }, import("./schedules").Schedule>;
-  "GET /api/v1/schedules/{schedule}/runs": Paged<import("./schedules").ScheduleRun>;
+  "GET /api/v1/schedules/{schedule}/runs": Query<PageQuery, import("./schedules").ScheduleRunPage>;
   "POST /api/v1/schedules/{schedule}/runs": Command<{ version: number }, import("./schedules").ScheduleRun>;
   "GET /api/v1/schedule-failures": Query<PageQuery & { state?: "open" | "archived" }, Page<import("./schedules").ScheduleFailure>>;
   "POST /api/v1/schedule-failures/{run}/archive": Command<Record<string, never>, import("./schedules").ScheduleFailure>;

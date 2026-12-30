@@ -40,11 +40,11 @@ func TestScheduledInspectionSleepRestartAndAccept(t *testing.T) {
 			t.Fatal(err)
 		}
 		choice := plannedInspection(t, f, target, "grant")
-		p := f.schedule(t, choice, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1})
+		p := f.schedule(t, choice, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5})
 		if err := f.s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(5*time.Minute + time.Second)
+		time.Sleep(25*time.Minute + time.Second)
 		start := func() {
 			t.Helper()
 			reopenFixture(t, &f)
@@ -55,7 +55,7 @@ func TestScheduledInspectionSleepRestartAndAccept(t *testing.T) {
 		}
 		start()
 		first := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded)
-		if first.Trigger != "scheduled" || first.Missed != 4 || !first.ScheduledAt.Equal(p.NextAt.Add(4*time.Minute)) ||
+		if first.Trigger != "scheduled" || first.Missed != 4 || !first.ScheduledAt.Equal(p.NextAt.Add(20*time.Minute)) ||
 			first.InspectionID != first.ID || driver.calls.Load() != 1 {
 			t.Fatal(first, driver.calls.Load())
 		}
@@ -63,7 +63,7 @@ func TestScheduledInspectionSleepRestartAndAccept(t *testing.T) {
 		if same := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded); same.ID != first.ID || driver.calls.Load() != 1 {
 			t.Fatal(same)
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(5 * time.Minute)
 		synctest.Wait()
 		next := f.waitSchedule(t, p.ID, 2, domain.ScheduleSucceeded)
 		if next.InspectionID == "" || next.InspectionID == first.InspectionID || next.Missed != 0 || driver.calls.Load() != 2 {
@@ -219,6 +219,17 @@ func TestScheduledInspectionBudgetBeforeClaimAndDispatch(t *testing.T) {
 	}
 }
 
+func (f fixture) legacyInspectionSchedule(t *testing.T, target domain.ScheduleTarget, first time.Time) domain.Schedule {
+	t.Helper()
+	plan := f.schedule(t, target, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 5, At: &first})
+	plan.Rule.IntervalMinutes = 1
+	plan.Version++
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.EditSchedule(plan) }); err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
 func TestScheduledInspectionOverlapAndAutomaticFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, driver, target := inspectionFixture(t, "")
@@ -240,7 +251,7 @@ func TestScheduledInspectionOverlapAndAutomaticFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now().UTC().Add(time.Second)
-		p := f.schedule(t, choice, domain.ScheduleRule{Kind: "interval", IntervalMinutes: 1, At: &start})
+		p := f.legacyInspectionSchedule(t, choice, start)
 		synctest.Wait()
 		time.Sleep(time.Second)
 		synctest.Wait()

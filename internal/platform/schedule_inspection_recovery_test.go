@@ -225,7 +225,7 @@ func TestScheduledInspectionKeepsQueuePosition(t *testing.T) {
 		for i := range 5 {
 			start := first.Add(time.Duration(i) * time.Second)
 			choice := grantInspectionBot(t, f, target, i)
-			last = f.schedule(t, choice, domain.ScheduleRule{Kind: "interval", At: &start, IntervalMinutes: 1})
+			last = f.legacyInspectionSchedule(t, choice, start)
 		}
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)

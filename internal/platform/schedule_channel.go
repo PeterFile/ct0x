@@ -45,13 +45,9 @@ func validateScheduledChannel(t domain.ScheduleTarget) error {
 
 type scheduledChannelTarget struct {
 	scope  domain.Scope
+	botID  domain.ID
 	policy domain.Policy
 	task   domain.TaskDetails
-}
-
-func (s *Service) resolveScheduledChannel(r domain.Reader, in *domain.ScheduleInput, admission bool) error {
-	_, err := s.scheduledChannelTarget(r, &in.Target, admission)
-	return err
 }
 
 func (s *Service) scheduledChannelTarget(r domain.Reader, t *domain.ScheduleTarget, admission bool) (target scheduledChannelTarget, err error) {
@@ -92,6 +88,7 @@ func (s *Service) scheduledChannelTarget(r domain.Reader, t *domain.ScheduleTarg
 			return target, ownerUnavailable
 		}
 	}
+	target.botID = member.BotID
 	if t.Kind == "subarea" {
 		task, err := r.Task(target.scope, t.TaskID)
 		if err != nil {

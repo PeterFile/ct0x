@@ -84,6 +84,20 @@ button.schedule-summary[aria-expanded="true"] { background: var(--color-selected
   color: var(--color-secondary);
 }
 .schedule-hint { color: var(--color-secondary); }
+.schedule-history-limit { margin-inline-start: var(--space-2); font-size: var(--text-meta); font-weight: var(--weight-normal); }
+.schedule-triggers {
+  color: var(--color-secondary);
+  line-height: 1.55;
+  font-size: var(--text-compact);
+}
+.schedule-triggers dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin-block: var(--space-3);
+}
+.schedule-triggers dt { color: var(--color-heading); font-weight: var(--weight-medium); }
+.schedule-triggers dd { margin: 0; }
 .schedule-content {
   max-height: 12rem;
   white-space: pre-wrap;

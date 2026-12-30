@@ -50,12 +50,18 @@ function sameAssignment(detail: TaskDetails, task: Task, memberId: string) {
     mandate.task_id === task.id && mandate.task_revision === task.revision && mandate.assignee_member_id === memberId;
 }
 
-export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoices) {
+export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoices, original?: ChannelScheduleTarget) {
   const [drafts, setDrafts] = useState<Partial<Record<Kind, Draft>>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [revision, refresh] = useReducer(n => n + 1, 0);
   const readError = useId();
-  const draft = kind && drafts[kind];
+  const draft = original ? {
+    projectId: original.project_id, botId: original.bot_id,
+    channelId: "channel_id" in original ? original.channel_id : undefined,
+    memberId: "member_id" in original ? original.member_id : undefined,
+    taskId: original.kind === "subarea" ? original.task_id : undefined,
+    assignmentId: original.kind === "subarea" ? original.assignment_id : undefined,
+  } : kind && drafts[kind];
   const { projectId = "", channelId = "", memberId = "", taskId = "", assignmentId, botId = "" } = draft ?? {};
   const projects = choices.projects?.filter(item => validId(item.id) && !item.archived_at && (kind !== "new_channel" || !item.unassigned));
   const project = projects?.find(item => item.id === projectId);
@@ -84,9 +90,9 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   const error = choices.projectError || (fresh ? choices.botError : channelList.error || memberList.error || taskList.error || detail.error);
 
   useEffect(() => {
-    if (!kind || !draft || assignmentId || !currentAssignment || error || loading) return;
+    if (!kind || !draft || original || assignmentId || !currentAssignment || error || loading) return;
     setDrafts(previous => ({ ...previous, [kind]: { ...draft, assignmentId: currentAssignment } }));
-  }, [kind, draft, assignmentId, currentAssignment, error, loading]);
+  }, [kind, draft, original, assignmentId, currentAssignment, error, loading]);
 
   useEffect(() => {
     if (!kind || loading) return;
@@ -109,10 +115,10 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   }
 
   const key = [kind, projectId, channelId, memberId, taskId, botId].join("/");
-  const message = messages[key] ?? "";
+  const message = messages[key] ?? original?.content ?? "";
   const content = message.trim();
   const hasAttachment = attachment.test(content);
-  const assigned = currentAssignment && (!assignmentId || assignmentId === currentAssignment) ? currentAssignment : undefined;
+  const assigned = currentAssignment && (!original && !assignmentId || assignmentId === currentAssignment) ? currentAssignment : undefined;
   const ready = fresh ? !!bot : !!member && !!channel && (!existingTask || !!assigned);
   const names = recipientNames(members ?? []);
   const recipient = member && names.get(member.id)?.recipient;
@@ -158,25 +164,25 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   ];
 
   const messageTip = t("执行时可能产生模型费用。请勿填写密钥。");
-  const projectField = <label>{t("执行项目")}<Select value={projectId} options={projectOptions}
+  const projectField = <label>{t("执行项目")}<Select value={projectId} disabled={!!original} options={projectOptions}
     onChange={event => update({ projectId: event.target.value })} /></label>;
 
   const fields = <>
     <div className="schedule-fields">
       {projectField}
-      {fresh ? <label>{t("执行 Bot")}<Select value={botId} options={botOptions}
+      {fresh ? <label>{t("执行 Bot")}<Select value={botId} disabled={!!original} options={botOptions}
         onChange={event => update({ projectId, botId: event.target.value })} /></label> : <>
-        <label>{t("频道")}<Select value={channelId} disabled={!project || !channels} options={channelOptions}
+        <label>{t("频道")}<Select value={channelId} disabled={!!original || !project || !channels} options={channelOptions}
           onChange={event => {
             const next = channels?.find(item => item.id === event.target.value);
             update({ projectId, channelId: next?.id, memberId: kind === "channel" ? next?.default_chat_member_id : undefined });
           }} /></label>
         {existingTask ? <label className="schedule-full">{t("任务子区")}<Select value={task && (assigned || loading || error) ? taskId : ""}
-          disabled={!channel || !tasks || !members} options={taskOptions} onChange={event => {
+          disabled={!!original || !channel || !tasks || !members} options={taskOptions} onChange={event => {
             const next = tasks?.find(item => item.id === event.target.value);
             update({ projectId, channelId, taskId: next?.id, memberId: next?.assignee_member_id });
           }} /></label> : <label className="schedule-full">{kind === "channel" ? t("收件人") : t("任务负责人")}<Select value={memberId}
-          disabled={!channel || !members} options={memberOptions}
+          disabled={!!original || !channel || !members} options={memberOptions}
           onChange={event => update({ projectId, channelId, memberId: event.target.value })} /></label>}
       </>}
     </div>
@@ -203,5 +209,5 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
       disabled={!ready} value={message} onValueChange={text => setMessages({ ...messages, [key]: text })}
       error={hasAttachment && t("定时工作不能复用附件链接，请移除后再创建。")} />
   </>;
-  return { dirty, target, fields };
+  return { dirty: original ? message !== original.content : dirty, target, fields, botId: member?.bot_id };
 }
