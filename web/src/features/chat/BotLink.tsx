@@ -38,6 +38,19 @@ export function BotLinks({ bots, members, onOpen, children }: {
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
 }
 
+export function DirectNoticeNames({ botId, name, text, children }: {
+  botId: string; name: string; text: string; children: ReactNode;
+}) {
+  const index = useContext(Directory);
+  const matchName = useContext(BotMatcher);
+  const bot = index?.byID.get(botId);
+  const verified = bot?.name === name && index?.byName.get(name) === bot && matchName?.(text, 0) === name &&
+    /^已(?:添加|创建|更新|暂停|恢复|取消|删除)(?:例行任务|定时任务|定时计划)[。！]?$/.test(text.slice(name.length));
+  const match = useMemo(() => verified ? (value: string, offset: number) =>
+    value === text && offset === 0 ? name : undefined : undefined, [verified, name, text]);
+  return <BotMatcher value={match}>{children}</BotMatcher>;
+}
+
 type LinkProps = { plain?: boolean; children: ReactNode; author?: ChatAuthor };
 
 function ChannelLink({ member, plain, children, author }: LinkProps & { member: Member }) {

@@ -31,7 +31,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
-import { BotLink, BotMatcher, BotText } from "./BotLink";
+import { BotLink, BotMatcher, BotText, DirectNoticeNames } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -1369,8 +1369,10 @@ export function Chat({
               references={message.references} members={memberById} tasks={tasksById}
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
-            const plainNames = direct && (direct.handoff || message.handoff_request || message.source_kind === "platform");
-            const content = receipt || (plainNames ? <BotMatcher value={undefined}>{body}</BotMatcher> : body);
+            const directNotice = direct && message.source_kind === "platform";
+            const plainNames = direct && (direct.handoff || message.handoff_request);
+            const content = receipt || (plainNames ? <BotMatcher value={undefined}>{body}</BotMatcher> :
+              directNotice ? <DirectNoticeNames botId={direct.bot_id} name={direct.bot_name} text={message.content}>{body}</DirectNoticeNames> : body);
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const branchAction = !readOnly && branchList && message.subarea_id === subareaId && inChat(message, path) &&

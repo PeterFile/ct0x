@@ -224,6 +224,37 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   expect(writes).toEqual([]);
 });
 
+it("私聊普通事件核实当前身份，旧交接提示即使同名也不自动跳转", async () => {
+  const stale = { ...chat(b, "更名前的私聊"), bot_id: "old" };
+  const { feeds, writes } = setup([chat(a, "原私聊"), stale], false, [
+    { ...bot, id: "old", name: "新名字" }, { ...bot, id: "long", name: "林青山" },
+  ]);
+  const notices = [
+    "已创建 Bot 林青山。", "已创建 Bot 赵林青。", "林青山已添加例行任务",
+    "等待你确认是否发给 林青", "已发消息给 林青", "已取消发给 林青 的消息", "收到 林青 的回复",
+    "来自 林青 私聊的交接", "林青 的交接结果未知，请在交接会话核对原执行", "林青 未完成交接，授权已变化",
+    "已记住，林青 联系其他 Bot 前会先问你", "已记住，林青 不会再私下联系其他 Bot", "已允许 林青 按你的指令联系其他 Bot",
+  ];
+  const event = (chatId: string, text: string, seq = 1) => ({
+    ...message(chatId, text, seq), source_kind: "platform" as const, sender_id: "platform",
+  });
+  feeds.set(a, [...notices, "林青已添加例行任务"].map((text, index) => event(a, text, index + 1)));
+  feeds.set(b, [event(b, "林青已更新例行任务")]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 原私聊" }));
+  const list = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const ordinary = await list.findByRole("button", { name: "查看 Bot 林青" });
+  expect(ordinary.closest("article")).toHaveTextContent("林青已添加例行任务");
+  for (const text of notices) {
+    const row = list.getByText(text).closest("article")!;
+    expect(within(row).queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+  }
+  fireEvent.click(button("私聊 更名前的私聊"));
+  const staleRow = (await screen.findByText("林青已更新例行任务")).closest("article")!;
+  expect(within(staleRow).queryByRole("button", { name: "查看 Bot 林青" })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
 it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复用原题草稿，回执跳到原提问和原答复", async () => {
   const { feeds, questions, writes } = setup([chat(a, "校对"), chat(b, "校对")]);
   const first = "按哪个月汇总？";
