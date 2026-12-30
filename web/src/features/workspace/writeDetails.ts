@@ -163,6 +163,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
       blocked = t("关联项目已永久删除，此私聊已只读。");
       warning = "";
     } else if (segments[1] && !chat || projectId && (!project || project.archived_at)) unavailable = t("暂时无法核对原私聊或项目，请重新读取后重试。");
+  } else if (kind === "bots" && segments[2] === "check-ins" && last === "dismiss") {
+    action = "忽略主 Bot 跟进";
+    summary = "Bot " + decode(segments[1]) + " · " + (input.kind === "welcome" ? t("首次问候") : field("id"));
   } else if (kind === "bots" && last === "primary") {
     action = "设为主 Bot";
     summary = "Bot " + decode(segments[1]);

@@ -181,6 +181,7 @@ type Reader interface {
 	ArtifactPacket(turnID, packetID ID, offset int64, length int) ([]byte, int64, error)
 	Conversations() (Conversations, error)
 	PrimaryChatID(ID) (ID, error)
+	BotCheckinPending(BotCheckinKey) (bool, error)
 	DirectChatReader
 	ScheduleReader
 	DocumentReader
@@ -352,6 +353,7 @@ type Reader interface {
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Inbox(ID) ([]InboxChannel, error)
 	InboxMessages(ID, Scope, ID, bool, PageQuery) (Page[InboxMessage], error)
+	CurrentDecisionReport(ID, ID) (DecisionReport, error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)
@@ -427,6 +429,7 @@ type Transaction interface {
 	ScopeBusy(Scope) (bool, error)
 	SaveBot(Bot) error
 	SetPrimaryBot(ID) error
+	DismissBotCheckin(BotCheckinKey) error
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)
@@ -435,7 +438,6 @@ type Transaction interface {
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
 	ReconcileMemberDecisions(Scope, ID, time.Time) ([]DecisionRef, error)
 	MatchingPendingDecision(Decision) (Decision, error)
-	CurrentDecisionReport(ID, ID) (DecisionReport, error)
 	InsertDecisionReport(DecisionReport) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertContextFact(ContextFact) error
