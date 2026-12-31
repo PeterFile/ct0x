@@ -87,6 +87,65 @@ async page => {
   await page.keyboard.press("Escape");
   await actions.waitFor({ state: "hidden" });
   const open = button(answer, "查看 Bot 记忆管理员");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open.scrollIntoViewIfNeeded();
+  const triggerBox = await open.boundingBox();
+  if (!triggerBox) throw Error("无法定位 Bot 触发器");
+  const triggerX = triggerBox.x + triggerBox.width / 2;
+  const triggerY = triggerBox.y + triggerBox.height / 2;
+  await page.mouse.move(triggerX, triggerY);
+  await page.waitForTimeout(120);
+  await page.mouse.move(triggerX + 260, triggerY);
+  await page.waitForTimeout(350);
+  if (await page.getByRole("dialog", { name: "成员预览 记忆管理员" }).count()) {
+    throw Error("鼠标快速滑过时不应立即触发 Hover Card");
+  }
+  await page.mouse.move(triggerX, triggerY);
+  const hoverCard = page.getByRole("dialog", { name: "成员预览 记忆管理员" });
+  await hoverCard.waitFor();
+  const triggerStyle = await open.evaluate(el => {
+    const style = getComputedStyle(el);
+    const strong = el.querySelector("strong");
+    return {
+      bg: style.backgroundColor,
+      radius: parseFloat(style.borderTopLeftRadius),
+      underline: strong ? getComputedStyle(strong).textDecorationLine : "",
+      hoverOpen: el.getAttribute("data-hover-open"),
+    };
+  });
+  if (triggerStyle.underline.includes("underline")) throw Error("悬停 Bot 名称不应出现下划线");
+  if (!triggerStyle.bg || triggerStyle.bg === "rgba(0, 0, 0, 0)" || triggerStyle.bg === "transparent") {
+    throw Error("悬停 Bot 触发器缺少圆角背景高亮");
+  }
+  if (!(triggerStyle.radius > 0)) throw Error("悬停 Bot 触发器缺少圆角");
+  if (triggerStyle.hoverOpen !== "true") throw Error("打开浮层时未同步 data-hover-open");
+  const cardText = await hoverCard.textContent();
+  if (!cardText?.includes("管理记忆") || !cardText.includes("test")) {
+    throw Error("Bot Hover Card 内容不完整: " + cardText);
+  }
+  await page.screenshot({ path: "bot-hover-card.png", animations: "disabled" });
+  const cardBox = await hoverCard.boundingBox();
+  if (!cardBox) throw Error("无法定位 Hover Card");
+  const targetX = Math.min(Math.max(triggerX, cardBox.x + 12), cardBox.x + cardBox.width - 12);
+  const gapMidY = cardBox.y >= triggerBox.y + triggerBox.height
+    ? (triggerBox.y + triggerBox.height + cardBox.y) / 2
+    : (cardBox.y + cardBox.height + triggerBox.y) / 2;
+  await page.mouse.move(targetX, gapMidY, { steps: 6 });
+  await page.waitForTimeout(260);
+  if (!await hoverCard.isVisible()) throw Error("经过透明桥接区时 Hover Card 断触关闭");
+  await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2, { steps: 6 });
+  await page.waitForTimeout(260);
+  if (!await hoverCard.isVisible()) throw Error("移入 Hover Card 后意外关闭");
+  if (await open.getAttribute("data-hover-open") !== "true") throw Error("移入 Hover Card 后触发器高亮丢失");
+  await page.mouse.move(cardBox.x + cardBox.width + 60, cardBox.y + cardBox.height / 2);
+  await page.waitForTimeout(100);
+  if (!await hoverCard.isVisible()) throw Error("移出浮层后未保留离场缓冲");
+  await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+  await page.waitForTimeout(280);
+  if (!await hoverCard.isVisible()) throw Error("缓冲期内移回浮层未取消关闭");
+  await page.mouse.move(cardBox.x + cardBox.width + 60, cardBox.y + cardBox.height / 2);
+  await hoverCard.waitFor({ state: "hidden" });
+  if (await open.getAttribute("data-hover-open") !== null) throw Error("关闭浮层后未清除 data-hover-open");
   await open.press("Enter");
   const profile = page.getByRole("region", { name: "Bot 工作区" });
   const field = name => profile.getByRole("textbox", { name, exact: true }).inputValue();

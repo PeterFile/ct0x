@@ -182,7 +182,7 @@ const inlineComponents: Components = {
     const { staticLinks, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);
     const data = props as Record<string, unknown>;
     const botName = data["data-bot-name"];
-    if (!staticLinks && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
+    if (!staticLinks && typeof botName === "string") return <BotLink name={botName} hoverCard={showPreviews}>{children}</BotLink>;
     const memberId = data["data-recipient-id"];
     if (!staticLinks && typeof memberId === "string") return <span {...props}>
       <BotLink member={members?.get(memberId)}>{children}</BotLink>

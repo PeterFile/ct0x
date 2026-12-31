@@ -56,6 +56,7 @@ export const t = translator({
   "{0}（{1}）": "{0} ({1})",
   "查看 Bot {0}": "View Bot {0}",
   "查看成员 {0}": "View member {0}",
+  "主 Bot": "Primary Bot",
   " 加入了群聊": " joined the group",
   " 退出了群聊": " left the group",
   "群发": "Broadcast",

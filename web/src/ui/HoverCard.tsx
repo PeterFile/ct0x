@@ -13,6 +13,7 @@ import {
   type FocusEvent,
   type HTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactElement,
   type ReactNode,
@@ -73,10 +74,13 @@ type PanelPosition = {
 
 type TriggerElementProps = HTMLAttributes<HTMLElement> & {
   ref?: Ref<HTMLElement>;
+  "data-hover-open"?: "true";
 };
 
 const GAP = 8;
 const VIEWPORT_MARGIN = 8;
+const INTENT_MIN_DISTANCE = 10;
+const INTENT_MIN_VELOCITY = 0.15;
 const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary"]);
 const INTERACTIVE_ROLES = new Set([
   "application", "button", "checkbox", "combobox", "gridcell", "link", "listbox",
@@ -335,7 +339,8 @@ function HoverCardPanel({
       const triggerCenterX = triggerRect.left + triggerRect.width / 2;
       const originX = Math.round(Math.min(Math.max(0, triggerCenterX - viewportLeft), panelWidth) / scaleX);
       const x = Math.round(rootRect ? (viewportLeft - rootRect.left) / scaleX : viewportLeft);
-      const y = Math.round(rootRect ? (viewportTop - rootRect.top) / scaleY : viewportTop);
+      const rawY = rootRect ? (viewportTop - rootRect.top) / scaleY : viewportTop;
+      const y = side === "bottom" ? Math.floor(rawY) : Math.ceil(rawY);
 
       setPos(prev =>
         prev.ready &&
@@ -469,6 +474,7 @@ export function HoverCard({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const intentAnchorRef = useRef<{ x: number; y: number; at: number; delay: number } | null>(null);
   const pointerInsideTriggerRef = useRef(false);
   const pointerInsidePanelRef = useRef(false);
   const focusInsideTriggerRef = useRef(false);
@@ -492,6 +498,7 @@ export function HoverCard({
   });
 
   const clearOpenTimer = useCallback(() => {
+    intentAnchorRef.current = null;
     openGuardAbortRef.current?.abort();
     openGuardAbortRef.current = null;
     if (openTimerRef.current !== null) {
@@ -706,6 +713,33 @@ export function HoverCard({
     const warm = group?.prepareOpen(cardId) ?? false;
     const delay = warm && group ? Math.min(openDelay, group.warmOpenDelay) : openDelay;
     scheduleOpen(delay);
+    if (delay > 0) {
+      intentAnchorRef.current = { x: event.clientX, y: event.clientY, at: Date.now(), delay };
+    }
+  };
+
+  const handleTriggerPointerMove = (event: PointerEvent<HTMLElement>) => {
+    triggerProps.onPointerMove?.(event);
+    if (
+      disabled ||
+      isOpenRef.current ||
+      openTimerRef.current === null ||
+      event.pointerType === "touch" ||
+      Boolean(event.buttons)
+    ) {
+      return;
+    }
+    const anchor = intentAnchorRef.current;
+    if (!anchor) return;
+    const distance = Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y);
+    if (distance < INTENT_MIN_DISTANCE) return;
+    const now = Date.now();
+    const velocity = distance / Math.max(now - anchor.at, 1);
+    const nextAnchor = { x: event.clientX, y: event.clientY, at: now, delay: anchor.delay };
+    if (velocity >= INTENT_MIN_VELOCITY) {
+      scheduleOpen(anchor.delay);
+    }
+    intentAnchorRef.current = nextAnchor;
   };
 
   const handleTriggerPointerLeave = (event: PointerEvent<HTMLElement>) => {
@@ -845,8 +879,21 @@ export function HoverCard({
     ? [triggerProps["aria-describedby"], panelId].filter(Boolean).join(" ")
     : triggerProps["aria-describedby"];
 
+  const handleTriggerClick = (event: MouseEvent<HTMLElement>) => {
+    triggerProps.onClick?.(event);
+    if (event.defaultPrevented) return;
+    if (
+      triggerProps.onClick ||
+      (event.target instanceof Element &&
+        event.target.closest('button, a[href], [role="button"]'))
+    ) {
+      closeImmediate();
+    }
+  };
+
   const clonedTrigger = cloneElement(trigger, {
     ref: setTriggerRef,
+    "data-hover-open": isOpen ? "true" : undefined,
     ...(isInteractiveTrigger
       ? {
           "aria-expanded": isOpen,
@@ -855,11 +902,9 @@ export function HoverCard({
       : {
           "aria-describedby": describedBy,
         }),
-    onClick: triggerProps.onClick && (event => {
-      triggerProps.onClick?.(event);
-      if (!event.defaultPrevented) closeImmediate();
-    }),
+    onClick: handleTriggerClick,
     onPointerEnter: handleTriggerPointerEnter,
+    onPointerMove: handleTriggerPointerMove,
     onPointerLeave: handleTriggerPointerLeave,
     onPointerDown: handleTriggerPointerDown,
     onFocus: handleTriggerFocus,

@@ -213,22 +213,22 @@ function MemberNoticeText({ content, created, creator }: {
 }) {
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}<BotLink member={created}>{administrator[1]}</BotLink>{t("」已加入频道")}
+    {t("新建的管理员「")}<BotLink member={created} hoverCard>{administrator[1]}</BotLink>{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
   for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
     if (content.length <= event.length || !content.endsWith(event)) continue;
     const name = content.slice(0, -event.length);
-    return <><BotLink member={created}>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
+    return <><BotLink member={created} hoverCard>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
   }
   const temporary = content.match(/^(.+?)创建了临时成员「(.+?)」(.*)$/su);
-  if (!temporary) return <BotText text={content} />;
+  if (!temporary) return <BotText text={content} hoverCard />;
   const [, author, name, suffix] = temporary;
   const joined = "，已加入频道";
   const details = suffix.endsWith(joined) ? suffix.slice(0, -joined.length) : suffix;
   const role = created?.role && `（角色：${created.role}）`;
   return <>
-    <BotLink member={creator}>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created}>{name}</BotLink>{t("」")}
+    <BotLink member={creator} hoverCard>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created} hoverCard>{name}</BotLink>{t("」")}
     {details && details !== role ? suffix : suffix.endsWith(joined) && t(joined)}
   </>;
 }
@@ -1496,7 +1496,7 @@ export function Chat({
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
-                        <StatusMark state={notice.result} /><BotText text={notice.text} />
+                        <StatusMark state={notice.result} /><BotText text={notice.text} hoverCard={!inherited && !filesUnavailable} />
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
                         onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}

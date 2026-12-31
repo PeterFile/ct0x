@@ -1,10 +1,19 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
 import type { BotConversation, Member } from "../../api/types";
+import { HoverCardGroup } from "../../ui/HoverCard";
+import { MemberActivity } from "../members/MemberActivity";
 import { BotLinks } from "./BotLink";
 import { recipientNames } from "./mentions";
 import { MessageContent } from "./MessageContent";
 import { StreamingMessage } from "./StreamingMessage";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const bot: BotConversation = { id: "b1", name: "小圆", avatar: { shape: "star", tint: "blue" } };
 const member: Member = { id: "m1", bot_id: bot.id, name: bot.name, project_id: "p", channel_id: "c",
@@ -146,4 +155,129 @@ it.each([
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看成员 小圆" }));
   expect(screen.getByRole("menu", { name: "小圆 接任" })).toBeVisible();
+});
+
+it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 Hover Intent 延迟展示成员信息卡并保留离场缓冲", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const css = readFileSync(resolve(import.meta.dirname, "bot-link.css"), "utf8");
+  expect(css).not.toContain(".chat-bot-link:is(:hover, :focus-visible) strong");
+  expect(css).toContain(".chat-bot-link.chat-bot-name:is(:hover, :focus-visible, [data-hover-open=\"true\"])");
+  expect(css).toContain("border-radius: var(--radius-sm);");
+  expect(css).toContain(".member-name-trigger:has(> .chat-bot-name):is(:hover, :focus-visible) strong");
+  expect(css).toContain("text-decoration: none;");
+
+  const open = vi.fn();
+  const detailedBot: BotConversation = {
+    ...bot,
+    id: "b-cloud",
+    name: "小云",
+    role: "负责架构评审",
+    provider_id: "codex",
+    model: "gpt-5",
+    primary: true,
+    avatar: { shape: "cloud", tint: "red" },
+  };
+  const channelBot: BotConversation = {
+    ...bot,
+    id: "b-star",
+    name: "小圆",
+    role: "默认说明",
+    avatar: { shape: "star", tint: "blue" },
+  };
+  const channelMember: Member = {
+    ...member,
+    id: "m-star",
+    bot_id: channelBot.id,
+    name: channelBot.name,
+    role: "频道前端",
+    provider_id: "claude",
+    model: "sonnet",
+  };
+  const guestMember: Member = {
+    ...member,
+    id: "m-guest",
+    bot_id: undefined,
+    name: "校对",
+    role: "文案复核",
+    provider_id: "pi",
+  };
+
+  render(
+    <MemberActivity runs={new Map()} fresh offline={false} decisions={[]}>
+      <HoverCardGroup>
+        <BotLinks bots={[detailedBot, channelBot]} members={[channelMember, guestMember]} onOpen={open}>
+          <MessageContent path="/chat" content="现有 小云、小圆 和 校对 参与核对。" hoverPreviews />
+          <StreamingMessage path="/chat" content="流式中的 小云 不弹出。" active />
+        </BotLinks>
+      </HoverCardGroup>
+    </MemberActivity>,
+  );
+
+  const cloudButtons = screen.getAllByRole("button", { name: "查看 Bot 小云" });
+  const persistedCloud = cloudButtons[0];
+  const streamingCloud = cloudButtons[1];
+  expect(streamingCloud.closest(".ui-hover-card-root")).toBeNull();
+
+  fireEvent.pointerEnter(persistedCloud, { pointerType: "mouse", buttons: 0, clientX: 10, clientY: 10 });
+  act(() => vi.advanceTimersByTime(150));
+  fireEvent.pointerLeave(persistedCloud, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.pointerEnter(persistedCloud, { pointerType: "mouse", buttons: 0, clientX: 10, clientY: 10 });
+  act(() => vi.advanceTimersByTime(349));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  const cloudCard = screen.getByRole("dialog", { name: "成员预览 小云" });
+  expect(persistedCloud).toHaveAttribute("data-hover-open", "true");
+  expect(cloudCard).toHaveTextContent("主 Bot");
+  expect(cloudCard).toHaveTextContent("负责架构评审");
+  expect(cloudCard).toHaveTextContent("codex");
+  expect(cloudCard).toHaveTextContent("gpt-5");
+
+  fireEvent.pointerLeave(persistedCloud, { pointerType: "mouse", relatedTarget: cloudCard });
+  fireEvent.pointerEnter(cloudCard, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.getByRole("dialog", { name: "成员预览 小云" })).toBeInTheDocument();
+  expect(persistedCloud).toHaveAttribute("data-hover-open", "true");
+
+  fireEvent.pointerLeave(cloudCard, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(219));
+  expect(screen.getByRole("dialog", { name: "成员预览 小云" })).toBeInTheDocument();
+  fireEvent.pointerEnter(cloudCard, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.getByRole("dialog", { name: "成员预览 小云" })).toBeInTheDocument();
+
+  fireEvent.pointerLeave(cloudCard, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(220));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(persistedCloud).not.toHaveAttribute("data-hover-open");
+
+  act(() => vi.advanceTimersByTime(400));
+  const starButton = screen.getByRole("button", { name: "查看 Bot 小圆" });
+  fireEvent.pointerEnter(starButton, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(350));
+  const starCard = screen.getByRole("dialog", { name: "成员预览 小圆" });
+  expect(starCard).toHaveTextContent("空闲");
+  expect(starCard).toHaveTextContent("频道前端");
+  expect(starCard).toHaveTextContent("claude");
+  expect(starCard).toHaveTextContent("sonnet");
+  fireEvent.click(starButton);
+  expect(open).toHaveBeenCalledExactlyOnceWith(channelBot.id);
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(400));
+  const guestButton = screen.getByRole("button", { name: "查看成员 校对" });
+  const guestTrigger = guestButton.closest(".chat-bot-hover-trigger") as HTMLElement;
+  fireEvent.pointerEnter(guestTrigger, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(350));
+  const guestCard = screen.getByRole("dialog", { name: "成员预览 校对" });
+  expect(guestCard).toHaveTextContent("文案复核");
+  expect(guestTrigger).toHaveAttribute("data-hover-open", "true");
+  fireEvent.click(guestButton);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("menu", { name: "校对 文案复核" })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("menu", { name: "校对 文案复核" }), { key: "Escape" });
+  expect(guestButton).toHaveFocus();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

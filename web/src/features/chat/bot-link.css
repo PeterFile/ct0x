@@ -17,15 +17,18 @@
 .chat-bot-name {
   display: inline-block;
   max-width: 100%;
-  margin-inline: .08em;
+  margin: -.06em -.16em -.06em -.14em;
+  padding: .06em .28em .06em .24em;
+  border-radius: var(--radius-sm);
   vertical-align: baseline;
   line-height: inherit;
+  transition: background-color var(--motion-fast) var(--motion-ease);
 }
 
 .chat-bot-name > .avatar-art {
   width: 1.5em;
   height: 1.5em;
-  margin-inline: -.15em 0;
+  margin-inline: -.12em .02em;
   margin-block-start: -.1em;
   vertical-align: -.4em;
 }
@@ -37,11 +40,69 @@
   line-height: 1.33;
 }
 
-.chat-bot-link:is(:hover, :focus-visible) strong {
+.chat-bot-link:not(.chat-bot-name):is(:hover, :focus-visible) strong {
   text-decoration: underline;
   text-underline-offset: .15em;
 }
 
+.chat-bot-link.chat-bot-name:is(:hover, :focus-visible, [data-hover-open="true"]),
+.member-name-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) > .chat-bot-name,
+.chat-bot-hover-trigger[data-hover-open="true"] .chat-bot-name {
+  background-color: var(--color-hover-strong);
+}
+
+.chat-bot-link.chat-bot-name:enabled:active,
+.member-name-trigger:enabled:active > .chat-bot-name {
+  background-color: var(--color-selected);
+}
+
+.chat-bot-link.chat-bot-name:focus-visible,
+.member-name-trigger:focus-visible > .chat-bot-name {
+  background-color: var(--color-selected-strong);
+}
+
+.member-name-trigger:has(> .chat-bot-name):is(:hover, :focus-visible) strong {
+  text-decoration: none;
+}
+
+.chat-bot-hover-trigger {
+  display: inline;
+}
+
+.member-notice-text .chat-bot-name {
+  margin-inline: 0 .04em;
+}
+
+.message-mention,
+.message-mentions > span {
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+:is(.message-mention, .message-mentions > span) .chat-bot-name {
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+}
+
+:is(.message-mention, .message-mentions > span):is(:hover, [data-hover-open="true"], :has(.chat-bot-name:focus-visible)) {
+  background-color: var(--color-selection);
+}
+
 .message[data-outgoing=true] .chat-markdown .chat-bot-name strong {
   color: inherit;
+}
+
+.message[data-outgoing=true] .chat-markdown .chat-bot-link.chat-bot-name:is(:hover, :focus-visible, [data-hover-open="true"]),
+.message[data-outgoing=true] .chat-markdown .member-name-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) > .chat-bot-name,
+.message[data-outgoing=true] .chat-markdown .chat-bot-hover-trigger[data-hover-open="true"] .chat-bot-name,
+.message[data-outgoing=true] .chat-markdown :is(.message-mention, .message-mentions > span):is(:hover, [data-hover-open="true"], :has(.chat-bot-name:focus-visible)) {
+  background-color: var(--color-field-stroke);
+}
+
+@media (forced-colors: active) {
+  .chat-bot-link.chat-bot-name:is(:hover, [data-hover-open="true"]),
+  .member-name-trigger:is(:hover, [aria-expanded="true"]) > .chat-bot-name,
+  .chat-bot-hover-trigger[data-hover-open="true"] .chat-bot-name {
+    outline: 1px solid Highlight;
+  }
 }
