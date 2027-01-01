@@ -1421,23 +1421,19 @@ export function Chat({
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
-            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")}
-              data-tip={t("更多")}
-              aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
-              <Icon name="more" size={16} />
-            </Button>;
+            const expanded = messageMenu?.id === message.id;
             if (entry) return <Fragment key={message.id}>
               {separators}
               <div className="message-subarea" aria-description={sentAt} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 onContextMenu={openMessageMenu} onKeyDown={menuKey} aria-current={timeline.located === message.id ? "location" : undefined}>
                 {entry}
-                {branchAction && trigger}
+                {branchAction && messageMenuTrigger(expanded, openMessageMenu)}
               </div>
             </Fragment>;
             const actions = <MessageActions
               copied={copyFeedback?.id === message.id ? copyStatus : undefined}
               onCopy={() => void copyMessage(message.id, message.content)}
-              onReply={replyAction}>{trigger}</MessageActions>;
+              onReply={replyAction} expanded={expanded} onMenu={openMessageMenu} />;
             if (!direct && !inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
@@ -1892,19 +1888,33 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   </button>;
 }
 
-function MessageActions({ copied, onCopy, onReply, children }: {
-  copied?: boolean; onCopy: () => void; onReply?: () => void; children: ReactNode;
+type OpenMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => void;
+
+function messageMenuTrigger(expanded: boolean, open: OpenMessageMenu) {
+  return <Button type="button" variant="icon" className="message-menu-trigger" onClick={open} aria-label={t("消息操作")}
+    data-tip={t("更多")} aria-haspopup="menu" aria-expanded={expanded}
+    onKeyDown={event => { if (event.key === "ArrowDown") open(event); }}>
+    <Icon name="more" size={16} />
+  </Button>;
+}
+
+function MessageActions({ copied, onCopy, onReply, expanded, onMenu }: {
+  copied?: boolean; onCopy: () => void; onReply?: () => void; expanded: boolean; onMenu: OpenMessageMenu;
 }) {
-  return <>
+  const locale = useLocale();
+  const handlers = useRef({ onCopy, onReply, onMenu });
+  useLayoutEffect(() => { handlers.current = { onCopy, onReply, onMenu }; });
+  const canReply = !!onReply;
+  return useMemo(() => <>
     {copied !== undefined && <span role="status">{copied ? t("消息已复制") : t("复制失败，重试")}</span>}
-    {onReply && <Button type="button" variant="icon" onClick={onReply} aria-label={t("回复")} data-tip={t("回复")}>
+    {canReply && <Button type="button" variant="icon" onClick={() => handlers.current.onReply?.()} aria-label={t("回复")} data-tip={t("回复")}>
       <Icon name="reply" size={16} />
     </Button>}
-    <Button type="button" variant="icon" onClick={onCopy} aria-label={t("复制消息")} data-tip={t("复制")}>
+    <Button type="button" variant="icon" onClick={() => handlers.current.onCopy()} aria-label={t("复制消息")} data-tip={t("复制")}>
       <Icon name={copied ? "check" : "copy"} size={16} />
     </Button>
-    {children}
-  </>;
+    {messageMenuTrigger(expanded, event => handlers.current.onMenu(event))}
+  </>, [locale, copied, canReply, expanded]);
 }
 
 function MessageRouting({ message, recovery, hasDecision, action, members, memberNames, path, readOnly, onRerouted, onDeadLetters }: {

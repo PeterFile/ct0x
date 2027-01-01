@@ -7,6 +7,7 @@ import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
 import { setLocale } from "../../i18n";
+import * as buttons from "../../ui/Button";
 import { Chat } from "./Chat";
 import { BotLinks } from "./BotLink";
 import { MemberIdentities } from "../../Avatar";
@@ -1995,6 +1996,63 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(menus).toHaveLength(1);
   expect(menus[0]).toHaveAccessibleName("林青 快捷操作");
   expect(row).not.toHaveAttribute("data-menu-open");
+});
+
+it("开关侧栏不重复渲染未变的消息按钮，操作仍使用最新草稿、回调和权限", async () => {
+  const rendered = vi.spyOn(buttons, "Button");
+  const labels = ["回复", "复制消息", "消息操作"];
+  const actions = () => rendered.mock.calls.map(([props]) => props["aria-label"]).filter(label => label && labels.includes(label));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const fetcher = vi.fn(async (_path: string, _init?: RequestInit) => page({ ...message, task_id: "t1" }));
+  vi.stubGlobal("fetch", fetcher);
+  const props = chat([member]).props;
+  const previous = vi.fn(), current = vi.fn();
+  const view = render(<Chat {...props} layoutSignal="closed" onOpenTask={previous} />);
+  const row = await screen.findByRole("article");
+  const button = (name: string) => within(row).getByRole("button", { name });
+  const trigger = button("消息操作");
+  const reply = button("回复");
+  const copy = button("复制消息");
+  expect(new Set(actions())).toEqual(new Set(labels));
+  const draft = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(draft, { target: { value: "刚编辑的文字" } });
+  rendered.mockClear();
+  view.rerender(<Chat {...props} layoutSignal="open" onOpenTask={current} />);
+  expect(actions()).toEqual([]);
+  expect(button("消息操作")).toBe(trigger);
+  expect(button("回复")).toBe(reply);
+  expect(button("复制消息")).toBe(copy);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("menuitem", { name: "查看关联任务" }));
+  expect(current).toHaveBeenCalledExactlyOnceWith("t1");
+  expect(previous).not.toHaveBeenCalled();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(reply);
+  expect(draft).toHaveValue("刚编辑的文字");
+  expect(draft).toHaveFocus();
+  expect(row).toHaveAttribute("data-replying", "true");
+  fireEvent.click(copy);
+  await within(row).findByText("消息已复制");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(message.content);
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    expect(button("Message actions")).toBe(trigger);
+    expect(button("Copy message")).toBe(copy);
+    expect(button("Reply")).toBe(reply);
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+  view.rerender(<Chat {...props} layoutSignal="open" readOnly onOpenTask={current} />);
+  expect(within(row).queryByRole("button", { name: "回复" })).toBeNull();
+  expect(button("复制消息")).toBe(copy);
+  expect(button("消息操作")).toBe(trigger);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "其他复制方式", "查看关联任务"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
 
 it("消息菜单保留原文复制，并可将多行消息转为引用或单独复制编号", async () => {
