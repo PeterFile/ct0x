@@ -17,7 +17,7 @@ func TestStreamingContinuation(t *testing.T) {
 	for _, test := range []struct {
 		id, config, program string
 	}{
-		{"claude", "settings.json", `#!/bin/sh
+		{"claude", ".claude.json", `#!/bin/sh
 read -r init || exit 1
 echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{}}}'
 n=0
@@ -39,15 +39,21 @@ while read -r prompt; do
   case "$prompt" in *stale*) echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'; exit 0 ;; esac
   n=$((n+1))
   printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer-%d"}}}}\n' "$n"
+  case "$prompt" in *trailing*) /bin/sleep 5 & child=$! ;; esac
   printf '{"jsonrpc":"2.0","id":%d,"result":{"stopReason":"end_turn"}}\n' "$((n+2))"
 done
+if [ -n "$child" ]; then
+  kill "$child"
+  wait "$child" 2>/dev/null
+  echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"-tail"}}}}'
+fi
 `},
 	} {
 		t.Run(test.id, func(t *testing.T) {
 			cfg, work, data := t.TempDir(), t.TempDir(), t.TempDir()
 			t.Setenv("HOME", cfg)
 			t.Setenv("XDG_CONFIG_HOME", cfg)
-			t.Setenv("CLAUDE_CONFIG_DIR", cfg)
+			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(cfg, "config"))
 			config := filepath.Join(cfg, test.config)
 			if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
 				t.Fatal(err)
@@ -96,7 +102,7 @@ done
 					if !errors.Is(err, protocolError) || r.State != domain.RunUnknown || r.AcceptedAt != nil || text != "" || r.Text != "" {
 						t.Fatalf("stale reply accepted: %+v err=%v", r, err)
 					}
-					return
+					break
 				}
 				if err != nil || r.State != domain.RunSucceeded || r.NativeSessionID != "session" || r.AcceptedAt == nil || r.Process != announced || r.Text != want || text != want {
 					t.Fatalf("turn %d: %+v text=%q err=%v", i, r, text, err)
@@ -107,6 +113,13 @@ done
 					t.Fatalf("turn %d: inconsistent process ownership", i)
 				}
 				req.NativeSessionID = r.NativeSessionID
+			}
+			if test.id == "opencode" {
+				req.ClaimToken, req.Prompt = "last-claim", "trailing"
+				out, err := registry.Run(ctx, req, func(domain.ProviderEvent) error { return nil })
+				if err != nil || out.State != domain.RunSucceeded || out.Text != "answer-1-tail" || registry.ParkedSession(req, out) != nil {
+					t.Fatalf("fallback did not drain the final frame: %+v %v", out, err)
+				}
 			}
 		})
 	}

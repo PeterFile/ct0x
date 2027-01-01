@@ -395,24 +395,26 @@ func (p *claudeDriver) executeCLI(ctx context.Context, selection domain.Provider
 		return r, *executableChanged
 	}
 	if req.AccountID != "" {
-		receipt, _, err := p.runClaudeOnce(ctx, selection, binding, req, event, false)
+		receipt, _, err := p.runClaudeOnce(ctx, selection, binding, req, event, claudeHostConfig{configDir: req.AccountHome}, false)
 		return receipt, err
 	}
 	hostCfg := inspectClaudeHostConfig()
 	endpointKey := hostCfg.cacheKeyEndpoint()
 	_, hasExtraBody := os.LookupEnv("CLAUDE_CODE_EXTRA_BODY")
 	wantCacheKey := req.PromptCacheKey != "" && !hasExtraBody && !hostCfg.hasExtraBody && !hostCfg.defaultFirstParty() && !p.isClaudeCacheKeyRejected(endpointKey)
-	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, wantCacheKey)
+	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, hostCfg, wantCacheKey)
 	if retryNoCache {
 		p.markClaudeCacheKeyRejected(endpointKey)
 		retryReq := req
 		retryReq.NativeSessionID = ""
-		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, retryReq, event, false)
+		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, retryReq, event, hostCfg, false)
 	}
 	return receipt, err
 }
 
-func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.RunRequest, source, workDir string) (*exec.Cmd, error) {
+var claudeProfileLinks = []string{"settings.json", "CLAUDE.md", ".credentials.json", ".claude.json", "commands", "agents", "rules", "skills", "plugins", "hooks", "output-styles"}
+
+func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.RunRequest, host claudeHostConfig, workDir string) (*exec.Cmd, error) {
 	rtDir, err := os.MkdirTemp(p.runtimeDir, "claude-")
 	if err != nil {
 		return nil, err
@@ -494,7 +496,7 @@ func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.Run
 		if err := os.Mkdir(profile, 0700); err != nil {
 			return nil, err
 		}
-		links := []string{"settings.json", "CLAUDE.md", ".credentials.json", ".claude.json", "commands", "agents", "rules", "skills", "plugins", "hooks", "output-styles"}
+		source, links := host.configDir, claudeProfileLinks
 		if err := linkProfileFiles(source, profile, links...); err != nil {
 			return nil, err
 		}
@@ -503,7 +505,7 @@ func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.Run
 		}
 		roRoots := profileReadRoots(source, links...)
 		if req.AccountID == "" {
-			if file := inspectClaudeHostConfig().claudeJSONReal; file != "" {
+			if file := host.claudeJSONReal; file != "" {
 				roRoots = append(roRoots, file)
 			}
 		} else {
@@ -525,30 +527,26 @@ func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.Run
 	return cmd, nil
 }
 
-func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (r domain.ExecutionReceipt, retry bool, err error) {
+func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, host claudeHostConfig, useCacheKey bool) (r domain.ExecutionReceipt, retry bool, err error) {
 	r.State = domain.RunNotStarted
 	workDir, err := filepath.EvalSymlinks(req.CWD)
 	if err != nil {
 		return r, false, domain.Unavailable
 	}
-	source := req.AccountHome
-	if source == "" {
-		source = hostDir("CLAUDE_CONFIG_DIR", ".claude")
-	}
 	if !useCacheKey {
 		req.PromptCacheKey = ""
 	}
-	turn, err := p.acquire(ctx, selection, binding, req, event, false,
-		filepath.Join(source, "settings.json"), filepath.Join(source, ".credentials.json"), filepath.Join(source, ".claude.json"),
-		filepath.Join(source, "CLAUDE.md"), filepath.Join(workDir, "CLAUDE.md"), filepath.Join(workDir, ".claude", "CLAUDE.md"),
-		filepath.Join(workDir, ".claude", "settings.json"), filepath.Join(workDir, ".claude", "settings.local.json"), filepath.Join(workDir, ".mcp.json"))
+	files := profilePaths(host.configDir, claudeProfileLinks...)
+	files = append(files, host.claudeJSONReal)
+	files = append(files, profilePaths(workDir, "CLAUDE.md", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json")...)
+	turn, err := p.acquire(ctx, selection, binding, req, event, false, files...)
 	if err != nil {
 		return r, false, err
 	}
 	defer turn.finish(&r, &err)
 	var cmd *exec.Cmd
 	if !turn.warm {
-		cmd, err = p.prepareClaude(turn, req, source, workDir)
+		cmd, err = p.prepareClaude(turn, req, host, workDir)
 		if err != nil {
 			return r, false, err
 		}
