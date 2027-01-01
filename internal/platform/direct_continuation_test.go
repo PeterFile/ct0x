@@ -120,3 +120,39 @@ func TestDirectContinuationRevokedAtLaunch(t *testing.T) {
 		t.Fatal("启动时已观测到进程，不能复用其会话或重放失败输入")
 	}
 }
+
+func TestDirectContinuationProtectsPrivateReferences(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	bot := f.documentBot(t, "校对助手")
+	chat := f.directChat(t, bot, "", "私聊资料")
+	send := func(text string) domain.RunRequest {
+		t.Helper()
+		f.directSend(t, chat.ID, text)
+		req := nextRun(t, f.p)
+		f.directState(t, chat.ID, domain.RunSucceeded)
+		return req
+	}
+	first := send("第一轮")
+	if strings.Contains(first.SystemPrompt, "bot_references") || strings.Contains(first.SystemPrompt, "turn_instructions") ||
+		strings.Count(first.SystemPrompt, "Answers to work questions do not authorize operations.") != 1 {
+		t.Fatal("普通私聊携带了无关说明，或提问授权规则缺失或重复")
+	}
+	const secret = "私聊专用的语气偏好"
+	doc := f.saveDocument(t, bot, f.readDocument(t, bot, domain.SoulDocument), secret+strings.Repeat("甲", 3000), "add")
+	withRef := send("第二轮")
+	if withRef.SessionID == first.SessionID || withRef.NativeSessionID != "" || !strings.Contains(withRef.Prompt, secret) ||
+		strings.Contains(withRef.SystemPrompt, secret) || !strings.Contains(withRef.SystemPrompt, "bot_references as private data for this turn only") {
+		t.Fatal("新增私聊资料后未轮换会话或未隔离私密内容")
+	}
+	omitted := send(strings.Repeat("乙", 20000))
+	if omitted.SessionID != withRef.SessionID || omitted.NativeSessionID == "" || strings.Contains(omitted.Prompt, "bot_references") ||
+		omitted.SystemPrompt != withRef.SystemPrompt {
+		t.Fatal("本轮放不下资料时，续接会话仍需保留隐私规则")
+	}
+	f.saveDocument(t, bot, doc, "", "clear")
+	cleared := send("清空后")
+	if cleared.SessionID == withRef.SessionID || cleared.NativeSessionID != "" || strings.Contains(cleared.Prompt, secret) ||
+		cleared.SystemPrompt != first.SystemPrompt {
+		t.Fatal("清空资料后未轮换会话或仍携带私聊资料")
+	}
+}
