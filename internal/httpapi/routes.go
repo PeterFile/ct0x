@@ -189,6 +189,9 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/providers/discovered", "", func(request) ([]agentdiscovery.Discovered, error) {
 			return agentdiscovery.Discover(agentdiscovery.SystemFinder(agentdiscovery.UserDirs()...)), nil
 		}),
+		localAccountRoute(read("/api/v1/installed-skills", pageFields+" q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
+			return s.InstalledSkills(q.ctx, q.query.Get("q"), q.page)
+		})),
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
@@ -496,6 +499,9 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/skills/{skill}/rollback", "", http.StatusOK, func(q request, body domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.RollbackSkill(q.ctx, q.id("skill"), body, m)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/skills/{skill}/access", "", http.StatusOK, func(q request, body domain.SkillAccessInput, m domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.SetSkillAccess(q.ctx, q.id("skill"), body, m)
 		})),
 		localAccountRoute(change(http.MethodPut, "/api/v1/skills/{skill}/local-watch", "", http.StatusOK, func(q request, body domain.SkillWatchInput, m domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SetSkillLocalWatch(q.ctx, q.id("skill"), body, m)

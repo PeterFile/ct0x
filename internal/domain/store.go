@@ -359,6 +359,7 @@ type Reader interface {
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)
 	Skills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
+	InstalledSkills(string, PageQuery) (Page[SkillSnapshot], error)
 	AvailableSkills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(Scope, ID) (SkillSnapshot, error)
 	SkillSourceLatest(Scope, SkillSource, string) (SkillSourceHead, error)
@@ -503,6 +504,7 @@ type Transaction interface {
 	TouchSkill(Scope, ID, time.Time) error
 	MarkUndeclaredNativeSkillsMissing([]string) ([]ID, error)
 	ReconcileSkillSources(ID, SkillSource, string, []string, []string) ([]SkillSourceChange, error)
+	SaveSkillAccess(SkillSnapshot, SkillAccess) error
 	BindSkill(ID, ID, time.Time) error
 	InsertExplanation(Scope, ID, string, RunExplanation) error
 	SaveExperience(ProjectExperience) error

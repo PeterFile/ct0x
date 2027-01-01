@@ -204,7 +204,7 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity, tool domain.Too
 			return a, nil, err
 		}
 		a.botSkills = slices.DeleteFunc(a.botSkills, func(skill domain.SkillSnapshot) bool {
-			return !slices.Contains(a.member.Skills, skill.Name) && !slices.Contains(a.member.Skills, string(skill.ID))
+			return !skillAllowed(skill, a.member.BotID) || !slices.Contains(a.member.Skills, skill.Name) && !slices.Contains(a.member.Skills, string(skill.ID))
 		})
 	}
 	return a, a.availableTools(guest, len(a.botSkills) != 0), nil
@@ -563,7 +563,11 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
 			page, err := r.AvailableSkills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			page.Items = slices.DeleteFunc(page.Items, func(skill domain.SkillSnapshot) bool {
+				return !skillAllowed(skill, a.member.BotID)
+			})
 			for i := range page.Items {
+				page.Items[i].Access = nil
 				page.Items[i].Content = ""
 			}
 			return page, err
@@ -588,6 +592,9 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			for _, r := range pinned {
 				if r.ID == in.SnapshotID {
+					if !skillAllowed(r, a.member.BotID) {
+						return domain.Forbidden
+					}
 					record = r
 					return nil
 				}
@@ -595,6 +602,9 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			record, err = tx.Skill(a.turn.Scope, in.SnapshotID)
 			if err != nil {
 				return err
+			}
+			if !skillAllowed(record, a.member.BotID) {
+				return domain.Forbidden
 			}
 			for _, r := range pinned {
 				if r.Name == record.Name && r.SourceURI == record.SourceURI {
@@ -613,6 +623,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if err != nil {
 			return nil, err
 		}
+		record.Access = nil
 		return s.loadArchive(record, in.Resource)
 	case domain.ToolCreateSkillDraft:
 		in, ok := call.Input.(domain.ToolCreateSkillDraftInput)

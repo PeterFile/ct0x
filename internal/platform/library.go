@@ -50,7 +50,32 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 				return domain.SkillSnapshot{}, err
 			}
 		}
-		return saveSkillRecord(tx, events, record)
+		if in.CurrentID != nil {
+			if in.ProjectID != "" || in.PromoteFrom != "" {
+				return domain.SkillSnapshot{}, domain.Invalid
+			}
+			head, err := tx.SkillSourceLatest(scope, record.Source, record.SourceURI)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return domain.SkillSnapshot{}, err
+			}
+			if head.ID != *in.CurrentID {
+				return domain.SkillSnapshot{}, changedSkill
+			}
+			if head.ID == "" {
+				conflict, err := tx.SkillImportConflict("", record.Name, record.SourceURI)
+				if err != nil {
+					return domain.SkillSnapshot{}, err
+				}
+				if conflict {
+					return domain.SkillSnapshot{}, domain.Conflict
+				}
+			}
+		}
+		saved, err := saveSkillRecord(tx, events, record)
+		if saved.Access != nil && saved.Access.Removed {
+			return domain.SkillSnapshot{}, changedSkill
+		}
+		return saved, err
 	})
 }
 
