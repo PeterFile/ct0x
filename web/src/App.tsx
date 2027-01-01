@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, restoreDirectReadReceipts, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { isClient } from "./api/clientState";
 import type { BranchSource } from "./api/types";
@@ -497,7 +497,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
-  useEffect(() => subscribeJournal(updateJournal), []);
+  useEffect(() => {
+    const unsubscribe = subscribeJournal(updateJournal);
+    const controller = new AbortController();
+    void restoreDirectReadReceipts(controller.signal);
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, []);
 
   function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
     const next = { projectId: project_id, subareaId: targetSubareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
@@ -1073,6 +1081,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
+    groupRevision: revision("channel"),
+    openGroup: (project, channel) => {
+      invalidate("project");
+      invalidate("channel");
+      navigate(project, channel);
+    },
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: scheduleTargets.projects,
     projectRevision, providerRevision, refreshProjects: () => invalidate("project"),

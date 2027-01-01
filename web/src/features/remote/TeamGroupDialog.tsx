@@ -9,7 +9,7 @@ import { Button } from "../../ui/Button";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 
-export type TeamHost = { id: string; label: string };
+export type TeamHost = { id: string; label: string; authors?: boolean };
 
 type Props = {
   team: TeamHost; bots: BotConversation[]; writes: Write[];

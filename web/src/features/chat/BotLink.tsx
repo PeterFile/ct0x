@@ -22,18 +22,23 @@ function directory(bots: BotConversation[], members: Member[]) {
   return { byID, byMember, byName, recipients: recipientNames(members), names: JSON.stringify([...byName.keys()]) };
 }
 
-const Directory = createContext<(ReturnType<typeof directory> & { onOpen: (id: string) => void }) | null>(null);
+const Directory = createContext<(ReturnType<typeof directory> & { teamHostID?: string; onOpen: (id: string) => void }) | null>(null);
 export const BotMatcher = createContext<ReturnType<typeof botNameMatcher>>(undefined);
 
-export function BotLinks({ bots, members, onOpen, children }: {
+export function useTeamBotLinks() {
+  return !!useContext(Directory)?.teamHostID;
+}
+
+export function BotLinks({ bots, members, onOpen, children, teamHostID }: {
+  teamHostID?: string;
   bots?: BotConversation[]; members?: Member[]; onOpen: (id: string) => void; children: ReactNode;
 }) {
   const open = useRef(onOpen);
   useLayoutEffect(() => { open.current = onOpen; }, [onOpen]);
   const index = useMemo(() => ({
-    ...directory(bots ?? [], members ?? []),
+    ...directory(bots ?? [], members ?? []), teamHostID,
     onOpen: (id: string) => open.current(id),
-  }), [bots, members]);
+  }), [bots, members, teamHostID]);
   const matchName = useMemo(() => botNameMatcher(index.byName.keys()), [index.names]);
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
 }
@@ -71,6 +76,9 @@ export function BotLink({ plain, children, author, ...target }: LinkProps & Targ
     : "member" in target ? target.member : index?.byMember.get(target.memberId);
   if (!entry) return <>{children}</>;
   const bot = "channel_id" in entry ? entry.bot_id && index?.byID.get(entry.bot_id) : entry;
+  if (index?.teamHostID && (!bot || bot.team_host_id !== index.teamHostID ||
+      "name" in target && target.name !== bot.name ||
+      "channel_id" in entry && (index.byMember.get(entry.id) !== entry || entry.name !== bot.name))) return <>{children}</>;
   if (!bot || !index) return "channel_id" in entry
     ? <ChannelLink key={entry.id} member={entry} author={author} plain={plain}>{children}</ChannelLink> : <>{children}</>;
   const member = "channel_id" in entry ? index.recipients.get(entry.id) : undefined;

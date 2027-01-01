@@ -19,6 +19,8 @@ import { BranchBase, BranchWorktreeField, useBranchWorktree, worktreeUnavailable
 import "./direct-chats.css";
 
 export type DirectList = {
+  groupRevision?: number;
+  openGroup?: (project: string, channel: string) => void;
   chats?: DirectChat[];
   current?: string;
   error?: string;

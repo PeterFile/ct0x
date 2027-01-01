@@ -210,7 +210,8 @@ func currentCompaction(r domain.Reader, original domain.Session) (domain.Session
 }
 
 func sameCompactionContext(current, original domain.Session) bool {
-	return current.Route == original.Route && current.NativeSessionID == original.NativeSessionID && current.ContextRevision == original.ContextRevision
+	return current.Route == original.Route && current.NativeSessionID == original.NativeSessionID &&
+		current.ContextRevision == original.ContextRevision && current.BotRosterJSON == original.BotRosterJSON
 }
 
 func contextGeneration(session domain.Session, revision string) string {
@@ -281,6 +282,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	var project domain.Project
 	var route domain.ExecutionRoute
 	var prefix, nativePolicy string
+	var currentRoster bool
 	err := s.read(ctx, func(r domain.Reader) error {
 		current, err := currentCompaction(r, session)
 		if err != nil {
@@ -308,6 +310,13 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		if err != nil || !sessionMatchesRoute(session, route) {
 			return domain.PreconditionFailed
 		}
+		if session.NativeSessionID != "" {
+			_, err := currentBotRoster(r, session.Scope, member.BotID, session.BotRosterJSON)
+			if err != nil && err != staleBotRoster {
+				return err
+			}
+			currentRoster = err == nil
+		}
 		prefix = toolRevisionPrefix(member)
 		p, err := policy(r, session.Scope)
 		nativePolicy = hash(string(auditPayload(p)))
@@ -320,7 +329,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	if err != nil {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "原执行节点不可用")
 	}
-	if session.NativeSessionID == "" || !strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), prefix) ||
+	if !currentRoster || !strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), prefix) ||
 		(!job.probeNative && !s.nodeProviderStatus(node, session.ProviderID).Capabilities.Compact) {
 		return s.compactWithSummary(ctx, session)
 	}
@@ -352,7 +361,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 				bootID != "" && event.Process.BootID != bootID {
 				return domain.PreconditionFailed
 			}
-			if err := s.bindCompactionProcess(callCtx, session, node, event); err != nil {
+			if err := s.bindCompactionProcess(callCtx, session, node, event, true); err != nil {
 				return err
 			}
 			process, selection = *event.Process, event.Selection
@@ -435,6 +444,12 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 		if err != nil {
 			return err
 		}
+		if _, err := currentBotRoster(tx, current.Scope, member.BotID, current.BotRosterJSON); err != nil {
+			if err == staleBotRoster {
+				return domain.Forbidden
+			}
+			return err
+		}
 		p, err := policy(tx, current.Scope)
 		if err != nil {
 			return err
@@ -500,7 +515,7 @@ func (s *Service) compactionLaunchStopped(ctx context.Context, launch compaction
 	return compactionProcessAbsent(ctx, node.Transport, launch.ProviderID, launch.Process)
 }
 
-func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Session, node *executionNode, event domain.ProviderEvent) error {
+func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Session, node *executionNode, event domain.ProviderEvent, native bool) error {
 	if event.Process == nil || !validCompactionProcess(*event.Process) {
 		return domain.PreconditionFailed
 	}
@@ -519,6 +534,15 @@ func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Sess
 		}
 		if !sameCompactionContext(current, session) {
 			return domain.PreconditionFailed
+		}
+		if native {
+			member, err := tx.Member(current.Scope, current.MemberID)
+			if err != nil {
+				return err
+			}
+			if _, err := currentBotRoster(tx, current.Scope, member.BotID, current.BotRosterJSON); err != nil {
+				return err
+			}
 		}
 		return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
 			Type: "session_compaction_process_bound", EntityType: "compaction_process", EntityID: compactionRequestID(current),

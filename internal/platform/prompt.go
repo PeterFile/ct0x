@@ -56,6 +56,8 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 }
 
 type preparedRun struct {
+	launchRoster      botRoster
+	sessionRoster     string
 	feedbackKey       domain.ID
 	feedbackTransfers map[domain.ID]string
 	feedbackConfirm   map[domain.ID][]domain.ID
@@ -366,7 +368,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					for _, member := range team.Items {
 						if member.TaskID == task.ID && member.ID != job.member.ID && policyWorkerAllowed(p, member.ID) && len(input.TaskTeam) < 12 {
 							peer := publicMember(member)
-							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(peer.Name, 100), Role: textExcerpt(peer.Role, 200)})
+							input.TaskTeam = append(input.TaskTeam, teammateCard(member.ID, peer.Name, peer.Role))
 						}
 					}
 				}
@@ -443,6 +445,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		input.Responsibility, input.SkillIDs = prepared.role, prepared.skillIDs
 		if expected.BotID != "" {
+			if err := prepared.restoreRoster(tx, expected.BotID, job.session.BotRosterJSON); err != nil {
+				return err
+			}
 			input.WorkspaceBots, err = workspaceBots(tx, expected.BotID, input.Pending[0].Content)
 			if err != nil {
 				return err
@@ -483,13 +488,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if input.TaskArtifacts != nil {
 			artifactReadDir, artifactWriteDir = input.TaskArtifacts.ReadDir, input.TaskArtifacts.WriteDir
 		}
-		peers, err := tx.ChannelBotPeers(scope, job.member.BotID)
+		peers, err := channelBotPeers(tx, scope, job.member.BotID)
 		if err != nil {
 			return err
-		}
-		for i := range peers {
-			peers[i].Name = publicBotText(peers[i].Name)
-			peers[i].Role = publicBotText(peers[i].Role)
 		}
 		serialized, err := json.Marshal(struct {
 			Policy           domain.ID
@@ -600,6 +601,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
+		plan.prepareRoster(prepared, next, peers)
 		req.ContextGeneration = contextGeneration(job.session, plan.revision)
 		req.Prompt = string(packed)
 		return nil

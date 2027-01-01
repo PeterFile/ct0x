@@ -77,12 +77,13 @@ type DirectChat struct {
 }
 
 type DirectSession struct {
-	ID         ID
-	Generation int64
-	Revision   string
-	NativeID   string
-	Delivered  int64
-	Sandboxed  bool `json:",omitempty"`
+	ID            ID
+	Generation    int64
+	Revision      string
+	NativeID      string
+	Delivered     int64
+	Sandboxed     bool   `json:",omitempty"`
+	BotRosterJSON string `json:",omitempty"`
 }
 
 type DirectMessageInput struct {
@@ -133,6 +134,7 @@ type DirectChatService interface {
 	BotHandoffService
 	BrowserDevice(context.Context, BrowserControl) (BrowserState, error)
 	SendBrowserMessage(context.Context, ID, BrowserMessage, Mutation) (MessageResult, error)
+	DirectLookup(context.Context, ID, ID) (DirectLookup, error)
 	DirectTeamPlan(context.Context, ID, ID) (DirectTeamPlan, error)
 	DecideDirectTeam(context.Context, ID, ID, DirectTeamDecision, Mutation) (DirectTeamPlan, error)
 	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
@@ -153,6 +155,8 @@ type DirectChatService interface {
 
 type DirectChatReader interface {
 	BotHandoffReader
+	DirectLookupNames(ID) ([]BotRosterEntry, error)
+	DirectLookup(ID, ID) (DirectLookup, error)
 	DirectTeamPlan(ID, ID) (DirectTeamPlan, error)
 	RepeatedDirectTask(DirectTurn, time.Time) (bool, error)
 	BotNameInUse(string) (bool, error)
@@ -180,9 +184,11 @@ type DirectChatTransaction interface {
 	InsertBrowserRead(BrowserRead) error
 	GrantBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
 	ConsumeBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
+	InsertDirectLookup(ID, DirectLookup) error
 	RecordDirectInput(ID, DirectInputOrigin, string) error
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error
+	LinkDirectTeamGroup(ID, Scope) error
 	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error

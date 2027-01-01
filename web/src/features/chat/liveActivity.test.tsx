@@ -13,6 +13,7 @@ import { MessageContent } from "./MessageContent";
 import { LiveActivity as Timeline, RunControls, useRunStops } from "./LiveActivity";
 import type { ComponentProps } from "react";
 import { applyLiveActivity } from "../../api/liveActivity";
+import { setLocale } from "../../i18n";
 
 stubDialogMethods();
 
@@ -170,6 +171,18 @@ function liveRun() {
     return runs;
   };
 }
+
+it("频道未启动回执按当前语言说明公开资料变化", async () => {
+  const activity = liveRun()(1, { state: "not_started", closed: true, reason: "Bot 的公开资料已变化，本轮未启动" });
+  try {
+    await setLocale("en-US", false);
+    render(<LiveActivity {...props} activity={activity} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn’t start");
+    expect(screen.getByText("A Bot’s public profile changed.")).toBeVisible();
+  } finally {
+    await setLocale("zh-CN", false);
+  }
+});
 
 it.each([
   ["not_started", "提供方未能启动，请查看运行日志。", "未能启动"],

@@ -388,6 +388,7 @@ type ReplySteps struct {
 }
 
 type Message struct {
+	HasBotLookup    bool               `json:"has_bot_lookup,omitempty"`
 	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
 	HandoffRequest  bool               `json:"handoff_request,omitempty"`
 	InheritedAuthor string             `json:"inherited_author,omitempty"`

@@ -1,11 +1,28 @@
 import { expect, it } from "vitest";
 import type { Message, Task } from "../../api/types";
+import { setLocale } from "../../i18n";
 import { messageNotice } from "./messageNotices";
 
 const scope = { project_id: "p", channel_id: "c", created_at: "2026-12-01T12:00:00Z" };
 const platform: Message = { ...scope, id: "notice", source_kind: "platform", sender_id: "platform", sequence: 1, content: "" };
 const task: Task = { ...scope, id: "t", title: "核实样本", assignee_member_id: "a", revision: 1, status: "completed" };
 const report: Message = { ...platform, task_id: "t", sender_id: "a", source_kind: "member" };
+
+it("私聊的公开资料变更通知随语言切换，原话和继承记录不改写", async () => {
+  const item = { ...platform, channel_id: "", direct_chat_id: "chat", reply_to_message_id: "origin",
+    content: "私聊未启动，Bot 的公开资料已变化" };
+  expect(messageNotice(item)?.text).toBe(item.content);
+  try {
+    await setLocale("en-US", false);
+    expect(messageNotice(item)?.text).toBe("This turn didn’t start because a Bot’s public profile changed.");
+    expect(messageNotice({ ...item, source_kind: "local_user_chat" })).toBeUndefined();
+    expect(messageNotice({ ...item, inherited_author: "原会话" })).toBeUndefined();
+    expect(messageNotice({ ...item, reply_to_message_id: undefined })).toBeUndefined();
+    expect(messageNotice({ ...item, content: item.content + "，原文补充" })).toBeUndefined();
+  } finally {
+    await setLocale("zh-CN", false);
+  }
+});
 
 it.each([
   ["本次请求的运行轮数已达上限", "查看次数"], ["本次请求的累计运行时长已达上限", "查看次数"],

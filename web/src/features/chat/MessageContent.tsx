@@ -14,7 +14,7 @@ import { errorText, request } from "../../api/client";
 import { AlertBanner } from "../../ui/Alert";
 import type { FileContent, Member, MessageReference, Task } from "../../api/types";
 import { highlightBots, highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
-import { BotLink, BotMatcher } from "./BotLink";
+import { BotLink, BotMatcher, useTeamBotLinks } from "./BotLink";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
 import { TableScroll } from "../../ui/TableScroll";
@@ -163,15 +163,16 @@ type InlineLinks = {
 };
 
 const InlineData = createContext<InlineLinks & {
+  linkBots: boolean;
   showPreviews: boolean;
   taskReferences: ReadonlyMap<string, TaskReferenceItem>;
-}>({ showPreviews: false, taskReferences: new Map() });
+}>({ linkBots: false, showPreviews: false, taskReferences: new Map() });
 
 const inlineComponents: Components = {
   mark: function MemberMention({ node: _node, children, ...props }) {
-    const { staticLinks, members, names, showPreviews } = useContext(InlineData);
+    const { linkBots, members, names, showPreviews } = useContext(InlineData);
     const memberId = (props as Record<string, unknown>)["data-member-id"];
-    const member = !staticLinks && typeof memberId === "string" ? members?.get(memberId) : undefined;
+    const member = linkBots && typeof memberId === "string" ? members?.get(memberId) : undefined;
     if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
     const trigger = <mark {...props}><BotLink member={member}>{children}</BotLink></mark>;
     if (!showPreviews) return trigger;
@@ -179,12 +180,12 @@ const inlineComponents: Components = {
     return <MemberHoverCard member={member} displayName={displayName} trigger={trigger} />;
   },
   span: function MessageSpan({ node: _node, children, ...props }) {
-    const { staticLinks, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);
+    const { linkBots, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);
     const data = props as Record<string, unknown>;
     const botName = data["data-bot-name"];
-    if (!staticLinks && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
+    if (linkBots && typeof botName === "string") return <BotLink name={botName}>{children}</BotLink>;
     const memberId = data["data-recipient-id"];
-    if (!staticLinks && typeof memberId === "string") return <span {...props}>
+    if (linkBots && typeof memberId === "string") return <span {...props}>
       <BotLink member={members?.get(memberId)}>{children}</BotLink>
     </span>;
     const taskId = data["data-task-id"];
@@ -218,6 +219,8 @@ export const MessageContent = memo(function MessageContent({
 }) {
   useLocale();
   const matchName = useContext(BotMatcher);
+  const teamLinks = useTeamBotLinks();
+  const linkBots = !staticLinks || teamLinks;
   const showPreviews = Boolean(hoverPreviews && !staticLinks);
   const taskReferences = useMemo(() => {
     const map = new Map<string, TaskReferenceItem>();
@@ -231,12 +234,12 @@ export const MessageContent = memo(function MessageContent({
     const base = isPlan ? planPlugins : rehypePlugins;
     const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names, groupAddress)] : [];
     const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
-    const botPlugin = matchName && !staticLinks ? [highlightBots(matchName)] : [];
+    const botPlugin = matchName && linkBots ? [highlightBots(matchName)] : [];
     const tailPlugin = streamTail ? [animateStreamTail(streamTail)] : [];
     return [...base, ...mentionPlugin, ...taskPlugin, ...botPlugin, ...tailPlugin];
-  }, [isPlan, recipients, groupAddress, names, taskReferences.size, references, matchName, staticLinks, streamTail]);
+  }, [isPlan, recipients, groupAddress, names, taskReferences.size, references, matchName, linkBots, streamTail]);
 
-  return <InlineData value={{ staticLinks, members, names, showPreviews, tasks, taskReferences }}>
+  return <InlineData value={{ linkBots, members, names, showPreviews, tasks, taskReferences }}>
     <div className="chat-markdown">
       <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
         urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}

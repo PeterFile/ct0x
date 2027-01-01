@@ -290,11 +290,21 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 	if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
 		return out, err
 	}
-	if handled, err := s.directHandoffCommand(ctx, tx, events, c, origin, in, msg); handled {
-		if err == nil {
-			out.Message, err = tx.DirectMessage(id, msg.ID)
+	if admission == nil || !admission.browserQuestion {
+		if handled, err := s.recordDirectLookup(tx, c, msg, origin, in); err != nil {
+			return out, err
+		} else if handled {
+			msg.HasBotLookup = true
+			out.Message = msg
+			emit(events, domain.EventDirectChat, domain.Scope{}, id)
+			return out, nil
 		}
-		return out, err
+		if handled, err := s.directHandoffCommand(ctx, tx, events, c, origin, in, msg); handled {
+			if err == nil {
+				out.Message, err = tx.DirectMessage(id, msg.ID)
+			}
+			return out, err
+		}
 	}
 	if admission == nil {
 		admission, err = s.admitDirectMessage(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)

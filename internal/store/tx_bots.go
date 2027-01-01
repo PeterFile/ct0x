@@ -65,17 +65,26 @@ func (r repository) Bot(id domain.ID) (domain.Bot, error) {
 	return readOne(r, scanBot, botSelect+` AND id=?`, defaultWorkspaceID, id)
 }
 
+const botRosterSelect = `SELECT b.id,b.name,COALESCE(b.defaults_json->>'$.public_role',''),p.bot_id IS NOT NULL,b.id=?1
+	FROM bots caller JOIN bots b ON b.workspace_id=caller.workspace_id
+	LEFT JOIN workspace_primary_bots p ON p.workspace_id=b.workspace_id AND p.bot_id=b.id
+	WHERE caller.id=?1 AND caller.workspace_id=?2`
+
+func scanBotRosterEntry(row scanner) (entry domain.BotRosterEntry, err error) {
+	err = row.Scan(&entry.ID, &entry.Name, &entry.Role, &entry.Primary, &entry.Self)
+	return
+}
+
 func (r repository) BotRoster(self domain.ID, message string) ([]domain.BotRosterEntry, error) {
-	return readList(r, func(row scanner) (entry domain.BotRosterEntry, err error) {
-		err = row.Scan(&entry.ID, &entry.Name, &entry.Role, &entry.Primary, &entry.Self)
-		return
-	}, `SELECT b.id,b.name,COALESCE(b.defaults_json->>'$.public_role',''),p.bot_id IS NOT NULL,b.id=?1
-		FROM bots caller JOIN bots b ON b.workspace_id=caller.workspace_id
-		LEFT JOIN workspace_primary_bots p ON p.workspace_id=b.workspace_id AND p.bot_id=b.id
-		WHERE caller.id=?1 AND caller.workspace_id=?2
+	return readList(r, scanBotRosterEntry, botRosterSelect+`
 		ORDER BY b.id=?1 DESC,p.bot_id IS NOT NULL DESC,
 			CASE WHEN instr(lower(?3),lower(b.name))>0 THEN length(b.name) ELSE 0 END DESC,b.name,b.id LIMIT 64`,
 		self, defaultWorkspaceID, message)
+}
+
+func (r repository) BotRosterByID(self domain.ID, ids []domain.ID) ([]domain.BotRosterEntry, error) {
+	return readList(r, scanBotRosterEntry, botRosterSelect+` AND b.id IN (SELECT value FROM json_each(?3))`,
+		self, defaultWorkspaceID, asJSON(ids))
 }
 
 func (r repository) ChannelBotPeers(scope domain.Scope, self domain.ID) ([]domain.ChannelBotPeer, error) {

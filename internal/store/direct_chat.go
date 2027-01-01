@@ -178,6 +178,7 @@ const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.s
 	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,''),
 	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
 		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
+	EXISTS(SELECT 1 FROM direct_bot_lookups l WHERE l.chat_id=m.chat_id AND (l.input_id=m.id OR l.reply_id=m.id)),
 	EXISTS(SELECT 1 FROM bot_handoffs req WHERE req.source_message_id=m.id AND req.source_chat_id=m.chat_id)
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
@@ -185,7 +186,7 @@ const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.s
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.Content, when(&m.CreatedAt),
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor, &m.HasTeamPlan, &m.HandoffRequest)
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor, &m.HasTeamPlan, &m.HasBotLookup, &m.HandoffRequest)
 	return
 }
 

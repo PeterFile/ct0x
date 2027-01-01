@@ -42,6 +42,7 @@ import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
 import { DirectTeamCard } from "./DirectTeamCard";
+import { DirectLookup } from "./DirectLookup";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -1374,8 +1375,13 @@ export function Chat({
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const directNotice = direct && message.source_kind === "platform";
             const plainNames = direct && (direct.handoff || message.handoff_request);
-            const content = receipt || (plainNames ? <BotMatcher value={undefined}>{body}</BotMatcher> :
-              directNotice ? <DirectNoticeNames botId={direct.bot_id} name={direct.bot_name} text={message.content}>{body}</DirectNoticeNames> : body);
+            const content = direct && message.has_bot_lookup ?
+              message.source_kind === "platform" && message.sender_id === "platform" && message.direct_chat_id === direct.id &&
+              activityFresh && !direct.branch && !inherited && !filesUnavailable ?
+                <DirectLookup chat={direct.id} message={message.id} revision={(branchList?.botRevision ?? 0) + (resetRevision ?? 0)} /> :
+                <div className="chat-markdown"><p>{message.content}</p></div> :
+              receipt || (plainNames ? <BotMatcher value={undefined}>{body}</BotMatcher> :
+                directNotice ? <DirectNoticeNames botId={direct.bot_id} name={direct.bot_name} text={message.content}>{body}</DirectNoticeNames> : body);
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const branchAction = !readOnly && branchList && message.subarea_id === subareaId && inChat(message, path) &&
@@ -1525,7 +1531,7 @@ export function Chat({
                     <p>{notice.counts}</p>
                   </Disclosure>}
                   {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}
-                    chat={direct.id} message={message.id} revision={messageRevision} readOnly={readOnly} list={branchList} />}
+                    chat={direct.id} message={message.id} revision={messageRevision} fresh={activityFresh} readOnly={readOnly} list={branchList} />}
                   {!combined && references}
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}

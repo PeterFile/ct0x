@@ -12,11 +12,12 @@ import (
 
 type directAdmission struct {
 	directTarget
-	status     domain.ProviderStatus
-	route      domain.ExecutionRoute
-	boot       string
-	repository domain.ProjectRepository
-	checkout   workspacefs.BranchCheckout
+	status          domain.ProviderStatus
+	route           domain.ExecutionRoute
+	boot            string
+	repository      domain.ProjectRepository
+	checkout        workspacefs.BranchCheckout
+	browserQuestion bool
 }
 
 func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain.DirectChat, turn domain.ID, files bool) (a directAdmission, err error) {
