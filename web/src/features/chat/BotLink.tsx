@@ -5,8 +5,26 @@ import { t } from "../../i18n/chat";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { botNameMatcher, botTextParts, recipientNames } from "./mentions";
 import type { ChatAuthor } from "./authorNames";
-import { BotHoverCard, MemberHoverCard } from "./MessageHoverCards";
+import { BotHoverCard, MemberHoverCard, type BotMessageHandler } from "./MessageHoverCards";
 import "./bot-link.css";
+
+const closeBubbleTints: Record<string, readonly string[]> = {
+  blue: ["blue", "cyan", "violet", "black", "gray"],
+  cyan: ["cyan", "blue", "green", "black", "gray"],
+  violet: ["violet", "blue", "magenta", "black", "gray"],
+  red: ["red", "magenta", "orange", "brown", "black", "gray"],
+  magenta: ["magenta", "red", "violet", "black", "gray"],
+  orange: ["orange", "red", "yellow", "brown", "black", "gray"],
+  yellow: ["yellow", "orange", "brown", "green", "black", "gray"],
+  green: ["green", "cyan", "yellow", "black", "gray"],
+  brown: ["brown", "orange", "red", "yellow", "black", "gray"],
+  gray: ["gray", "black", "blue"],
+  black: ["black", "gray", "blue"],
+};
+
+export function isCloseBubbleTint(tint: string, bubbleTint = "blue") {
+  return (closeBubbleTints[bubbleTint] ?? closeBubbleTints.blue).includes(tint);
+}
 
 function directory(bots: BotConversation[], members: Member[]) {
   const byID = new Map(bots.map(bot => [bot.id, bot]));
@@ -33,18 +51,36 @@ function directory(bots: BotConversation[], members: Member[]) {
   return { byID, byMember, byName, memberByBot, recipients: recipientNames(members), names: JSON.stringify([...byName.keys()]) };
 }
 
-const Directory = createContext<(ReturnType<typeof directory> & { onOpen: (id: string) => void }) | null>(null);
+type DirectoryValue = ReturnType<typeof directory> & {
+  onOpen: (id: string) => void;
+  onMessage?: BotMessageHandler;
+  outgoingTint: string;
+};
+
+const Directory = createContext<DirectoryValue | null>(null);
 export const BotMatcher = createContext<ReturnType<typeof botNameMatcher>>(undefined);
 
-export function BotLinks({ bots, members, onOpen, children }: {
-  bots?: BotConversation[]; members?: Member[]; onOpen: (id: string) => void; children: ReactNode;
+export function useBotDirectory() {
+  return useContext(Directory);
+}
+
+export function BotLinks({ bots, members, outgoingTint = "blue", onOpen, onMessage, children }: {
+  bots?: BotConversation[]; members?: Member[]; outgoingTint?: string; onOpen: (id: string) => void;
+  onMessage?: BotMessageHandler; children: ReactNode;
 }) {
   const open = useRef(onOpen);
-  useLayoutEffect(() => { open.current = onOpen; }, [onOpen]);
-  const index = useMemo(() => ({
+  const message = useRef(onMessage);
+  useLayoutEffect(() => {
+    open.current = onOpen;
+    message.current = onMessage;
+  }, [onOpen, onMessage]);
+  const hasMessage = Boolean(onMessage);
+  const index = useMemo<DirectoryValue>(() => ({
     ...directory(bots ?? [], members ?? []),
+    outgoingTint,
     onOpen: (id: string) => open.current(id),
-  }), [bots, members]);
+    onMessage: hasMessage ? (bot: BotConversation) => message.current?.(bot) : undefined,
+  }), [bots, members, outgoingTint, hasMessage]);
   const matchName = useMemo(() => botNameMatcher(index.byName.keys()), [index.names]);
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
 }
@@ -53,12 +89,14 @@ type LinkProps = { plain?: boolean; hoverCard?: boolean; children: ReactNode; au
 
 function ChannelLink({ member, plain, hoverCard, children, author }: LinkProps & { member: Member }) {
   const index = useContext(Directory);
-  const { suffix } = useIdentity(member.id);
+  const identity = useIdentity(member.id);
+  const { suffix } = identity;
   const [menuOpen, setMenuOpen] = useState(false);
   const label = author?.name ?? (member.name || t("成员")) + (suffix ? " " + suffix : "");
+  const fallback = isCloseBubbleTint(identity.tint.id, index?.outgoingTint) ? "true" : undefined;
   const trigger = <MemberProfileTrigger member={member} author={author} label={t("查看成员 {0}", label)}
     onMenuOpenChange={hoverCard && !plain ? setMenuOpen : undefined}>
-    {plain ? children : <span className="chat-bot-name">
+    {plain ? children : <span className="chat-bot-name" data-member-tint={identity.tint.id} data-outgoing-fallback={fallback}>
       <Avatar id={member.id} size={24} /><MemberName id={member.id} tinted>{children}</MemberName>
     </span>}
   </MemberProfileTrigger>;
@@ -85,7 +123,10 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
   const label = author ? (member?.name === bot.name ? author.name : t("{0}（{1}）", author.name, bot.name)) :
     visible && visible !== bot.name && visible !== identity ? t("{0}（{1}）", visible, identity) : identity;
   const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
+  const fallback = isCloseBubbleTint(appearance.tint.id, index.outgoingTint) ? "true" : undefined;
   const button = <button type="button" className={plain ? "chat-bot-link" : "chat-bot-link chat-bot-name"}
+    data-member-tint={plain ? undefined : appearance.tint.id}
+    data-outgoing-fallback={plain ? undefined : fallback}
     aria-label={t("查看 Bot {0}", label)} aria-description={author?.description} onClick={() => index.onOpen(bot.id)}>
     {plain ? children : <>
       <Portrait appearance={appearance} size={24} seed={bot.id} />
@@ -96,9 +137,9 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
   const resolvedMember = "channel_id" in entry ? entry : index.memberByBot.get(bot.id);
   if (resolvedMember) {
     const displayName = index.recipients.get(resolvedMember.id)?.recipient ?? resolvedMember.name ?? bot.name;
-    return <MemberHoverCard member={resolvedMember} bot={bot} displayName={displayName} trigger={button} />;
+    return <MemberHoverCard member={resolvedMember} bot={bot} displayName={displayName} onMessage={index.onMessage} trigger={button} />;
   }
-  return <BotHoverCard bot={bot} displayName={bot.name} trigger={button} />;
+  return <BotHoverCard bot={bot} displayName={bot.name} onMessage={index.onMessage} trigger={button} />;
 }
 
 export function BotText({ text, hoverCard }: { text: string; hoverCard?: boolean }) {

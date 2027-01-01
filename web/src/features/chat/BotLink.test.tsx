@@ -157,16 +157,26 @@ it.each([
   expect(screen.getByRole("menu", { name: "小圆 接任" })).toBeVisible();
 });
 
-it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 Hover Intent 延迟展示成员信息卡并保留离场缓冲", () => {
+it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 Hover Intent 延迟展示成员信息卡并保留离场缓冲", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const css = readFileSync(resolve(import.meta.dirname, "bot-link.css"), "utf8");
+  const chatCss = readFileSync(resolve(import.meta.dirname, "chat.css"), "utf8");
+  const cardCss = readFileSync(resolve(import.meta.dirname, "message-hover-cards.css"), "utf8");
   expect(css).not.toContain(".chat-bot-link:is(:hover, :focus-visible) strong");
-  expect(css).toContain(".chat-bot-link.chat-bot-name:is(:hover, :focus-visible, [data-hover-open=\"true\"])");
+  expect(css).toContain(".chat-bot-link.chat-bot-name:is(:hover, [data-hover-open=\"true\"])");
+  expect(css).toContain("margin: -.06em .16em;");
+  expect(css).toContain("padding: .06em .32em .06em .26em;");
   expect(css).toContain("border-radius: var(--radius-sm);");
+  expect(css).toContain("background-color: var(--member-tint-hover, var(--color-hover-strong));");
+  expect(css).toContain("background-color: var(--color-outgoing-bot-hover);");
   expect(css).toContain(".member-name-trigger:has(> .chat-bot-name):is(:hover, :focus-visible) strong");
   expect(css).toContain("text-decoration: none;");
+  expect(chatCss).toContain('.message:has([data-hover-open="true"]) .message-actions:not(:has([role=status], [role=alert]))');
+  expect(cardCss).toContain(".msg-hover-surface.msg-hover-tinted");
+  expect(cardCss).toContain("linear-gradient(180deg, var(--member-tint-card-top) 0%, var(--color-composer) 72%)");
 
   const open = vi.fn();
+  const message = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("网络异常"));
   const detailedBot: BotConversation = {
     ...bot,
     id: "b-cloud",
@@ -183,6 +193,13 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
     name: "小圆",
     role: "默认说明",
     avatar: { shape: "star", tint: "blue" },
+  };
+  const unavailableBot: BotConversation = {
+    ...bot,
+    id: "b-archived",
+    name: "归档助手",
+    primary_unavailable: true,
+    avatar: { shape: "capsule", tint: "cyan" },
   };
   const channelMember: Member = {
     ...member,
@@ -205,8 +222,8 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
   render(
     <MemberActivity runs={new Map()} fresh offline={false} decisions={[]}>
       <HoverCardGroup>
-        <BotLinks bots={[detailedBot, channelBot]} members={[channelMember, guestMember]} onOpen={open}>
-          <MessageContent path="/chat" content="现有 小云、小圆 和 校对 参与核对。" hoverPreviews />
+        <BotLinks bots={[detailedBot, channelBot, unavailableBot]} members={[channelMember, guestMember]} outgoingTint="blue" onOpen={open} onMessage={message}>
+          <MessageContent path="/chat" content="现有 小云、小圆、归档助手 和 校对 参与核对。" hoverPreviews />
           <StreamingMessage path="/chat" content="流式中的 小云 不弹出。" active />
         </BotLinks>
       </HoverCardGroup>
@@ -217,6 +234,12 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
   const persistedCloud = cloudButtons[0];
   const streamingCloud = cloudButtons[1];
   expect(streamingCloud.closest(".ui-hover-card-root")).toBeNull();
+  expect(persistedCloud).toHaveAttribute("data-member-tint", "red");
+  expect(persistedCloud).not.toHaveAttribute("data-outgoing-fallback");
+
+  const starButton = screen.getByRole("button", { name: "查看 Bot 小圆" });
+  expect(starButton).toHaveAttribute("data-member-tint", "blue");
+  expect(starButton).toHaveAttribute("data-outgoing-fallback", "true");
 
   fireEvent.pointerEnter(persistedCloud, { pointerType: "mouse", buttons: 0, clientX: 10, clientY: 10 });
   act(() => vi.advanceTimersByTime(150));
@@ -230,6 +253,9 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
   act(() => vi.advanceTimersByTime(1));
   const cloudCard = screen.getByRole("dialog", { name: "成员预览 小云" });
   expect(persistedCloud).toHaveAttribute("data-hover-open", "true");
+  expect(cloudCard).toHaveAttribute("data-member-tint", "red");
+  expect(cloudCard).toHaveClass("msg-hover-tinted");
+  expect(cloudCard.querySelector("svg.avatar-art")).toHaveAttribute("width", "42");
   expect(cloudCard).toHaveTextContent("主 Bot");
   expect(cloudCard).toHaveTextContent("负责架构评审");
   expect(cloudCard).toHaveTextContent("codex");
@@ -248,22 +274,39 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
   act(() => vi.advanceTimersByTime(400));
   expect(screen.getByRole("dialog", { name: "成员预览 小云" })).toBeInTheDocument();
 
-  fireEvent.pointerLeave(cloudCard, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(220));
+  await act(async () => {
+    fireEvent.click(within(cloudCard).getByRole("button", { name: "与小云私聊" }));
+  });
+  expect(message).toHaveBeenCalledWith(detailedBot);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(persistedCloud).not.toHaveAttribute("data-hover-open");
 
   act(() => vi.advanceTimersByTime(400));
-  const starButton = screen.getByRole("button", { name: "查看 Bot 小圆" });
   fireEvent.pointerEnter(starButton, { pointerType: "mouse", buttons: 0 });
   act(() => vi.advanceTimersByTime(350));
   const starCard = screen.getByRole("dialog", { name: "成员预览 小圆" });
+  expect(starCard).toHaveAttribute("data-member-tint", "blue");
+  expect(starCard.querySelector("svg.avatar-art")).toHaveAttribute("width", "42");
   expect(starCard).toHaveTextContent("空闲");
   expect(starCard).toHaveTextContent("频道前端");
   expect(starCard).toHaveTextContent("claude");
   expect(starCard).toHaveTextContent("sonnet");
+  await act(async () => {
+    fireEvent.click(within(starCard).getByRole("button", { name: "与小圆私聊" }));
+  });
+  expect(within(starCard).getByRole("alert")).toHaveTextContent("无法完成请求，请重试。");
   fireEvent.click(starButton);
   expect(open).toHaveBeenCalledExactlyOnceWith(channelBot.id);
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  act(() => vi.advanceTimersByTime(400));
+  const unavailableButton = screen.getByRole("button", { name: "查看 Bot 归档助手" });
+  fireEvent.pointerEnter(unavailableButton, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(350));
+  const unavailableCard = screen.getByRole("dialog", { name: "成员预览 归档助手" });
+  expect(within(unavailableCard).getByRole("button", { name: "与归档助手私聊" })).toBeDisabled();
+  fireEvent.pointerLeave(unavailableButton, { pointerType: "mouse" });
+  act(() => vi.advanceTimersByTime(220));
   expect(screen.queryByRole("dialog")).toBeNull();
 
   act(() => vi.advanceTimersByTime(400));
@@ -273,6 +316,7 @@ it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 H
   act(() => vi.advanceTimersByTime(350));
   const guestCard = screen.getByRole("dialog", { name: "成员预览 校对" });
   expect(guestCard).toHaveTextContent("文案复核");
+  expect(within(guestCard).queryByRole("button")).toBeNull();
   expect(guestTrigger).toHaveAttribute("data-hover-open", "true");
   fireEvent.click(guestButton);
   expect(screen.queryByRole("dialog")).toBeNull();

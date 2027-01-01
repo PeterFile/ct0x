@@ -757,11 +757,11 @@ button.message-decision:hover:not(:disabled) {
     max-width: 100%;
   }
 }
-.message:hover .message-actions {
+.message:not(:has([data-hover-open="true"])):hover .message-actions {
   opacity: 1;
   pointer-events: auto;
 }
-.message:focus-within:not(:has(> .message-body > header > time:focus-within, > time:focus-within)) .message-actions {
+.message:not(:has([data-hover-open="true"])):focus-within:not(:has(> .message-body > header > time:focus-within, > time:focus-within)) .message-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -771,6 +771,10 @@ button.message-decision:hover:not(:disabled) {
 }
 .message[data-menu-open=true] .message-actions { pointer-events: none; }
 .message[data-menu-open=true] .message-actions :is(.icon-button, .reply-trace) { opacity: 0; }
+.message:has([data-hover-open="true"]) .message-actions:not(:has([role=status], [role=alert])) {
+  opacity: 0;
+  pointer-events: none;
+}
 .message[data-outgoing="true"] {
   grid-template-columns: minmax(0, 1fr) auto fit-content(min(78%, calc(100% - 10rem), 38rem));
   column-gap: 6px;

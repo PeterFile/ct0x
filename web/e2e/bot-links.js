@@ -89,10 +89,22 @@ async page => {
   const open = button(answer, "查看 Bot 记忆管理员");
   await page.setViewportSize({ width: 1440, height: 900 });
   await open.scrollIntoViewIfNeeded();
-  const triggerBox = await open.boundingBox();
-  if (!triggerBox) throw Error("无法定位 Bot 触发器");
-  const triggerX = triggerBox.x + triggerBox.width / 2;
-  const triggerY = triggerBox.y + triggerBox.height / 2;
+  const restingBox = await open.boundingBox();
+  if (!restingBox) throw Error("无法定位 Bot 触发器");
+  const restingMargin = await open.evaluate(el => {
+    const style = getComputedStyle(el);
+    return {
+      ml: parseFloat(style.marginLeft),
+      mr: parseFloat(style.marginRight),
+      pl: parseFloat(style.paddingLeft),
+      pr: parseFloat(style.paddingRight),
+    };
+  });
+  if (!(restingMargin.ml > 0 && restingMargin.mr > 0 && restingMargin.pl > 0 && restingMargin.pr > 0)) {
+    throw Error("默认态缺少安全外边距或内边距: " + JSON.stringify(restingMargin));
+  }
+  const triggerX = restingBox.x + restingBox.width / 2;
+  const triggerY = restingBox.y + restingBox.height / 2;
   await page.mouse.move(triggerX, triggerY);
   await page.waitForTimeout(120);
   await page.mouse.move(triggerX + 260, triggerY);
@@ -103,14 +115,28 @@ async page => {
   await page.mouse.move(triggerX, triggerY);
   const hoverCard = page.getByRole("dialog", { name: "成员预览 记忆管理员" });
   await hoverCard.waitFor();
+  await page.waitForTimeout(160);
+  const hoveredBox = await open.boundingBox();
+  if (!hoveredBox ||
+    Math.abs(hoveredBox.x - restingBox.x) > 0.5 ||
+    Math.abs(hoveredBox.y - restingBox.y) > 0.5 ||
+    Math.abs(hoveredBox.width - restingBox.width) > 0.5 ||
+    Math.abs(hoveredBox.height - restingBox.height) > 0.5) {
+    throw Error("悬停态引发了正文位移");
+  }
   const triggerStyle = await open.evaluate(el => {
     const style = getComputedStyle(el);
     const strong = el.querySelector("strong");
+    const msgActions = el.closest(".message")?.querySelector(".message-actions");
+    const actionsStyle = msgActions ? getComputedStyle(msgActions) : null;
     return {
       bg: style.backgroundColor,
       radius: parseFloat(style.borderTopLeftRadius),
       underline: strong ? getComputedStyle(strong).textDecorationLine : "",
       hoverOpen: el.getAttribute("data-hover-open"),
+      tint: el.getAttribute("data-member-tint"),
+      actionsOpacity: actionsStyle?.opacity ?? "",
+      actionsPointer: actionsStyle?.pointerEvents ?? "",
     };
   });
   if (triggerStyle.underline.includes("underline")) throw Error("悬停 Bot 名称不应出现下划线");
@@ -118,18 +144,33 @@ async page => {
     throw Error("悬停 Bot 触发器缺少圆角背景高亮");
   }
   if (!(triggerStyle.radius > 0)) throw Error("悬停 Bot 触发器缺少圆角");
-  if (triggerStyle.hoverOpen !== "true") throw Error("打开浮层时未同步 data-hover-open");
-  const cardText = await hoverCard.textContent();
-  if (!cardText?.includes("管理记忆") || !cardText.includes("test")) {
-    throw Error("Bot Hover Card 内容不完整: " + cardText);
+  if (triggerStyle.hoverOpen !== "true" || triggerStyle.tint !== "blue") throw Error("打开浮层时未同步主题色或打开状态");
+  if (triggerStyle.actionsOpacity !== "0" || triggerStyle.actionsPointer !== "none") {
+    throw Error("Hover Card 打开时未隐藏消息操作栏: " + JSON.stringify(triggerStyle));
+  }
+  const cardMeta = await hoverCard.evaluate(el => {
+    const style = getComputedStyle(el);
+    const avatar = el.querySelector("svg.avatar-art");
+    return {
+      text: el.textContent ?? "",
+      bgImage: style.backgroundImage,
+      tint: el.getAttribute("data-member-tint"),
+      avatarWidth: avatar ? avatar.getBoundingClientRect().width : 0,
+    };
+  });
+  if (!cardMeta.text.includes("管理记忆") || !cardMeta.text.includes("test") || !cardMeta.text.includes("私聊")) {
+    throw Error("Bot Hover Card 内容或私聊按钮不完整: " + cardMeta.text);
+  }
+  if (!cardMeta.bgImage.includes("linear-gradient") || cardMeta.tint !== "blue" || cardMeta.avatarWidth < 40) {
+    throw Error("Hover Card 顶部身份色渐变或放大头像未生效: " + JSON.stringify(cardMeta));
   }
   await page.screenshot({ path: "bot-hover-card.png", animations: "disabled" });
   const cardBox = await hoverCard.boundingBox();
   if (!cardBox) throw Error("无法定位 Hover Card");
   const targetX = Math.min(Math.max(triggerX, cardBox.x + 12), cardBox.x + cardBox.width - 12);
-  const gapMidY = cardBox.y >= triggerBox.y + triggerBox.height
-    ? (triggerBox.y + triggerBox.height + cardBox.y) / 2
-    : (cardBox.y + cardBox.height + triggerBox.y) / 2;
+  const gapMidY = cardBox.y >= restingBox.y + restingBox.height
+    ? (restingBox.y + restingBox.height + cardBox.y) / 2
+    : (cardBox.y + cardBox.height + restingBox.y) / 2;
   await page.mouse.move(targetX, gapMidY, { steps: 6 });
   await page.waitForTimeout(260);
   if (!await hoverCard.isVisible()) throw Error("经过透明桥接区时 Hover Card 断触关闭");
@@ -143,9 +184,27 @@ async page => {
   await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
   await page.waitForTimeout(280);
   if (!await hoverCard.isVisible()) throw Error("缓冲期内移回浮层未取消关闭");
-  await page.mouse.move(cardBox.x + cardBox.width + 60, cardBox.y + cardBox.height / 2);
+  await hoverCard.getByRole("button", { name: "与记忆管理员私聊", exact: true }).click();
   await hoverCard.waitFor({ state: "hidden" });
-  if (await open.getAttribute("data-hover-open") !== null) throw Error("关闭浮层后未清除 data-hover-open");
+  await page.locator(".direct-heading").filter({ hasText: "记忆管理员" }).waitFor();
+  await button(page.locator("#project-list"), "小云").click();
+  await open.waitFor();
+  const outgoingBot = button(user, "查看 Bot 记忆管理员");
+  const outgoingBox = await outgoingBot.boundingBox();
+  if (!outgoingBox) throw Error("无法定位发出气泡内的 Bot");
+  await page.mouse.move(outgoingBox.x + outgoingBox.width / 2, outgoingBox.y + outgoingBox.height / 2);
+  const outgoingCard = page.getByRole("dialog", { name: "成员预览 记忆管理员" });
+  await outgoingCard.waitFor();
+  const outgoingFallback = await outgoingBot.evaluate(el => ({
+    fallback: el.getAttribute("data-outgoing-fallback"),
+    bg: getComputedStyle(el).backgroundColor,
+  }));
+  if (outgoingFallback.fallback !== "true" || !outgoingFallback.bg.startsWith("rgba(255, 255, 255")) {
+    throw Error("蓝色发出气泡内同色系 Bot 未回退为半透明白色高亮: " + JSON.stringify(outgoingFallback));
+  }
+  await page.screenshot({ path: "bot-hover-outgoing.png", animations: "disabled" });
+  await page.mouse.move(10, 10);
+  await outgoingCard.waitFor({ state: "hidden" });
   await open.press("Enter");
   const profile = page.getByRole("region", { name: "Bot 工作区" });
   const field = name => profile.getByRole("textbox", { name, exact: true }).inputValue();

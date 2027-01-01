@@ -13,8 +13,9 @@ import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import { AlertBanner } from "../../ui/Alert";
 import type { FileContent, Member, MessageReference, Task } from "../../api/types";
+import { resolveAppearance, storedAppearance, useIdentity } from "../../Avatar";
 import { highlightBots, highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
-import { BotLink, BotMatcher } from "./BotLink";
+import { BotLink, BotMatcher, isCloseBubbleTint, useBotDirectory } from "./BotLink";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
 import { TableScroll } from "../../ui/TableScroll";
@@ -170,13 +171,18 @@ const InlineData = createContext<InlineLinks & {
 const inlineComponents: Components = {
   mark: function MemberMention({ node: _node, children, ...props }) {
     const { staticLinks, members, names, showPreviews } = useContext(InlineData);
+    const botDirectory = useBotDirectory();
     const memberId = (props as Record<string, unknown>)["data-member-id"];
     const member = !staticLinks && typeof memberId === "string" ? members?.get(memberId) : undefined;
+    const identity = useIdentity(member?.id ?? "");
     if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
-    const trigger = <mark {...props}><BotLink member={member}>{children}</BotLink></mark>;
+    const bot = member.bot_id ? botDirectory?.byID.get(member.bot_id) : undefined;
+    const tint = bot ? resolveAppearance(storedAppearance(bot.id, bot.avatar)).tint.id : identity.tint.id;
+    const fallback = isCloseBubbleTint(tint, botDirectory?.outgoingTint) ? "true" : undefined;
+    const trigger = <mark {...props} data-member-tint={tint} data-outgoing-fallback={fallback}><BotLink member={member}>{children}</BotLink></mark>;
     if (!showPreviews) return trigger;
     const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
-    return <MemberHoverCard member={member} displayName={displayName} trigger={trigger} />;
+    return <MemberHoverCard member={member} bot={bot} displayName={displayName} onMessage={bot ? botDirectory?.onMessage : undefined} trigger={trigger} />;
   },
   span: function MessageSpan({ node: _node, children, ...props }) {
     const { staticLinks, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);

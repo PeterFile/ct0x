@@ -9,8 +9,8 @@ import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
 import { eventRevision, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
-import { MemberIdentities } from "./Avatar";
+import type { AgentProfile, AnswerInput, BotConversation, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
+import { MemberIdentities, resolveAppearance, storedAppearance } from "./Avatar";
 import { BotLinks } from "./features/chat/BotLink";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
@@ -504,6 +504,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     selectChat(next, channel_id ? "chat" : "list", project_id && channel_id && origin ? {
       path: channelPath({ project_id, channel_id }), subareaId: targetSubareaId, id: origin, ticket: ++ticket.current,
     } : undefined);
+  }
+
+  async function messageBot(target: BotConversation) {
+    if (target.primary_unavailable) return;
+    if (target.primary_chat_id) {
+      leaveBot(() => openDirect(target.primary_chat_id!));
+      return;
+    }
+    const chat = await request<DirectChat>(`${api}/bots/${encodeURIComponent(target.id)}/primary-chat`, { method: "POST", body: {} });
+    refreshDirect();
+    leaveBot(() => openDirect(chat.id));
   }
 
   function openDirect(id: string, message?: string) {
@@ -1131,8 +1142,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
       decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
+    const outgoingTint = direct ? resolveAppearance(storedAppearance(direct.bot_id, direct.bot_avatar)).tint.id : "blue";
     return <BotLinks bots={conversations.data?.bots} members={direct ? undefined : members.data}
-      onOpen={id => openBot({ kind: "edit", id })}>{chat}</BotLinks>;
+      outgoingTint={outgoingTint} onOpen={id => openBot({ kind: "edit", id })}
+      onMessage={messageBot}>{chat}</BotLinks>;
   };
   const journalItem = globalItems.find(item => item.id === "journal");
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">

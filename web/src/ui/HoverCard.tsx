@@ -53,6 +53,7 @@ export type HoverCardProps = {
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   "aria-label"?: string;
+  "data-member-tint"?: string;
   className?: string;
 };
 
@@ -236,6 +237,7 @@ export function HoverCardGroup({
 type HoverCardPanelProps = {
   id: string;
   ariaLabel: string;
+  memberTint?: string;
   className: string;
   width: number;
   placement: HoverCardPlacement;
@@ -258,6 +260,7 @@ type HoverCardPanelProps = {
 function HoverCardPanel({
   id,
   ariaLabel,
+  memberTint,
   className,
   width,
   placement,
@@ -398,6 +401,7 @@ function HoverCardPanel({
       data-placement={pos.side}
       data-state={present ? "open" : "closed"}
       data-reduce={reduce || undefined}
+      data-member-tint={memberTint}
       className={panelClass}
       style={{
         position: portal ? "fixed" : "absolute",
@@ -458,6 +462,7 @@ export function HoverCard({
   onOpenChange,
   disabled = false,
   "aria-label": ariaLabel,
+  "data-member-tint": memberTint,
   className = "",
 }: HoverCardProps) {
   const cardId = useId();
@@ -921,6 +926,7 @@ export function HoverCard({
             key="hover-card"
             id={panelId}
             ariaLabel={ariaLabel ?? t("预览卡片")}
+            memberTint={memberTint}
             className={className}
             width={width}
             placement={placement}
