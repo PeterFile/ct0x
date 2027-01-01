@@ -23,6 +23,7 @@ export const t = translator({
   "独立代码工作树": "Isolated code worktree",
   "重新读取": "Reload",
   "代码从所选仓库当前提交开始，与消息时间无关。不带入未提交的修改和草稿，不会自动合回。": "Code starts at the selected repository's current commit, regardless of the message date. Uncommitted changes and drafts stay behind. Changes do not merge back automatically.",
+  "任务消费上限 {0} 美元": "Task spending limit USD {0}",
   "代码仓库": "Repository",
   "请选择仓库": "Select a repository",
   " · 主仓库": " · Primary",

@@ -1,6 +1,9 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "任务消费上限（美元，可选）": "Task spending limit (USD, optional)",
+  "请输入大于 0 且不超过 100 万的金额，最多 6 位小数。": "Enter an amount greater than 0 and up to 1,000,000, with at most 6 decimal places.",
+  "从首轮起按预计费用预留。按量模型缺少单价或预算不足时无法启动，实际费用可能超过上限。": "Estimated costs are reserved from the first run. Metered models cannot start without prices or sufficient funds. Actual costs may exceed the limit.",
   "示教为技能": "Teach as a skill",
   "在 Bot 资料的「技能」栏输入名称，选择要复用的版本。": "In the bot editor, enter the name under Skills and select the version to reuse.",
   "执行回执": "Execution receipt",

@@ -62,7 +62,8 @@ type TaskInput struct {
 
 type SubareaInput struct {
 	TaskInput
-	References []MessageReference `json:"references,omitempty"`
+	InitialBudgetUSD *float64           `json:"initial_budget_usd,omitempty"`
+	References       []MessageReference `json:"references,omitempty"`
 }
 
 type SyncMessageInput struct {
@@ -84,11 +85,12 @@ type SubareaPreview struct {
 }
 
 type Task struct {
-	Preview    *SubareaPreview `json:"preview,omitempty"`
-	PauseState TaskPauseState  `json:"pause_state,omitempty"`
-	ID         ID              `json:"id"`
-	ProjectID  ID              `json:"project_id"`
-	ChannelID  ID              `json:"channel_id"`
+	InitialBudgetUSD *float64        `json:"initial_budget_usd,omitempty"`
+	Preview          *SubareaPreview `json:"preview,omitempty"`
+	PauseState       TaskPauseState  `json:"pause_state,omitempty"`
+	ID               ID              `json:"id"`
+	ProjectID        ID              `json:"project_id"`
+	ChannelID        ID              `json:"channel_id"`
 	TaskInput
 	Status             TaskStatus `json:"status"`
 	Revision           int64      `json:"revision"`

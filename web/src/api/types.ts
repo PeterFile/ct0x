@@ -393,6 +393,7 @@ export type MessageReference =
   | { kind: "file"; path: string; copy_id: ID; copy_name: string };
 
 export interface SubareaInput extends TaskInput {
+  initial_budget_usd?: number;
   references?: MessageReference[];
 }
 
@@ -592,6 +593,7 @@ export interface TaskInput {
 }
 
 export interface Task extends TaskInput {
+  initial_budget_usd?: number;
   preview?: { sender_id: ID; excerpt: string; created_at: Timestamp; recent_senders: ID[] };
   pause_state?: "requested" | "paused";
   id: ID;

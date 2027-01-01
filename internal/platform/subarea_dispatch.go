@@ -44,6 +44,11 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 		if err != nil {
 			return task, err
 		}
+		if in.InitialBudgetUSD != nil {
+			if err := setInitialTaskBudget(tx, events, task.ID, *in.InitialBudgetUSD); err != nil {
+				return task, err
+			}
+		}
 		parts := []string{in.Title, in.Description, in.Requirement}
 		text := strings.Join(slices.DeleteFunc(parts, func(v string) bool { return strings.TrimSpace(v) == "" }), "\n")
 		result, err := sendMessage(tx, events, scope, domain.MessageInput{SubareaID: task.ID, TaskID: task.ID, Content: text, References: in.References}, domain.LocalUser, domain.SourceUser)
@@ -58,6 +63,7 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 		if err != nil {
 			return queued, err
 		}
+		queued.InitialBudgetUSD = in.InitialBudgetUSD
 		return queued, prompt.record(tx, events, result.Message, task.ID, domain.PublicationInitial)
 	})
 }

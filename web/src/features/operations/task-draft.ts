@@ -4,6 +4,7 @@ import type { TaskSource } from "./TaskSources";
 
 export type TaskDraft = Omit<TaskInput, "requirement"> & {
   showOptions?: boolean;
+  budgetUSD?: string;
   source?: TaskSource;
   sourceOpen?: boolean;
   preview?: string;
@@ -27,7 +28,7 @@ export type CollaborationDraft = {
 };
 
 export function hasTaskContent(draft?: TaskDraft) {
-  return !!draft && !!(draft.title || draft.description || draft.assignee_member_id || draft.depends_on?.length ||
+  return !!draft && !!(draft.title || draft.description || draft.budgetUSD || draft.assignee_member_id || draft.depends_on?.length ||
     draft.repository_ids?.length || draft.kind === "coding" || draft.source || draft.preview);
 }
 

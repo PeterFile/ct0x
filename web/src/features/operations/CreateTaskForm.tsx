@@ -5,13 +5,14 @@ import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { pendingWrites } from "../../api/client";
-import type { Task, TaskInput } from "../../api/types";
+import type { SubareaInput, Task } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
 import { SelectField, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
 import { PeoplePicker } from "./PeoplePicker";
 import { channelPath, memberOptions, type PanelContext, type Write } from "./shared";
+import { TaskBudgetField, taskBudgetUSD } from "./TaskBudgetField";
 import { TaskDependencyField } from "./TaskDependencyField";
 import { TaskRepositoryField, useTaskRepositories } from "./TaskRepositoryField";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
@@ -36,13 +37,15 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const unavailable = context.loadingMembers ? t("正在核对成员…") : t("原成员不可用");
   const owner = person ? person.recipient : missing ? unavailable : t("频道默认接话人");
   const repositories = useTaskRepositories(context.taskProject, path, context.request, draft);
-  const canSubmit = !!draft.title.trim() && !missing && !context.readOnly && !repositories.blocked;
+  const budget = taskBudgetUSD(draft.budgetUSD);
+  const canSubmit = !!draft.title.trim() && !missing && !context.readOnly && !repositories.blocked && budget !== null;
   const waiting = !!draft.depends_on?.length;
-  const body: TaskInput = {
+  const body: SubareaInput = {
     title: draft.title.trim(), description: draft.description?.trim() || undefined,
     kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
     depends_on: waiting ? draft.depends_on : undefined,
     repository_ids: draft.repository_ids,
+    initial_budget_usd: budget ?? undefined,
   };
   const sent = JSON.stringify(body);
   const pending = pendingWrites().filter(item => item.path === path && item.method === "POST");
@@ -125,6 +128,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       change({ repository_ids, showOptions: draft.showOptions || (!!repository_ids && !assignee && !context.taskProject?.defaultMemberID) })} />
     <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
       selected={draft.depends_on ?? []} disabled={write.busy} onChange={depends_on => change({ depends_on })} />
+    {!context.readOnly && <TaskBudgetField value={draft.budgetUSD} disabled={write.busy} onChange={budgetUSD => change({ budgetUSD })} />}
     {missing && !context.loadingMembers && <AlertBanner variant="danger" size="sm"
       title={t("负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。")} />}
     {!write.busy && pending.length > 0 && <p role="status" className="task-create-pending">
