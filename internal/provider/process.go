@@ -50,3 +50,41 @@ func processParked(id domain.ProcessIdentity) bool {
 func resumeProcess(id domain.ProcessIdentity) bool {
 	return processParked(id) && sendProcessSignal(id, syscall.SIGCONT) == nil
 }
+
+type sessionGroup interface {
+	capture()
+	size() int
+	park() bool
+	parked() bool
+	resume() bool
+	kill()
+	empty() bool
+	close() bool
+}
+
+func (w *wire) captureSession() {
+	if w.group != nil {
+		w.group.capture()
+	}
+}
+
+func (w *wire) park() bool {
+	if w.group != nil {
+		return w.group.park()
+	}
+	return parkProcess(w.identity)
+}
+
+func (w *wire) parked() bool {
+	if w.group != nil {
+		return w.group.parked()
+	}
+	return processParked(w.identity)
+}
+
+func (w *wire) resume() bool {
+	if w.group != nil {
+		return w.group.resume()
+	}
+	return resumeProcess(w.identity)
+}

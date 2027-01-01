@@ -22,6 +22,7 @@ type wire struct {
 	scanErr       error
 	identity      domain.ProcessIdentity
 	command       *exec.Cmd
+	group         sessionGroup
 }
 
 var protocolError = domain.Problem{Code: domain.Unavailable, Message: "提供方协议回执不完整或不匹配"}
@@ -35,6 +36,7 @@ func (protocolEOF) Unwrap() []error { return []error{protocolError, io.ErrUnexpe
 const maxWireFrame = 16 << 20
 
 type workerGate struct {
+	group  func(domain.ProcessIdentity) (sessionGroup, error)
 	attach func(*exec.Cmd) (*os.File, *os.File, error)
 	pid    func(context.Context, *os.File) (int, error)
 }
@@ -105,7 +107,10 @@ func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.Provid
 		return w, protocolError
 	}
 	if permit != nil {
-		if bind != nil {
+		if worker != nil && worker.group != nil {
+			w.group, err = worker.group(w.identity)
+		}
+		if err == nil && bind != nil {
 			err = bind(domain.ProviderEvent{Process: &w.identity})
 		}
 		if err == nil {
@@ -218,6 +223,10 @@ func (w *wire) close() bool {
 }
 
 func (w *wire) killGroup() {
+	if w.group != nil {
+		w.group.kill()
+		return
+	}
 	want := w.identity
 	if live, err := identify(want.PID); err == nil && live == want {
 		_ = syscall.Kill(-want.PGID, syscall.SIGKILL)
@@ -225,6 +234,15 @@ func (w *wire) killGroup() {
 }
 
 func (w *wire) finish(onFrame func(json.RawMessage) error) (exit int, absent bool, frameErr error) {
+	if w.group != nil {
+		defer func() {
+			if w.group.close() {
+				w.group = nil
+			} else {
+				absent = false
+			}
+		}()
+	}
 	w.input.Close()
 	result := make(chan error, 1)
 	go func() { result <- w.command.Wait() }()

@@ -438,6 +438,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return err
 		}
 	} else {
+		c.w.captureSession()
 		params := map[string]any{"threadId": c.thread, "input": codexTextInput(req.Prompt)}
 		if req.ThinkingLevel != "" && req.ThinkingLevel != "off" {
 			params["effort"] = req.ThinkingLevel

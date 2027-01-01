@@ -52,9 +52,18 @@ func (r *timedDirectRegistry) Run(ctx context.Context, req domain.RunRequest, em
 }
 
 func TestDirectInstalledPiLatency(t *testing.T) {
-	path := os.Getenv("AW_TEST_DIRECT_PI_BINARY")
+	testDirectInstalledLatency(t, "pi")
+}
+
+func TestDirectInstalledOpenCodeLatency(t *testing.T) {
+	testDirectInstalledLatency(t, "opencode")
+}
+
+func testDirectInstalledLatency(t *testing.T, id string) {
+	keyName := "AW_TEST_DIRECT_" + strings.ToUpper(id) + "_BINARY"
+	path := os.Getenv(keyName)
 	if path == "" {
-		t.Skip("set AW_TEST_DIRECT_PI_BINARY to an installed standalone Pi")
+		t.Skipf("set %s to an installed executable", keyName)
 	}
 	binary, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -76,6 +85,7 @@ func TestDirectInstalledPiLatency(t *testing.T) {
 		}
 		var body struct {
 			Model    string
+			Tools    []json.RawMessage
 			Messages json.RawMessage
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic-fixture" ||
@@ -84,19 +94,22 @@ func TestDirectInstalledPiLatency(t *testing.T) {
 			http.Error(w, "unexpected request", 400)
 			return
 		}
-		n := calls.Add(1)
-		if n > turns || strings.Count(string(body.Messages), fmt.Sprintf("direct-input-%d", n)) != 1 ||
-			n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d。", n-1)) {
-			t.Errorf("model input %d missing, stale or duplicated", n)
-			http.Error(w, "bad input", 400)
-			return
+		var n int32
+		if id != "opencode" || len(body.Tools) > 0 {
+			n = calls.Add(1)
+			if n > turns || strings.Count(string(body.Messages), fmt.Sprintf("direct-input-%d", n)) != 1 ||
+				n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d。", n-1)) {
+				t.Errorf("model input %d missing, stale or duplicated", n)
+				http.Error(w, "bad input", 400)
+				return
+			}
+			requests <- time.Now()
 		}
-		requests <- time.Now()
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"direct-reply-%[1]d。"},"finish_reason":null}]}
 
 `, n)
-		if browser {
+		if browser && n > 0 {
 			w.(http.Flusher).Flush()
 			time.Sleep(time.Second)
 		}
@@ -109,25 +122,51 @@ data: [DONE]
 	defer server.Close()
 	home, dir := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("PI_CODING_AGENT_DIR", home)
-	t.Setenv("PI_OFFLINE", "1")
 	t.Setenv("DO_NOT_TRACK", "1")
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, server.URL)
 	}
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	t.Setenv("no_proxy", "127.0.0.1,localhost")
-	for name, data := range map[string]string{
-		"settings.json": `{"defaultProvider":"loopback","defaultModel":"test-model","retry":{"enabled":false}}`,
-		"auth.json":     `{"loopback":{"type":"api_key","key":"synthetic-fixture"}}`,
-		"models.json":   fmt.Sprintf(`{"providers":{"loopback":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"test-model","contextWindow":128000}]}}}`, server.URL+"/v1"),
-	} {
+	var files map[string]string
+	if id == "opencode" {
+		t.Setenv("OPENCODE_CONFIG", "")
+		t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+		t.Setenv("OPENCODE_DISABLE_AUTOUPDATE", "1")
+		t.Setenv("OPENCODE_DISABLE_MODELS_FETCH", "1")
+		for _, leaf := range []string{"config", "data", "state", "cache"} {
+			dir := filepath.Join(home, leaf)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("XDG_"+strings.ToUpper(leaf)+"_HOME", dir)
+		}
+		home = filepath.Join(home, "config", "opencode")
+		if err := os.Mkdir(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("OPENCODE_CONFIG_DIR", home)
+		files = map[string]string{
+			"opencode.json": fmt.Sprintf(`{"model":"loopback/test-model","autoupdate":false,"share":"disabled","providers":{"loopback":{"name":"Loopback","package":"@opencode/ai/providers/openai-compatible","settings":{"apiKey":"synthetic-fixture","baseURL":%q,"timeout":5000},"models":{"test-model":{"name":"test-model","limit":{"context":16000,"output":2000},"capabilities":{"toolCall":true}}}}}}`, server.URL+"/v1"),
+		}
+	} else {
+		t.Setenv("PI_CODING_AGENT_DIR", home)
+		t.Setenv("PI_OFFLINE", "1")
+		files = map[string]string{
+			"settings.json": `{"defaultProvider":"loopback","defaultModel":"test-model","retry":{"enabled":false}}`,
+			"auth.json":     `{"loopback":{"type":"api_key","key":"synthetic-fixture"}}`,
+			"models.json":   fmt.Sprintf(`{"providers":{"loopback":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"test-model","contextWindow":128000}]}}}`, server.URL+"/v1"),
+		}
+	}
+	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(home, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	missing := filepath.Join(dir, "missing")
-	registry := testBuiltinRegistry(t, map[string]string{"pi": binary, "claude": missing, "opencode": missing, "codex": missing}, filepath.Join(dir, "runtime"))
+	paths := map[string]string{"pi": missing, "claude": missing, "opencode": missing, "codex": missing}
+	paths[id] = binary
+	registry := testBuiltinRegistry(t, paths, filepath.Join(dir, "runtime"))
 	timed := &timedDirectRegistry{DriverRegistry: registry, samples: make(chan directSample, turns)}
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
@@ -149,11 +188,11 @@ data: [DONE]
 		t.Fatal(err)
 	}
 	for _, status := range statuses {
-		if status.ID == "pi" {
+		if status.ID == id {
 			t.Log(status.Version, status.Account, status.Evidence, status.BoundaryEnforcement)
 		}
 	}
-	bot, err := s.SaveBot(ctx, "", domain.BotInput{Name: "私聊助手", Role: "校对", ProviderID: "pi"}, key("direct-latency"))
+	bot, err := s.SaveBot(ctx, "", domain.BotInput{Name: "私聊助手", Role: "校对", ProviderID: id}, key("direct-latency"))
 	if err != nil {
 		t.Fatal(err)
 	}
