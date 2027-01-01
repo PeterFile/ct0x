@@ -63,6 +63,8 @@ async page => {
   if (await recipients.getByRole("button", { pressed: true }).count() !== 4) throw Error("全员选择与当前群人数不符");
   await button(recipients, "完成选择").click();
   await recipients.waitFor({ state: "hidden" });
+  const mentions = await page.getByRole("textbox", { name: "消息内容" }).inputValue();
+  if (["编辑", "研究员", "校对员"].some(name => !mentions.includes("@" + name + " "))) throw Error("群内全员未在正文提及");
   await capture("team-everyone-mobile", button(page, "选择收件人"));
   await send("全员核对", 6);
   for (const i of [4, 5]) await page.getByText("团队回复 " + i, { exact: true }).waitFor();
@@ -119,7 +121,9 @@ async page => {
   await switchHost("协作主机");
   if (!(await checked).ok()) throw Error("回到原主机后没有确认原操作");
   await page.getByText(/笔写入待确认/).waitFor({ state: "hidden" });
-  if (await button(page, /待确认群.*团队群聊/).count() !== 1) throw Error("结果未知时重复建群或漏建");
+  const confirmed = button(page, /待确认群.*团队群聊/);
+  await confirmed.waitFor();
+  if (await confirmed.count() !== 1) throw Error("结果未知时重复建群或漏建");
   await button(page, /团队选题.*团队群聊/).click();
   await file.waitFor();
   await recipient.waitFor();
