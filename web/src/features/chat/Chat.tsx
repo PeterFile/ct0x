@@ -41,6 +41,8 @@ import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
+import { DirectRoutineCard, RoutineNotice } from "./DirectRoutineCard";
+import { localZone } from "../schedules/RuleFields";
 import { DirectTeamCard } from "./DirectTeamCard";
 import { DirectLookup } from "./DirectLookup";
 import { useMessageRecovery } from "./MessageRecovery";
@@ -1258,7 +1260,9 @@ export function Chat({
         }
       }
       setMemory(undefined);
-      const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
+      const submission = direct && !pending && !direct.branch && !body.reply_to_message_id && !body.attachment_ids?.length ?
+        { ...body, timezone: localZone } : body;
+      const result = await request<MessageResult>(messagesPath, { method: "POST", body: submission, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) {
         setDraft(emptyDraft);
         setTokens([]);
@@ -1552,7 +1556,9 @@ export function Chat({
                     </span>}
                     {timestamp}
                   </header>}
-                  {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
+                  {direct && !inherited && message.source_kind === "platform" && message.routine_notice ? <RoutineNotice content={message.content} /> :
+                    direct && !inherited && message.source_kind === "platform" && message.has_routine && !readOnly ? null :
+                    questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
@@ -1570,6 +1576,8 @@ export function Chat({
                   {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
                     <p>{notice.counts}</p>
                   </Disclosure>}
+                  {direct && !inherited && !readOnly && message.has_routine && <DirectRoutineCard key={message.id}
+                    chat={direct} message={message.id} revision={messageRevision} refresh={onDirectChange} />}
                   {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}
                     chat={direct.id} message={message.id} revision={messageRevision} fresh={activityFresh} readOnly={readOnly} list={branchList} />}
                   {!combined && references}

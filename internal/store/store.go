@@ -165,7 +165,7 @@ func initializeWorkspaceExtensions(db *sql.DB) error {
 		{budgetSchema, "初始化执行预算失败"},
 		{inspectionSchema, "初始化主动建议失败"},
 		{botSchema + primaryBotSchema, "初始化工作区 Bot 失败"},
-		{directChatSchema + directQuestionSchema + chatBranchSchema + directTeamSchema + directLookupSchema, "初始化私聊失败"},
+		{directChatSchema + directQuestionSchema + chatBranchSchema + directTeamSchema + directLookupSchema + directRoutineSchema, "初始化私聊失败"},
 		{conversationSchema + botCheckinSchema, "初始化会话列表失败"},
 		{scheduleSchema, "初始化定时工作失败"},
 		{botDocumentSchema, "初始化 Bot 文档历史失败"},

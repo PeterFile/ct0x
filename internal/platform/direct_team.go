@@ -231,14 +231,22 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 			return plan, err
 		}
 		turn, err := tx.DirectTurn(plan.SourceTurnID)
-		if err != nil || turn.BrowserRead != nil || turn.Origin != domain.DirectLocalInput || turn.ChatID != c.ID || turn.State != domain.RunSucceeded ||
-			turn.ReplyMessageID != message || c.Branch != nil {
+		if err != nil || c.Branch != nil || !verifiedDirectProposalTurn(turn, c.ID, message) {
 			return plan, domain.Forbidden
 		}
 		source, err := tx.DirectMessage(c.ID, turn.MessageID)
 		if err != nil || source.SourceKind != domain.SourceUser || source.SenderID != c.OwnerID ||
-			source.ReplyToMessageID != "" || source.InheritedAuthor != "" || reportedBotRequest(source.Content) {
+			source.Sequence != turn.ContextThrough || source.ReplyToMessageID != "" || source.InheritedAuthor != "" || reportedBotRequest(source.Content) {
 			return plan, domain.Problem{Code: domain.Forbidden, Message: "无法核实原始组队指令，请在私聊中直接说明你的要求。"}
+		}
+		if requestedTeam(source.Content).kind == "" {
+			valid, err := tx.RepeatedDirectTask(turn, turn.UpdatedAt.AddDate(0, 0, -30))
+			if err != nil {
+				return plan, err
+			}
+			if !valid || !canSuggestBot(source.Content) {
+				return plan, domain.Forbidden
+			}
 		}
 		target, err := s.newDirectTarget(tx, c.DirectChatInput)
 		if err != nil {

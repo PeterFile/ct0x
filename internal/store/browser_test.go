@@ -84,7 +84,7 @@ func TestBrowserReadExcludedFromCurrentAndPriorTasks(t *testing.T) {
 		requireOK(t, tx.InsertDirectChat(domain.DirectChat{ID: "chat", DirectChatInput: domain.DirectChatInput{Title: "私聊", BotID: "bot"}, WorkspaceID: w.ID, NodeID: node, OwnerID: domain.LocalUser, CreatedAt: f.at, UpdatedAt: f.at}))
 		appendTurn := func(id domain.ID, web bool) domain.DirectTurn {
 			t.Helper()
-			msg, err := tx.InsertDirectMessage(domain.Message{ID: id + "-input", DirectChatID: "chat", SenderID: domain.LocalUser, SourceKind: domain.SourceUser, CreatedAt: f.at})
+			msg, err := tx.InsertDirectMessage(domain.Message{ID: id + "-input", DirectChatID: "chat", SenderID: domain.LocalUser, SourceKind: domain.SourceUser, Content: "汇总销售日报", CreatedAt: f.at})
 			requireOK(t, err)
 			requireOK(t, tx.EnqueueDirectTurn(id, msg))
 			requireOK(t, tx.RecordDirectInput(id, domain.DirectLocalInput, "reports"))
@@ -96,7 +96,9 @@ func TestBrowserReadExcludedFromCurrentAndPriorTasks(t *testing.T) {
 			if turn.Origin != domain.DirectLocalInput || (turn.BrowserRead != nil) != web {
 				t.Fatal("错误标为本机输入的网页记录丢失", id)
 			}
-			turn.State = domain.RunSucceeded
+			turn.State, turn.AcceptedAt = domain.RunSucceeded, &f.at
+			turn.Receipt = &domain.ExecutionReceipt{State: domain.RunSucceeded, AcceptedAt: &f.at, FinishedAt: &f.at, WriteEvidence: domain.WriteNoneConfirmed,
+				Provider: &domain.ProviderRunEvidence{Outcome: domain.ModelResponse, ObservedAt: f.at}}
 			requireOK(t, tx.UpdateDirectTurn(turn, ""))
 			return turn
 		}
@@ -120,6 +122,13 @@ func TestBrowserReadExcludedFromCurrentAndPriorTasks(t *testing.T) {
 		requireOK(t, err)
 		if _, err := tx.DirectTeamPlan(read.ChatID, reply.ID); !errors.Is(err, domain.NotFound) || stored.HasTeamPlan {
 			t.Fatal("网页轮次的旧方案仍可操作", err)
+		}
+		requireOK(t, tx.InsertDirectRoutine(domain.DirectRoutine{SourceTurnID: read.ID, SourceID: read.MessageID, ChatID: read.ChatID,
+			MessageID: reply.ID, State: "pending", BotVersion: f.at, ExpiresAt: f.at.Add(time.Hour)}))
+		stored, err = tx.DirectMessage(read.ChatID, reply.ID)
+		requireOK(t, err)
+		if _, err := tx.DirectRoutine(read.ChatID, reply.ID); !errors.Is(err, domain.NotFound) || stored.HasRoutine {
+			t.Fatal("网页轮次的旧定时提案仍可操作", err)
 		}
 		read.BrowserRead = nil
 		check(read, false)

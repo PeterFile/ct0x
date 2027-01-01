@@ -37,21 +37,57 @@ func (r repository) RecordDirectInput(id domain.ID, origin domain.DirectInputOri
 }
 
 func (r repository) RepeatedDirectTask(turn domain.DirectTurn, since time.Time) (bool, error) {
-	if turn.BrowserRead != nil {
+	if turn.BrowserRead != nil || turn.Origin != domain.DirectLocalInput {
 		return false, nil
 	}
-	return readOne(r, func(row scanner) (match bool, err error) {
-		err = row.Scan(&match)
-		return
-	}, `SELECT count(*)=2 AND count(reply_id)=0 FROM (
-		SELECT p.reply_id FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
-		LEFT JOIN direct_team_plans p ON p.turn_id=t.id
-		WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(
-			SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=? AND i.origin='local'
-			AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=i.turn_id))
-		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=t.id)
-		AND t.chat_id=? AND t.state='succeeded' AND t.input_sequence<? AND t.created_at>=? LIMIT 3
-	)`, turn.ID, turn.ChatID, turn.ContextThrough, stamp(since))
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT t.id,m.content,(p.turn_id IS NOT NULL OR a.turn_id IS NOT NULL)
+        FROM direct_input_origins o JOIN direct_turns t ON o.turn_id=t.id
+        JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence
+        LEFT JOIN direct_team_plans p ON p.turn_id=t.id
+        LEFT JOIN direct_routines a ON a.turn_id=t.id
+        WHERE o.origin='local' AND o.task_key<>'' AND o.task_key=(
+            SELECT i.task_key FROM direct_input_origins i WHERE i.turn_id=?1 AND i.origin='local'
+            AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=i.turn_id))
+        AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=t.id)
+        AND t.chat_id=?2 AND m.sender_id=?4 AND m.source_kind='local_user_chat' AND m.reply_to IS NULL
+        AND NOT EXISTS(SELECT 1 FROM direct_inherited_messages i WHERE i.chat_id=t.chat_id AND i.message_id=m.id)
+        AND NOT EXISTS(SELECT 1 FROM direct_attachments f WHERE f.chat_id=t.chat_id AND f.source_message_id=m.id)
+        AND ((t.id=?1 AND t.input_sequence=?3 AND m.id=?5)
+        OR (t.input_sequence<?3 AND t.state='succeeded' AND (
+            p.turn_id IS NOT NULL OR a.turn_id IS NOT NULL OR (
+            t.created_at>=?6 AND t.receipt_json->>'$.provider.outcome'='model_response'
+            AND COALESCE(t.receipt_json->>'$.interruption','')=''
+            AND COALESCE(t.receipt_json->>'$.write_evidence','')<>'input_not_sent'))))`,
+		turn.ID, turn.ChatID, turn.ContextThrough, domain.LocalUser, turn.MessageID, stamp(since))
+	if err != nil {
+		return false, dbError(err)
+	}
+	defer rows.Close()
+	seen := false
+	prior := 0
+	for rows.Next() {
+		var id domain.ID
+		var content string
+		var proposed bool
+		if err := rows.Scan(&id, &content, &proposed); err != nil {
+			return false, dbError(err)
+		}
+		if domain.ReportedBotRequest(content) {
+			continue
+		}
+		if id == turn.ID {
+			seen = true
+			continue
+		}
+		if proposed {
+			return false, nil
+		}
+		prior++
+		if prior >= 3 {
+			return false, nil
+		}
+	}
+	return seen && prior == 2, dbError(rows.Err())
 }
 
 func (r repository) BotNameInUse(name string) (bool, error) {

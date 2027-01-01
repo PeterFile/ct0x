@@ -87,6 +87,7 @@ type DirectSession struct {
 }
 
 type DirectMessageInput struct {
+	Timezone         string `json:"timezone,omitempty"`
 	LocalInput       bool   `json:"-"`
 	Content          string `json:"content"`
 	ReplyToMessageID ID     `json:"reply_to_message_id,omitempty"`
@@ -137,6 +138,8 @@ type DirectChatService interface {
 	DirectLookup(context.Context, ID, ID) (DirectLookup, error)
 	DirectTeamPlan(context.Context, ID, ID) (DirectTeamPlan, error)
 	DecideDirectTeam(context.Context, ID, ID, DirectTeamDecision, Mutation) (DirectTeamPlan, error)
+	DirectRoutine(context.Context, ID, ID) (DirectRoutine, error)
+	DecideDirectRoutine(context.Context, ID, ID, DirectRoutineDecision, Mutation) (DirectRoutine, error)
 	PreviewDirectMemory(context.Context, ID, DirectMemoryInput) (DirectMemoryPreview, error)
 	ApplyDirectMemory(context.Context, ID, DirectMemoryConfirmation, Mutation) (DirectMemoryReceipt, error)
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
@@ -159,6 +162,8 @@ type DirectChatReader interface {
 	DirectLookupNames(ID) ([]BotRosterEntry, error)
 	DirectLookup(ID, ID) (DirectLookup, error)
 	DirectTeamPlan(ID, ID) (DirectTeamPlan, error)
+	DirectRoutine(ID, ID) (DirectRoutine, error)
+	DirectRoutineInput(ID) (DirectRoutineInput, error)
 	RepeatedDirectTask(DirectTurn, time.Time) (bool, error)
 	BotNameInUse(string) (bool, error)
 	DirectMemoryRecord(chat, reply ID) (DirectMemoryRecord, error)
@@ -191,6 +196,9 @@ type DirectChatTransaction interface {
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error
 	LinkDirectTeamGroup(ID, Scope) error
+	RecordDirectRoutineInput(ID, DirectRoutineInput) error
+	InsertDirectRoutine(DirectRoutine) error
+	ResolveDirectRoutine(DirectRoutine, ID) error
 	RecordDirectMemory(ID, []MemoryReferenceKey) error
 	InsertDirectQuestion(Decision) error
 	AnswerDirectQuestion(Decision) error

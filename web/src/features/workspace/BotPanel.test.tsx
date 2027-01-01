@@ -234,3 +234,18 @@ it("私聊目录暂时不可读时保留待核对计划，恢复后不自动重�
   expect(button("重新核对提交")).toBeEnabled();
   expect(writes.filter(write => write.path === "/api/v1/schedules")).toHaveLength(1);
 });
+
+it("定时卡确认后核对私聊目录时不误报目标失效，目录确实缺失时保留提醒", async () => {
+  const { rerender, writes } = mount(path => path === plans ? page([plan]) : undefined);
+  await screen.findByText(plan.title);
+  expect(screen.getByText(chat.title)).toBeVisible();
+  rerender(<BotPanel {...props} checking choices={{ ...props.choices, chats: undefined }} />);
+  expect(screen.getByText("正在读取原执行目标…")).toBeVisible();
+  expect(screen.queryByText("原私聊暂不可用")).toBeNull();
+  expect(toggle(plan.title)).toBeDisabled();
+  rerender(<BotPanel {...props} choices={{ ...props.choices, chats: [] }} />);
+  expect(screen.getByText("原私聊暂不可用")).toBeVisible();
+  rerender(<BotPanel {...props} />);
+  expect(screen.getByText(chat.title)).toBeVisible();
+  expect(writes).toEqual([]);
+});

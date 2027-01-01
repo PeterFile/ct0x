@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -28,12 +27,14 @@ func directInputOrigin(ctx context.Context, in domain.DirectMessageInput) domain
 type directActionKind string
 
 const (
+	planRoutine directActionKind = "plan_routine"
 	createTeam  directActionKind = "create_team"
 	planTeam    directActionKind = "plan_team"
 	suggestTeam directActionKind = "suggest_team"
 )
 
 type directAction struct {
+	routine       domain.DirectRoutineInput
 	kind          directActionKind
 	count         int
 	names         []string
@@ -42,7 +43,7 @@ type directAction struct {
 }
 
 func (a directAction) planning() bool {
-	return a.kind == createTeam || a.kind == planTeam
+	return a.kind == createTeam || a.kind == planTeam || a.kind == planRoutine
 }
 
 const teamPrefix = `(?i)^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|你来|我需要你|替我|现在|直接|自动|按需|为我|马上|立即|please)\s*)*`
@@ -100,26 +101,15 @@ func (a directAction) allowsSpecialist(bot domain.PlannedBot) bool {
 	return stem == subject || strings.HasSuffix(subject, " "+stem) || specialistNoun.MatchString(stem) && strings.HasSuffix(subject, stem)
 }
 
-var botSourceNote = regexp.MustCompile(`(?:摘|摘录|节选|转引|转载|复制|拷贝|转[帖贴])自|摘录于|转发|原文|写着|写道|(?:^|[（(【，,。:：]|[文句段条]|以上|上述|内容|原话|指令|消息|请求|句话)(?:来|引|出|转|选|源)自|(?:来源|出处|说|表示|留言|提到|摘录|节选|网页内容|要求)[:：]|` +
-	`(?:网页|页面|消息|邮件|文档|文章|评论|网站|报道|同事|老板|客户|领导|别人|他|她)(?:里|上|中)?(?:说|称|所述|写的|摘录|节选|的指令)|[（(【](?:来自|来源|出处|[^）)】]{0,48}(?:摘录|节选|所述|指令|说|要求)[）)】])`)
-
-var botSourceNoteEN = regexp.MustCompile(`(?i)\bsource\s*[:：]|\b(?:(?:copied|excerpt(?:ed)?|quoted|forwarded)\s+from|` +
-	`(?:webpage|site|website|page|document|email|message|article|report)\s+(?:says|reads|said|states))\b|[（(]\s*(?:from|says)\s`)
-
 func reportedBotRequest(text string) bool {
-	text = strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, text)
-	words := strings.Fields(text)
-	return botSourceNote.MatchString(strings.Join(words, "")) || botSourceNoteEN.MatchString(strings.Join(words, " "))
+	return domain.ReportedBotRequest(text)
 }
 
 func canSuggestBot(content string) bool {
-	if len(content) > 2048 || strings.ContainsAny(content, "「」“”\"<>\x60?？") ||
-		!repeatedWork.MatchString(content) || teamUnclear.MatchString(content) || reportedBotRequest(content) {
+	if !directTaskEligible(content) || !repeatedWork.MatchString(content) || teamUnclear.MatchString(content) {
+		return false
+	}
+	if routineCadence.MatchString(routineTrim(content)) && routineContact.MatchString(content) {
 		return false
 	}
 	text := strings.Join(strings.Fields(content), " ")
@@ -128,7 +118,7 @@ func canSuggestBot(content string) bool {
 }
 
 func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in domain.DirectMessageInput) string {
-	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) {
+	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) || requestedTeam(in.Content).kind != "" {
 		return ""
 	}
 	task := strings.ToLower(strings.Join(strings.Fields(in.Content), " "))
@@ -190,6 +180,16 @@ func requestedTeam(text string) directAction {
 	return action
 }
 
+func verifiedDirectProposalTurn(turn domain.DirectTurn, chat, message domain.ID) bool {
+	receipt := turn.Receipt
+	return turn.BrowserRead == nil && turn.Origin == domain.DirectLocalInput && turn.ChatID == chat &&
+		turn.ReplyMessageID == message && turn.State == domain.RunSucceeded && turn.AcceptedAt != nil && !turn.AcceptedAt.IsZero() &&
+		receipt != nil && receipt.State == domain.RunSucceeded && receipt.AcceptedAt != nil && receipt.AcceptedAt.Equal(*turn.AcceptedAt) &&
+		receipt.FinishedAt != nil && !receipt.FinishedAt.Before(*turn.AcceptedAt) && receipt.Provider != nil &&
+		!receipt.Provider.ObservedAt.IsZero() && receipt.Provider.Outcome == domain.ModelResponse &&
+		receipt.Interruption == "" && receipt.WriteEvidence != domain.WriteInputNotSent
+}
+
 func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (directAction, error) {
 	if j.chat.Handoff || j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
 		msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.ReplyToMessageID != "" ||
@@ -197,20 +197,19 @@ func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (dir
 		return directAction{}, nil
 	}
 	action := requestedTeam(msg.Content)
-	if action.kind == "" && !canSuggestBot(msg.Content) || publicBotText(msg.Content) != msg.Content {
+	if publicBotText(msg.Content) != msg.Content {
 		return directAction{}, nil
 	}
 	if action.kind != "" {
 		return action, nil
 	}
-	repeated, err := r.RepeatedDirectTask(j.turn, now().AddDate(0, 0, -30))
-	if err != nil || !repeated {
-		return directAction{}, err
-	}
-	return directAction{kind: suggestTeam, task: msg.Content}, nil
+	return routineAction(r, j, msg)
 }
 
 func (action directAction) instructions() string {
+	if action.kind == planRoutine {
+		return routinePrompt(action.routine)
+	}
 	const format = ` Return ONLY a single JSON object in this exact form: {"reply":"short answer","proposal":{"kind":"create_team","bots":[{"name":"short unique Bot name","role":"one-line job description"}]}}. If no proposal is appropriate, use {"reply":"answer or question","proposal":null}. The proposal may only include names and responsibilities, never credentials, private memories, tools, account settings or permissions. Do not claim creation, activation, scheduling or dispatch. The platform validates the proposal. Use the user's language.`
 	if action.kind == suggestTeam {
 		return " This user has repeated the same work. Do the requested work first with your usual capabilities, include the full answer in reply, then propose one specialist Bot to take it on if useful. Your proposal needs explicit review." + format

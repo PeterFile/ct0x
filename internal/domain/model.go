@@ -398,6 +398,8 @@ type Message struct {
 	HasBotLookup    bool               `json:"has_bot_lookup,omitempty"`
 	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
 	HandoffRequest  bool               `json:"handoff_request,omitempty"`
+	HasRoutine      bool               `json:"has_routine,omitempty"`
+	RoutineNotice   bool               `json:"routine_notice,omitempty"`
 	InheritedAuthor string             `json:"inherited_author,omitempty"`
 	DirectChatID    ID                 `json:"direct_chat_id,omitempty"`
 	References      []MessageReference `json:"references,omitempty"`

@@ -63,8 +63,9 @@ export function validDirectWrite({ method, path, body, branchProject }: Pick<Wri
   if (!match) return false;
   if (match[2] === "reconcile") return only("turn_id") && validId((body as DirectReconciliation).turn_id);
   if (match[2] === "read") return only("through_message_id") && validId((body as DirectChat).through_message_id);
-  const { content, reply_to_message_id, attachment_ids } = body as MessageInput;
-  return only("content", "reply_to_message_id", "attachment_ids") && typeof content === "string" && !!content.trim() &&
+  const { content, reply_to_message_id, attachment_ids, timezone } = body as MessageInput & { timezone?: string };
+  return only("content", "reply_to_message_id", "attachment_ids", "timezone") &&
+    (timezone === undefined || typeof timezone === "string" && /^[a-zA-Z0-9_/+-]{1,100}$/.test(timezone)) && typeof content === "string" && !!content.trim() &&
     (reply_to_message_id === undefined || validId(reply_to_message_id)) &&
     (attachment_ids === undefined || Array.isArray(attachment_ids) && attachment_ids.every(id =>
       validId(id) && content.includes(directPath(match[1]) + "/attachments/" + id + "/content")));

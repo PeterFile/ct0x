@@ -350,10 +350,15 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			message := quotedMessage(t.Scope, j.chat.BotID, domain.SourceMember, receipt.Text, domain.Message{})
 			message.DirectChatID = t.ChatID
 			var plan *domain.DirectTeamPlan
-			if j.turn.BrowserRead == nil && t.BrowserRead == nil && p.action.kind != "" {
-				plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
-				if err != nil {
-					return err
+			var routine *domain.DirectRoutine
+			if j.turn.BrowserRead == nil && t.BrowserRead == nil && j.turn.Origin == domain.DirectLocalInput && t.Origin == domain.DirectLocalInput {
+				if p.action.kind == planRoutine || p.action.routine.Action == "suggest" {
+					routine = s.routineReply(ctx, tx, j, p.action, receipt, &message)
+				} else if p.action.kind != "" {
+					plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
+					if err != nil {
+						return err
+					}
 				}
 			}
 			if _, err := tx.InsertDirectMessage(message); err != nil {
@@ -366,6 +371,11 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			}
 			if plan != nil {
 				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
+					return err
+				}
+			}
+			if routine != nil {
+				if err := tx.InsertDirectRoutine(*routine); err != nil {
 					return err
 				}
 			}

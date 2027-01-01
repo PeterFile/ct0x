@@ -163,6 +163,32 @@ func prepareScheduleClock(in *domain.ScheduleInput, bot domain.ID, after time.Ti
 	return clock, err
 }
 
+func (s *Service) prepareNewSchedule(ctx context.Context, tx domain.Reader, in domain.ScheduleInput, chat domain.DirectChat) (domain.Schedule, error) {
+	bot, err := s.admitSchedule(ctx, tx, &in, chat)
+	if err != nil {
+		return domain.Schedule{}, err
+	}
+	at := now()
+	c, err := prepareScheduleClock(&in, bot, at)
+	if err != nil {
+		return domain.Schedule{}, err
+	}
+	if bot != "" {
+		count, err := tx.BotScheduleCount(bot)
+		if err != nil {
+			return domain.Schedule{}, err
+		}
+		if count >= 50 {
+			return domain.Schedule{}, domain.Problem{Code: domain.Conflict, Message: "该 Bot 已有 50 个定时计划，请先停用不再需要的计划"}
+		}
+	}
+	next := c.next(at)
+	p := domain.Schedule{ScheduleInput: in, ID: newID(), Version: 1, State: domain.ScheduleActive, NextAt: &next, CreatedAt: at, UpdatedAt: at}
+
+	p.ExecutorBotID = bot
+	return p, nil
+}
+
 func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m domain.Mutation) (domain.Schedule, error) {
 	var chat domain.DirectChat
 	id, err := commitWith(ctx, s.updateRecords, localMutation("create_schedule", "workspace", m), func(tx domain.Transaction) error {
@@ -170,26 +196,10 @@ func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m
 		chat, err = s.resolveScheduleTarget(tx, &in)
 		return err
 	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
-		bot, err := s.admitSchedule(ctx, tx, &in, chat)
+		p, err := s.prepareNewSchedule(ctx, tx, in, chat)
 		if err != nil {
 			return "", err
 		}
-		at := now()
-		c, err := prepareScheduleClock(&in, bot, at)
-		if err != nil {
-			return "", err
-		}
-		if bot != "" {
-			count, err := tx.BotScheduleCount(bot)
-			if err != nil {
-				return "", err
-			}
-			if count >= 50 {
-				return "", domain.Problem{Code: domain.Conflict, Message: "该 Bot 已有 50 个定时计划，请先停用不再需要的计划"}
-			}
-		}
-		next := c.next(at)
-		p := domain.Schedule{ScheduleInput: in, ID: newID(), Version: 1, State: domain.ScheduleActive, NextAt: &next, CreatedAt: at, UpdatedAt: at}
 		return p.ID, tx.InsertSchedule(p)
 	})
 	if err != nil {
@@ -217,6 +227,50 @@ func prepareScheduleEdit(p *domain.Schedule, rule domain.ScheduleRule, at time.T
 	return prepareScheduleClock(&p.ScheduleInput, p.ExecutorBotID, at)
 }
 
+func (s *Service) prepareEditedSchedule(ctx context.Context, tx domain.Reader, p domain.Schedule, in domain.ScheduleEdit) (domain.Schedule, time.Time, error) {
+	if p.Version != in.Version {
+		return domain.Schedule{}, time.Time{}, scheduleChanged
+	}
+	if p.ExecutorBotID == "" || in.AllowDuplicateRemoval != p.Target.AllowDuplicateRemoval {
+		return domain.Schedule{}, time.Time{}, domain.Invalid
+	}
+	if p.Target.Kind == "subarea" && p.Target.AssignmentID == "" {
+		return domain.Schedule{}, time.Time{}, scheduleChanged
+	}
+	if p.State == domain.ScheduleDisabled || p.State == domain.ScheduleCompleted {
+		return domain.Schedule{}, time.Time{}, domain.Problem{Code: domain.Conflict, Message: "计划已停用或结束，无法再编辑"}
+	}
+	if p.ActiveRunID != "" {
+		return domain.Schedule{}, time.Time{}, domain.Problem{Code: domain.Conflict, Message: "请先核对上一轮的运行结果"}
+	}
+	at := now()
+	p.Title, p.Target.Content = in.Title, in.Content
+	clock, err := prepareScheduleEdit(&p, in.Rule, at)
+	if err != nil {
+		return domain.Schedule{}, time.Time{}, err
+	}
+	chat, err := s.resolveScheduleTarget(tx, &p.ScheduleInput)
+	if err != nil {
+		return domain.Schedule{}, time.Time{}, err
+	}
+	if _, err := s.admitSchedule(ctx, tx, &p.ScheduleInput, chat); err != nil {
+		return domain.Schedule{}, time.Time{}, err
+	}
+	next := clock.next(scheduleBoundary(p, at))
+	if p.State == domain.ScheduleActive {
+		if next.IsZero() || next.Year() > 9999 {
+			return domain.Schedule{}, time.Time{}, domain.Problem{Code: domain.Invalid, Message: "请设置将来的首次运行时间"}
+		}
+		p.NextAt = &next
+	} else if p.State == domain.ScheduleAutoPaused && p.Rule.Kind == "once" {
+		p.State = domain.SchedulePaused
+	}
+	p.Version++
+	p.UpdatedAt = at
+
+	return p, next, nil
+}
+
 func (s *Service) EditSchedule(ctx context.Context, id domain.ID, in domain.ScheduleEdit, m domain.Mutation) (domain.Schedule, error) {
 	var p domain.Schedule
 	_, err := commitWith(ctx, s.updateRecords, localMutation("edit_schedule", id, m), func(tx domain.Transaction) error {
@@ -224,46 +278,11 @@ func (s *Service) EditSchedule(ctx context.Context, id domain.ID, in domain.Sche
 		p, err = tx.Schedule(id)
 		return err
 	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
-		if p.Version != in.Version {
-			return "", scheduleChanged
-		}
-		if p.ExecutorBotID == "" || in.AllowDuplicateRemoval != p.Target.AllowDuplicateRemoval {
-			return "", domain.Invalid
-		}
-		if p.Target.Kind == "subarea" && p.Target.AssignmentID == "" {
-			return "", scheduleChanged
-		}
-		if p.State == domain.ScheduleDisabled || p.State == domain.ScheduleCompleted {
-			return "", domain.Problem{Code: domain.Conflict, Message: "计划已停用或结束，无法再编辑"}
-		}
-		if p.ActiveRunID != "" {
-			return "", domain.Problem{Code: domain.Conflict, Message: "请先核对上一轮的运行结果"}
-		}
-		at := now()
-		p.Title, p.Target.Content = in.Title, in.Content
-		clock, err := prepareScheduleEdit(&p, in.Rule, at)
+		updated, _, err := s.prepareEditedSchedule(ctx, tx, p, in)
 		if err != nil {
 			return "", err
 		}
-		chat, err := s.resolveScheduleTarget(tx, &p.ScheduleInput)
-		if err != nil {
-			return "", err
-		}
-		if _, err := s.admitSchedule(ctx, tx, &p.ScheduleInput, chat); err != nil {
-			return "", err
-		}
-		if p.State == domain.ScheduleActive {
-			next := clock.next(scheduleBoundary(p, at))
-			if next.IsZero() || next.Year() > 9999 {
-				return "", domain.Problem{Code: domain.Invalid, Message: "请设置将来的首次运行时间"}
-			}
-			p.NextAt = &next
-		} else if p.State == domain.ScheduleAutoPaused && p.Rule.Kind == "once" {
-			p.State = domain.SchedulePaused
-		}
-		p.Version++
-		p.UpdatedAt = at
-		return id, tx.EditSchedule(p)
+		return id, tx.EditSchedule(updated)
 	})
 	if err != nil {
 		return domain.Schedule{}, err

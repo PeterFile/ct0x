@@ -179,14 +179,19 @@ const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.s
 	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
 		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
 	EXISTS(SELECT 1 FROM direct_bot_lookups l WHERE l.chat_id=m.chat_id AND (l.input_id=m.id OR l.reply_id=m.id)),
-	EXISTS(SELECT 1 FROM bot_handoffs req WHERE req.source_message_id=m.id AND req.source_chat_id=m.chat_id)
+	EXISTS(SELECT 1 FROM bot_handoffs req WHERE req.source_message_id=m.id AND req.source_chat_id=m.chat_id),
+	EXISTS(SELECT 1 FROM direct_routines p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
+	EXISTS(SELECT 1 FROM direct_routines p WHERE p.notice_id=m.id AND p.chat_id=m.chat_id
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id))
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
 	LEFT JOIN direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.Content, when(&m.CreatedAt),
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor, &m.HasTeamPlan, &m.HasBotLookup, &m.HandoffRequest)
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor,
+		&m.HasTeamPlan, &m.HasBotLookup, &m.HandoffRequest, &m.HasRoutine, &m.RoutineNotice)
 	return
 }
 

@@ -96,7 +96,8 @@ export function targetMeta(plan: Schedule, choices: ScheduleChoices, botName?: s
   if (target.kind === "new_direct_chat") return [...names, t("每次新开私聊"), project].filter(Boolean) as string[];
   if (target.kind === "direct_chat") {
     const chat = choices.chats?.find(item => item.id === target.direct_chat_id && item.bot_id === target.bot_id);
-    return [...names, chat ? chat.title : t("原私聊暂不可用"), project].filter(Boolean) as string[];
+    const fallback = !choices.chats && !choices.chatError ? t("正在读取原执行目标…") : t("原私聊暂不可用");
+    return [...names, chat?.title ?? fallback, project].filter(Boolean) as string[];
   }
   const label = t(channelTargets.find(item => item.value === target.kind)?.label ?? "频道计划");
   return [label, project].filter(Boolean) as string[];
