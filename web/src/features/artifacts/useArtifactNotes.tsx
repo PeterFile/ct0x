@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorText, projectPath, readPages, type ApiRequest } from "../../api/client";
+import { useRead } from "../operations/shared";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
@@ -25,6 +26,7 @@ type Draft = {
   edit?: Note;
   parentID?: string;
 };
+type Editor = Draft & { access: number };
 type Filter = "file" | "draft" | "pending" | "closed" | "all";
 type Location = "original" | "located" | "uncertain";
 type Receipt = { items: Note[]; batch_id?: string };
@@ -79,12 +81,35 @@ function useNotes(path: string, request: ApiRequest, access: number, open: boole
   return { notes, error, reload };
 }
 
+function useEditorAccess(editor: Editor | undefined, projectID: string, access: number, request: ApiRequest, notes?: Note[]) {
+  const original = editor?.version;
+  const path = original?.project_id === projectID && editor?.access !== access
+    ? projectPath(projectID) + "/artifacts/versions/" + encodeURIComponent(original.id) : undefined;
+  const source = useRead<ArtifactVersion>({ request, revision: access }, path, true);
+  const current = source.data;
+  const edit = editor?.edit;
+  const mismatch = current && original && (current.id !== original.id || current.project_id !== projectID ||
+    current.channel_id !== original.channel_id || current.artifact_id !== original.artifact_id ||
+    current.run_id !== original.run_id || current.digest !== original.digest);
+  const missing = notes && (edit && !notes.some(note => note.id === edit.id && note.revision === edit.revision &&
+    note.version_id === original?.id && note.state === "draft") ||
+    editor?.parentID && !notes.some(note => note.id === editor.parentID && note.version_id === original?.id));
+  const invalid = !!path && (mismatch || !!missing || source.status === 403 || source.status === 404);
+  const ready = original?.project_id === projectID && (!path || current && notes && !invalid);
+  return { ready, invalid, error: source.error, retry: source.retry };
+}
+
 export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, request, version, compare, onOpen }: Props) {
   const path = projectPath(projectID) + "/artifacts/notes";
   const [open, setOpen] = useState(false);
   const { notes, error, reload } = useNotes(path, request, access, open, turnRevision);
-  const [editors, setEditors] = useState<Draft[]>([]);
-  const draft = editors[0];
+  const [editors, setEditors] = useState<Editor[]>([]);
+  const active = editors[0];
+  const check = useEditorAccess(active, projectID, access, request, notes);
+  const draft = check.ready && !error ? active : undefined;
+  useEffect(() => {
+    if (check.invalid) setEditors(items => items.filter(item => item !== active));
+  }, [active, check.invalid]);
   const [instruction, setInstruction] = useState("");
   const [filter, setFilter] = useState<Filter>("file");
   const [batch, setBatch] = useState("");
@@ -104,10 +129,10 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
     setInstruction("");
     setChosen(new Map());
     setSelection(undefined);
-    setProblem("");
     setNotice("");
     setBatch("");
-  }, [projectID, access]);
+  }, [projectID]);
+  useEffect(() => setProblem(""), [projectID, access]);
   const list = notes ?? [];
   const unresolved = useMemo(() => new Set(notes?.filter(activeNote).map(note => note.artifact_id)), [notes]);
   const focused = list.find(note => note.id === target && note.artifact_id === version?.artifact_id);
@@ -130,6 +155,9 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
   const selectedDrafts = selected.filter(note => note.state === "draft").length;
   const draftOnly = selectedDrafts > 0 && selected.length === selectedDrafts;
   const stale = selected.length !== chosen.size;
+  useEffect(() => {
+    if (notes && stale) setInstruction("");
+  }, [notes, stale]);
   const overLimit = selected.length > 500;
   const blocked = busy || stale || overLimit || !!error || outside > 0;
 
@@ -142,15 +170,16 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
   }, []);
   const start = useCallback((value: Draft) => {
     setEditors(current => {
-      const existing = value.edit && current.find(item => item.edit?.id === value.edit?.id);
-      return [existing ?? value, ...current.filter(item => item !== existing && item.body.trim())];
+      const existing = value.edit && current.find(item => item.edit?.id === value.edit?.id &&
+        item.edit?.revision === value.edit?.revision && item.version.id === value.version.id);
+      return [existing ?? { ...value, access }, ...current.filter(item => item.body.trim() && (!value.edit || item.edit?.id !== value.edit.id))];
     });
     setProblem("");
     setNotice("");
     setBatch("");
     setFilter("file");
     setOpen(true);
-  }, []);
+  }, [access]);
   const onAnnotate = useCallback((anchor: Anchor, versionID?: string) => {
     const source = versionID && versionID === compare?.id ? compare : version;
     if (!source || versionID && source.id !== versionID) return;
@@ -252,12 +281,13 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
         <option value="closed">已解决或忽略</option>
         <option value="all">项目全部意见</option>
       </Select>
-      <Button size="xs" variant="ghost" onClick={reload}>刷新</Button>
+      <Button size="xs" variant="ghost" onClick={() => { reload(); if (check.error) check.retry(); }}>刷新</Button>
       <Button ref={close} size="xs" variant="ghost" onClick={closePanel}>收起意见</Button>
     </div>
     {error && <p className="note-reason" role="alert">意见读取失败，{error}</p>}
+    {check.error && <p className="note-reason" role="alert">{check.error}</p>}
     {problem && <p className="note-reason" role="alert">{problem}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {notes && !error && notice && <p role="status">{notice}</p>}
     <div className="note-list">
       {draft && <div className="note-compose">
         {editors.length > 1 && <Button size="xs" variant="link" disabled={busy}
@@ -274,7 +304,7 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditors(items => items.slice(1))}>取消</Button>
         </div>
       </div>}
-      {batch && <div className="note-batch">
+      {batch && batchNotes.length > 0 && <div className="note-batch">
         <p>本批 {batchNotes.length} 条 · 待复核 {awaiting} · 已处理 {closed}</p>
         <Button size="xs" variant="link" onClick={() => setBatch("")}>退出批次筛选</Button>
       </div>}
@@ -286,14 +316,14 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
         ? "已定位到当前版本，请核对内容。" : "当前位置无法确认，请查看原版。"}</p>}
       {!error && !notes && <p role="status">正在读取意见…</p>}
       {!error && notes && !shown.length && !draft && <p>暂无符合条件的意见</p>}
-      {shown.map(note => <ReviewNote key={note.id} note={note} checked={chosen.has(note.id)}
+      {shown.map(note => <ReviewNote key={note.id} note={note} checked={chosen.get(note.id) === note.revision && activeNote(note)}
         current={note.version_id === version?.id || note.version_id === compare?.id}
         canLocate={note.artifact_id === version?.artifact_id && note.version_id !== version?.id}
         selected={target === note.id} busy={busy}
         showBatch={id => { setFilter("all"); setBatch(id); }}
         toggle={() => setChosen(previous => {
           const next = new Map(previous);
-          if (next.has(note.id)) next.delete(note.id);
+          if (next.get(note.id) === note.revision) next.delete(note.id);
           else next.set(note.id, note.revision);
           return next;
         })}
@@ -302,7 +332,7 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
         remove={() => void send({ action: "delete", items: [noteKey(note)] })}
         follow={() => start({ version: note.version, anchor: note.anchor, body: "", parentID: note.id })} />)}
     </div>
-    {!!chosen.size && <div className="note-bulk">
+    {notes && !error && !!chosen.size && <div className="note-bulk">
       <div className="note-row">
         <span>已选 {chosen.size} 条</span>
         <Button size="xs" variant="ghost" disabled={busy} onClick={() => setChosen(new Map())}>清空选择</Button>
@@ -315,9 +345,9 @@ export function useArtifactNotes({ projectID, access = 0, turnRevision = 0, requ
       </div>}
       {stale && <p role="alert">意见已更新，请重新选择。</p>}
       {overLimit && <p role="alert">单次最多处理 500 条，请分批操作。</p>}
-      {draftOnly && <Textarea label="整体要求（可选）" autoGrow={false} rows={2}
+      {draftOnly && !stale && <Textarea label="整体要求（可选）" autoGrow={false} rows={2}
         value={instruction} disabled={busy} onValueChange={setInstruction} />}
-      {draftOnly && byteLength(instruction) > 8192 && <p role="alert">整体要求已超过 8192 字节。</p>}
+      {draftOnly && !stale && byteLength(instruction) > 8192 && <p role="alert">整体要求已超过 8192 字节。</p>}
       {selectedDrafts > 0 && !draftOnly && <p>草稿需单独选择后提交。</p>}
       <div className="note-row">
         {draftOnly && <Button size="sm" disabled={blocked || byteLength(instruction) > 8192}
