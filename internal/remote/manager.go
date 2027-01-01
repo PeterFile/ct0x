@@ -24,6 +24,7 @@ import (
 type device struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
+	Kind      string `json:"kind,omitempty"`
 	LastSeen  string `json:"last_seen,omitempty"`
 	Workspace bool   `json:"workspace,omitempty"`
 }
@@ -279,13 +280,15 @@ func (m *Manager) Close() error {
 	return nil
 }
 
-func (m *Manager) remove(id string) error {
+func (m *Manager) disconnect(id string, remove bool) error {
 	d := m.state.Devices[id]
 	if d.Leaf == "" {
 		return errors.New("该设备未登记或已移除")
 	}
-	if err := m.store(record{device: device{ID: id}, Address: d.Address}); err != nil {
-		return err
+	if remove {
+		if err := m.store(record{device: device{ID: id}, Address: d.Address}); err != nil {
+			return err
+		}
 	}
 	if m.host != nil {
 		m.host.api.revoke(id)
@@ -299,13 +302,18 @@ func (m *Manager) remove(id string) error {
 	return nil
 }
 
+type pairedDevice struct {
+	device
+	Connected bool `json:"connected"`
+}
+
 type status struct {
 	TerminalControl bool            `json:"terminal_control"`
 	Enabled         bool            `json:"enabled"`
 	Public          publicStatus    `json:"public"`
 	Interface       string          `json:"interface"`
 	Interfaces      []lan.Interface `json:"interfaces"`
-	Devices         []device        `json:"devices"`
+	Devices         []pairedDevice  `json:"devices"`
 	Pending         *device         `json:"pending,omitempty"`
 	InvitationID    string          `json:"invitation_id,omitempty"`
 	ExpiresAt       string          `json:"expires_at,omitempty"`
@@ -314,7 +322,7 @@ type status struct {
 
 func (m *Manager) status() status {
 	links, err := m.network.interfaces()
-	s := status{Enabled: m.monitor != nil, Interface: m.state.Interface, Interfaces: links, Devices: []device{}}
+	s := status{Enabled: m.monitor != nil, Interface: m.state.Interface, Interfaces: links, Devices: []pairedDevice{}}
 	s.Public.Error = m.publicError
 	s.Public.RestartPending = m.public == nil && m.state.Public != ""
 	if p := m.public; p != nil {
@@ -338,12 +346,19 @@ func (m *Manager) status() status {
 	} else if err != nil {
 		s.Error = errNetwork.Error()
 	}
+	connected := make(map[string]bool)
+	if m.host != nil {
+		m.host.api.connections(connected)
+	}
+	if m.public != nil && m.public.api != nil {
+		m.public.api.connections(connected)
+	}
 	for _, d := range m.state.Devices {
 		if d.Leaf != "" {
-			s.Devices = append(s.Devices, d.device)
+			s.Devices = append(s.Devices, pairedDevice{d.device, connected[d.ID]})
 		}
 	}
-	slices.SortFunc(s.Devices, func(a, b device) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(s.Devices, func(a, b pairedDevice) int { return cmp.Compare(a.ID, b.ID) })
 	if inv := m.invite; inv != nil {
 		s.InvitationID = inv.id
 		s.ExpiresAt = inv.expires.Format(time.RFC3339)
@@ -437,8 +452,8 @@ func (m *Manager) manage(c command) (any, error) {
 			return nil, errors.New("请先在主机上开启局域网访问")
 		}
 		m.terminals.SetRemoteTerminalControl(allow)
-	case "remove":
-		return nil, m.remove(c.ID)
+	case "disconnect", "remove":
+		return nil, m.disconnect(c.ID, c.Action == "remove")
 	case "invite":
 		return m.begin(rand.Text())
 	case "approve", "approve_workspace", "reject", "cancel":

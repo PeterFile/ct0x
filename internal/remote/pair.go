@@ -177,7 +177,11 @@ func (m *Manager) pair(w http.ResponseWriter, r *http.Request, inv *invitation) 
 		return
 	}
 	pub, ok := csr.PublicKey.(ed25519.PublicKey)
-	p := &applicant{device: device{ID: digest(csr.RawSubjectPublicKeyInfo), Name: name}, pub: pub, ctx: r.Context(), peer: r.Context().Value(peerKey{}).(*peer)}
+	kind := r.Header.Get("X-CT0X-Device-Type")
+	if kind != "mobile" && kind != "computer" {
+		kind = ""
+	}
+	p := &applicant{device: device{ID: digest(csr.RawSubjectPublicKeyInfo), Name: name, Kind: kind}, pub: pub, ctx: r.Context(), peer: r.Context().Value(peerKey{}).(*peer)}
 	if !ok || !m.claim(inv, p) {
 		failure(w, 403, "配对请求已失效")
 		return

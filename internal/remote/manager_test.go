@@ -207,11 +207,25 @@ type result struct {
 
 func submit(t *testing.T, c code, in application) <-chan result {
 	t.Helper()
+	return submitDevice(t, c, in, "", 8*time.Second)
+}
+
+func submitDevice(t *testing.T, c code, in application, kind string, timeout time.Duration) <-chan result {
+	t.Helper()
 	cl := client(t, c.Root, c.Pair, nil)
+	cl.Timeout = timeout
 	ch := make(chan result, 1)
 	body, _ := json.Marshal(in)
+	req, err := http.NewRequest("POST", "https://"+serverName+"/pair", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if kind != "" {
+		req.Header.Set("X-CT0X-Device-Type", kind)
+	}
 	go func() {
-		res, err := cl.Post("https://"+serverName+"/pair", "application/json", bytes.NewReader(body))
+		res, err := cl.Do(req)
 		if err != nil {
 			ch <- result{}
 			return
@@ -672,5 +686,103 @@ func TestRemoteTerminalPermission(t *testing.T) {
 	f.enable()
 	if controls.enabled || f.snapshot().TerminalControl {
 		t.Fatal("重开局域网自动恢复了终端控制")
+	}
+}
+
+func TestDisconnectPreservesPairingAcrossPaths(t *testing.T) {
+	f, started := publicFixture(t)
+	controls := &terminalRecorder{}
+	f.terminals = controls
+	f.enable()
+	a, b := phone(t), phone(t)
+	first, second := f.approveAs(a, "approve_workspace"), f.approve(b)
+	f.call(command{Action: "allow_terminal"}, 204)
+	f.call(publicCommand(), 204)
+	addr := nextListener(t, started).Addr().String()
+	lanAddr := f.host.api.Addr().String()
+	other := client(t, f.state.Root, lanAddr, &second)
+	read(t, other, b.id)
+	var streams []*http.Response
+	for _, target := range []string{lanAddr, addr} {
+		res, err := client(t, f.state.Root, target, &first).Get("https://" + serverName + "/stream")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		streams = append(streams, res)
+	}
+	if devices := f.snapshot().Devices; len(devices) != 2 || !devices[0].Connected || !devices[1].Connected {
+		t.Fatal("未显示已连接的设备")
+	}
+	f.call(command{Action: "disconnect", ID: "unknown"}, 409)
+	f.call(command{Action: "disconnect", ID: a.id}, 204)
+	for range streams {
+		select {
+		case id := <-f.canceled:
+			if id != a.id+":workspace" {
+				t.Fatal("断开了其他设备")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("设备仍在收取业务数据")
+		}
+	}
+	s := f.snapshot()
+	if len(s.Devices) != 2 || controls.revoked != a.id || !s.TerminalControl || !s.Public.Enabled {
+		t.Fatal("断开未撤销本机控制或影响其他配置")
+	}
+	for _, item := range s.Devices {
+		if item.Connected != (item.ID == b.id) || item.Workspace != (item.ID == a.id) {
+			t.Fatal("设备状态与现有授权不符")
+		}
+	}
+	read(t, other, b.id)
+	read(t, client(t, f.state.Root, addr, &first), a.id+":workspace")
+	f.restart()
+	read(t, client(t, f.state.Root, f.host.api.Addr().String(), &first), a.id+":workspace")
+}
+
+func TestPairingDeviceTypeIsOptionalDisplayData(t *testing.T) {
+	f := setup(t)
+	f.enable()
+	for _, kind := range []string{"mobile", "computer", "", "unknown"} {
+		h, c := phone(t), f.scan()
+		reply := submitDevice(t, c, h.request(t, c), kind, 8*time.Second)
+		f.call(f.awaitPending(), 204)
+		if (<-reply).status != 200 {
+			t.Fatal("配对失败")
+		}
+		if kind == "unknown" {
+			kind = ""
+		}
+		f.restart()
+		devices := f.snapshot().Devices
+		if len(devices) != 1 || devices[0].Kind != kind || devices[0].Workspace || devices[0].Connected {
+			t.Fatal("设备类型、默认权限或连接状态错误")
+		}
+		f.call(command{Action: "remove", ID: h.id}, 204)
+	}
+}
+
+func PendingBrowserDevice(t *testing.T) (*Manager, func()) {
+	t.Helper()
+	f := setup(t)
+	f.enable()
+	h, c := phone(t), f.scan()
+	reply := submitDevice(t, c, h.request(t, c), "mobile", pairLifetime)
+	f.awaitPending()
+	return f.Manager, func() {
+		result := <-reply
+		if result.status != 200 || len(result.certificate) == 0 {
+			t.Fatal("浏览器批准后未收到证书")
+		}
+		s := f.snapshot()
+		if !s.Enabled || s.InvitationID != "" || len(s.Devices) != 0 || s.TerminalControl || s.Public.Enabled {
+			t.Fatal("撤销后保留了授权或邀请")
+		}
+		cert := tls.Certificate{Certificate: [][]byte{result.certificate}, PrivateKey: h.key}
+		read(t, client(t, c.Root, c.Address, &cert), "")
+		if f.reads.Load() != 0 {
+			t.Fatal("已撤销设备仍能访问")
+		}
 	}
 }

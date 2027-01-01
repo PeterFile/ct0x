@@ -1,54 +1,59 @@
 .remote-access {
   container-type: inline-size;
   font-size: var(--text-small);
-  gap: var(--space-4);
+  gap: var(--space-5);
   overflow-wrap: anywhere;
 }
-.remote-access .page-heading { justify-content: flex-end; }
-.remote-access h2, .remote-access h3 {
+.remote-access > .page-heading { justify-content: flex-end; }
+.remote-access > section > h2 {
   color: var(--color-heading);
+  font-size: var(--text-body);
   font-weight: var(--weight-semibold);
+  margin-bottom: var(--space-2);
+}
+.remote-access h3, .remote-public h2 {
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
   font-size: var(--text-small);
 }
-.remote-access h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .remote-access p { color: var(--color-secondary); line-height: 1.55; }
-.remote-access code {
-  display: block;
-  user-select: all;
-  font-size: var(--text-compact);
-  color: var(--color-secondary);
-}
+.remote-access > section p, .remote-access-stop p { font-size: var(--text-compact); }
 .remote-access-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3);
+  min-width: 0;
+  padding-block: var(--space-3);
 }
-.remote-access-row > div:first-child { display: grid; gap: 4px; min-width: 0; }
-.remote-access-row > .button-row, .remote-access-row > span { flex: none; }
-.remote-access-row > select { width: min(18rem, 70%); }
-.remote-access section {
+.remote-access-row > svg { flex: none; color: var(--color-secondary); }
+.remote-access-row > div:first-of-type { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
+.remote-access-row > span { flex: none; }
+.remote-access-row + .remote-access-row, .remote-access-stop, .remote-public + .remote-public {
   border-top: var(--border-rule);
-  padding-top: var(--space-4);
 }
-.remote-access-pair button, .remote-access-code a { justify-self: start; }
-.remote-access-match { display: flex; align-items: center; gap: 8px; }
-.remote-public .remote-access-row > button { flex: none; }
-.remote-public .button-row { justify-content: flex-end; }
+.remote-access-stop, .remote-public + .remote-public { padding-top: var(--space-4); }
+.remote-access-dialog { container-type: inline-size; }
+.remote-access-dialog .ops-check { display: flex; align-items: center; gap: var(--space-2); }
+.remote-access-dialog .button-row { justify-content: flex-end; }
+.remote-access-dialog code {
+  display: block;
+  user-select: all;
+  font-size: var(--text-compact);
+  word-break: break-all;
+  color: var(--color-secondary);
+}
+.remote-public h2 { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .remote-public .ui-text-control input { font-family: var(--font-mono); }
-.remote-access-code { display: flex; align-items: center; gap: var(--space-5); }
-.remote-access-code img { width: min(16rem, 48%); image-rendering: pixelated; }
-.remote-access-code a { color: var(--color-heading); text-decoration: underline; text-underline-offset: 3px; }
-.remote-access article { padding: var(--space-2) 0; }
-.remote-access article + article { border-top: var(--border-rule); padding-top: var(--space-4); }
+.remote-access-code img { width: min(16rem, 100%); image-rendering: pixelated; justify-self: center; }
+.remote-access-code a { color: var(--color-heading); text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
 @container (max-width: 31rem) {
-  .remote-access-code, .remote-access article, .remote-access-row:has(select), .remote-public .remote-access-row {
+  .remote-access-row:has(> button), .remote-public .remote-access-row {
     align-items: start;
     flex-direction: column;
   }
-  .remote-access-code img { width: min(16rem, 100%); align-self: center; }
-  .remote-access-row > select { width: 100%; }
 }
 @media (pointer: coarse) {
-  .remote-access :is(button:not([role="switch"]), a, .remote-access-match) { min-height: 44px; }
+  .remote-access :is(button:not([role="switch"]), a, .ops-check) { min-height: 44px; }
+  .remote-access .icon-button { min-width: 44px; }
 }
