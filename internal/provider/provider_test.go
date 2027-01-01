@@ -307,6 +307,7 @@ func TestProviderFixture(t *testing.T) {
 		case "thread/compact/start":
 			result(map[string]any{})
 			event("turn/started", map[string]any{"turn": map[string]string{"id": "compact-1", "status": "inProgress"}})
+			event("thread/tokenUsage/updated", map[string]any{"turnId": "compact-1", "tokenUsage": map[string]any{"last": billing, "total": map[string]any{"inputTokens": 200, "cachedInputTokens": 150, "outputTokens": 12}}})
 			event("item/completed", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": "compact-1", "status": "completed"}})
 		case "get_state":
@@ -540,6 +541,13 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 			r, err := p.Compact(ctx, req)
 			if err != nil || r.State != domain.CompactionCompleted || r.NativeSessionID != req.NativeSessionID {
 				t.Fatalf("compaction %#v: %v", r, err)
+			}
+			if id == "codex" {
+				a := r.Accounting
+				if a == nil || a.Usage == nil || *a.Usage != (domain.Usage{InputTokens: 100, CacheReadTokens: 75, OutputTokens: 6}) ||
+					a.CacheWriteTokens != nil || a.Cost != nil || a.Complete {
+					t.Fatalf("compaction accounting=%+v", a)
+				}
 			}
 		})
 	}

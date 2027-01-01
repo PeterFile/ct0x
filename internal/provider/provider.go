@@ -41,6 +41,9 @@ func compactionReceipt(session string, receipt domain.ExecutionReceipt) domain.C
 		State: domain.CompactionFailed, NativeSessionID: session,
 		Process: receipt.Process, Reason: receipt.Reason, Provider: receipt.Provider, Accounting: receipt.Accounting,
 	}
+	if out.Accounting == nil && receipt.Usage != nil {
+		out.Accounting = &domain.InferenceAccounting{Usage: receipt.Usage}
+	}
 	switch receipt.State {
 	case domain.RunSucceeded:
 		out.State = domain.CompactionCompleted
