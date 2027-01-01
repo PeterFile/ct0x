@@ -1,5 +1,6 @@
 import { readLocal, removeLocal, streamKey, writeLocal } from "../../api/client";
 import type { Message, MessageInput, MessageReference, Task } from "../../api/types";
+import type { ComposerToken } from "./composerTokens";
 
 export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind" | "inherited_author"> & {
   answer?: { id: string; version: number; automatic: boolean };
@@ -10,6 +11,7 @@ export type Draft = {
   team_host_id?: string;
   content: string;
   recipients: string[];
+  tokens?: ComposerToken[];
   runTarget?: string;
   quote?: Quote;
   ordinary?: boolean;

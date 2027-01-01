@@ -3382,7 +3382,7 @@ it("运行交替时保留草稿并阻止 Enter 自动切换收件轮次", async 
   await screen.findByRole("option", { name: "原运行已结束，请重新选择" });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(writes).toHaveLength(0);
-  expect(input).toHaveValue("追加一项 @林青");
+  expect(input).toHaveValue("追加一项 @林青 ");
   fireEvent.change(chooser, { target: { value: "after" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(writes).toHaveLength(1));

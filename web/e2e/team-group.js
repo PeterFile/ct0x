@@ -77,7 +77,7 @@ async page => {
   await recipients.waitFor({ state: "hidden" });
   await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "选题草稿.txt", mimeType: "text/plain", buffer: Buffer.from("仅原团队") });
   const file = button(page, "移除附件 选题草稿.txt");
-  const recipient = button(page, "移除收件人 编辑");
+  const recipient = page.locator(".message-composer .composer-token").filter({ hasText: "@编辑" });
   await file.waitFor();
   await recipient.waitFor();
   await button(page, "返回会话列表").click();
@@ -125,6 +125,7 @@ async page => {
   await recipient.waitFor();
   await capture("team-return-mobile", file);
   const composer = page.getByRole("textbox", { name: "消息内容" });
+  await composer.fill("");
   await page.route("**/api/v1/projects/*/channels/*/messages", async route => {
     const response = await route.fetch();
     if (response.status() !== 201) throw Error("未接收仅附件的团队消息");
@@ -135,6 +136,6 @@ async page => {
   await page.getByText("团队回复 7", { exact: true }).waitFor();
   await file.waitFor({ state: "hidden" });
   if (await composer.inputValue() !== "下一条保留") throw Error("附件确认覆盖了下一条文字");
-  await recipient.waitFor();
+  await button(page, "移除收件人 编辑").waitFor();
   return "team-group-e2e passed";
 }

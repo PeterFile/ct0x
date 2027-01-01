@@ -792,7 +792,15 @@ it("回复时点名的收件人离开群聊，必须重新选择才能完成，�
   fireEvent.click(picker.getByRole("button", { name: "重新选择" }));
   fireEvent.click(picker.getByRole("button", { name: "C" }));
   fireEvent.click(done);
-  expect(readLocal(key, null)).toEqual({ ...original, recipients: ["C"] });
+  expect(readLocal(key, null)).toMatchObject({ ...original, content: "@C 核对", recipients: ["C"] });
+  expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择收件人" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
+  const next = within(await screen.findByRole("dialog", { name: "选择收件人" }));
+  fireEvent.click(next.getByRole("button", { name: "C" }));
+  fireEvent.click(next.getByRole("button", { name: "B" }));
+  fireEvent.click(next.getByRole("button", { name: "完成选择" }));
+  expect(readLocal(key, null)).toMatchObject({ ...original, content: "@B 核对", recipients: ["B"] });
 });
 
 it("团队群内同一 Bot 重新加入后仍区分两次身份，只能点名在群成员", async () => {

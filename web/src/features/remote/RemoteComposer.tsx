@@ -8,7 +8,7 @@ import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { ComposerFileTray } from "../chat/ComposerFileTray";
 import { ComposerPopover } from "../chat/ComposerPopover";
 import { ComposerRichInput } from "../chat/ComposerRichInput";
-import { detectComposerTrigger, replaceTextRange, type ComposerTrigger } from "../chat/composerTokens";
+import { detectComposerTrigger, findAtomicTokenAtCaret, insertComposerTokens, reconcileTokens, removeTokenRange, type ComposerTrigger } from "../chat/composerTokens";
 import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftStorageKey, emptyDraft, type Draft } from "../chat/draft";
 import type { RecipientNames } from "../chat/mentions";
 import type { PreviewReference } from "../chat/MessageContent";
@@ -72,6 +72,9 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
   const popupId = useId();
   const files = uploads.uploads.filter(upload => upload.path === path && upload.teamHostID === teamHostID);
   const content = draftContent(draft);
+  const tokens = draft.tokens ?? [];
+  const visibleRecipients = draft.recipients.filter(id => !names?.get(id)?.active ||
+    !tokens.some(token => token.kind === "member" && token.entityId === id));
   const target = path + "/messages";
   const body: MessageInput = { content, attachment_ids: draftAttachmentIDs(draft) };
   if (teamHostID) {
@@ -106,15 +109,27 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
     setFailure("");
   }
 
-  function complete(id: string) {
-    if (!trigger) return;
-    const { value, caret } = replaceTextRange(draft.content, trigger.start, trigger.end, "");
-    save({ ...draft, content: value, recipients: [...draft.recipients, id] });
+  function changeRecipients(recipients: string[], range?: ComposerTrigger) {
+    const input = textarea.current;
+    if (!input || !names) return;
+    let { content } = draft;
+    let remaining = tokens;
+    let caret = input.selectionStart;
+    for (const token of [...tokens].reverse()) {
+      if (token.kind !== "member" || recipients.includes(token.entityId)) continue;
+      const removed = removeTokenRange(content, remaining, token);
+      if (token.start < caret) caret = Math.max(token.start, caret - (content.length - removed.value.length));
+      remaining = removed.tokens;
+      content = removed.value;
+    }
+    const items = recipients.filter(id => !draft.recipients.includes(id))
+      .map(id => ({ kind: "member" as const, entityId: id, text: "@" + names.get(id)!.name }));
+    const edit = insertComposerTokens(content, remaining, range ?? caret, items);
+    input.value = edit.value;
+    input.setSelectionRange(edit.caret, edit.caret);
+    save({ ...draft, content: edit.value, tokens: edit.tokens, recipients });
     setTrigger(undefined);
-    requestAnimationFrame(() => {
-      textarea.current?.focus();
-      textarea.current?.setSelectionRange(caret, caret);
-    });
+    input.focus();
   }
 
   async function send() {
@@ -139,14 +154,14 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
     onSubmit={event => { event.preventDefault(); void send(); }}>
     <ComposerPopover open={!!trigger} id={popupId} ariaLabel={t("选择收件人")} selectedId={choices[current]?.[0]}
       groups={[{ id: "members", label: t("频道成员"), items: choices.map(([id, member]) => ({
-        id, title: member.recipient, icon: <Icon name="at" size={16} />, onSelect: () => complete(id),
-      })) }]} onHighlight={setSelected} onClose={() => setTrigger(undefined)} emptyText={t("没有匹配的成员")} />
+        id, title: member.recipient, icon: <Icon name="at" size={16} />, onSelect: () => changeRecipients([...draft.recipients, id], trigger),
+      })) }]} onHighlight={setSelected} emptyText={t("没有匹配的成员")} />
     <ComposerFileTray draft={draft} fileReferences={[]} uploads={files} retryAnswer={false} onPreview={preview}
       onRemoveAttachment={index => save({ ...draft, attachments: draft.attachments?.filter((_, i) => i !== index) })}
       onRetryUpload={upload => { if (online) void uploads.retry(upload); }} onRemoveUpload={uploads.remove} onRemoveReference={() => {}} />
     {stale && <p role="alert">{t("收件人已离开群聊，请重新选择。")}</p>}
-    {teamHostID && choosing && names && <TeamRecipients names={names} recipients={draft.recipients} close={() => choose(false)}
-      save={recipients => save({ ...draft, recipients })} />}
+    {teamHostID && choosing && names && <TeamRecipients names={names} recipients={draft.recipients}
+      close={() => { choose(false); textarea.current?.focus(); }} save={changeRecipients} />}
     <div className="composer-shell">
       {teamHostID && draft.quote && <div className="client-group-quote">
         <span><TeamQuoteAuthor sender={draft.quote.sender_id} names={names} /> · {draft.quote.content}</span>
@@ -154,17 +169,18 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
           <Icon name="close" size={14} />
         </Button>
       </div>}
-      {!!draft.recipients.length && <div className="composer-recipients">{draft.recipients.map(id =>
+      {!!visibleRecipients.length && <div className="composer-recipients">{visibleRecipients.map(id =>
         <Button variant="link" key={id} aria-label={t("移除收件人 {0}", names?.get(id)?.recipient ?? id)}
-          onClick={() => save({ ...draft, recipients: draft.recipients.filter(item => item !== id) })}>
+          onClick={() => changeRecipients(draft.recipients.filter(item => item !== id))}>
           @{names?.get(id)?.recipient ?? id}<Icon name="close" size={12} />
         </Button>)}</div>}
       <div className="composer-line">
-        <ComposerRichInput textareaRef={textarea} tokens={[]} value={draft.content} ariaLabel={t("消息内容")}
+        <ComposerRichInput textareaRef={textarea} tokens={tokens} value={draft.content} ariaLabel={t("消息内容")}
           placeholder={names ? t("写消息，输入 @ 指定成员") : t("写消息")} activeTrigger={trigger} ariaControls={trigger ? popupId : undefined}
           onChange={event => {
             const { value, selectionStart } = event.currentTarget;
-            save({ ...draft, content: value });
+            const next = reconcileTokens(draft.content, value, tokens);
+            save({ ...draft, content: value, tokens: next.length ? next : undefined });
             const token = names && !composing.current && detectComposerTrigger(value, selectionStart);
             setTrigger(token && token.kind === "at" ? token : undefined);
             setSelected("");
@@ -173,6 +189,15 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
           onCompositionEnd={() => { composing.current = false; }}
           onKeyDown={event => {
             if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            const input = event.currentTarget;
+            if (event.key === "Backspace" && !event.metaKey && !event.ctrlKey && !event.altKey && input.selectionStart === input.selectionEnd) {
+              const token = findAtomicTokenAtCaret(input.value, tokens, input.selectionStart);
+              if (token?.kind === "member") {
+                event.preventDefault();
+                changeRecipients(draft.recipients.filter(id => id !== token.entityId));
+                return;
+              }
+            }
             if (trigger && event.key === "Escape") { event.preventDefault(); setTrigger(undefined); return; }
             if (trigger && choices.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
               event.preventDefault();
@@ -180,8 +205,8 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
             }
             if (event.key !== "Enter" || event.shiftKey) return;
             event.preventDefault();
-            if (trigger && choices.length) complete(choices[current][0]);
-            else void send();
+            if (!trigger) void send();
+            else if (choices.length) changeRecipients([...draft.recipients, choices[current][0]], trigger);
           }} />
         <div className="composer-toolbar">
           <Button variant="icon" className="composer-add-button" aria-label={t("添加附件")} data-tip={t("附件")}

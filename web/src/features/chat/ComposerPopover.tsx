@@ -1,5 +1,5 @@
 import { t } from "../../i18n/chat";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
 import { usePanelEntrance } from "../../ui/usePanelEntrance";
 import { Button } from "../../ui/Button";
@@ -36,7 +36,6 @@ export interface ComposerPopoverProps {
   onHighlight?: (id: string) => void;
   onClose?: () => void;
   closeLabel?: string;
-  closeDescription?: string;
 }
 
 interface PopoverSnapshot {
@@ -79,7 +78,6 @@ export function ComposerPopover({
   onHighlight,
   onClose,
   closeLabel,
-  closeDescription,
 }: ComposerPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -309,26 +307,10 @@ export function ComposerPopover({
                 <span className="composer-popover-error" role={open ? "alert" : undefined} title={snapshot.errorText}>
                   {snapshot.errorText}
                 </span>
-              ) : snapshot.statusText ? (
-                <span className="composer-popover-status" role={open ? "status" : undefined} title={snapshot.statusText}>
-                  {snapshot.statusText}
+              ) : snapshot.statusText || snapshot.emptyText ? (
+                <span className="composer-popover-status" role={open ? "status" : undefined} title={snapshot.statusText || snapshot.emptyText}>
+                  {snapshot.statusText || snapshot.emptyText}
                 </span>
-              ) : snapshot.emptyText ? (
-                <Fragment>
-                  <span className="composer-popover-status" role={open ? "status" : undefined} title={snapshot.emptyText}>
-                    {snapshot.emptyText}
-                  </span>
-                  {open && onClose && closeLabel && (
-                    <Button
-                      type="button"
-                      variant="link" className="composer-popover-close"
-                      aria-description={closeDescription}
-                      onClick={onClose}
-                    >
-                      {closeLabel}
-                    </Button>
-                  )}
-                </Fragment>
               ) : null}
             </div>
           )}
@@ -340,10 +322,10 @@ export function ComposerPopover({
           <Button
             type="button"
             variant="link" className="composer-popover-close"
-            aria-label={closeDescription || closeLabel}
+            aria-label={closeLabel}
             onClick={onClose}
           >
-            {closeLabel}
+            {t("关闭")}
           </Button>
         )}
       </div>
