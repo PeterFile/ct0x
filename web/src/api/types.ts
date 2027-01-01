@@ -1390,6 +1390,7 @@ export interface SkillInput {
 }
 
 export interface SkillSnapshot {
+  access?: { version: number; bot_ids?: ID[]; disabled?: boolean; removed?: boolean };
   id: ID;
   project_id?: ID;
   channel_id?: ID;

@@ -23,6 +23,7 @@ export interface ChipInputProps {
   defaultValue?: string[];
   onValueChange?: (value: string[]) => void;
   suggestions?: ChipInputSuggestion[];
+  displayValue?: (value: string) => string;
   inlineSuggestions?: boolean;
   validate?: ((value: string) => boolean) | null;
   avatars?: boolean;
@@ -63,6 +64,7 @@ export function ChipInput({
   defaultValue,
   onValueChange,
   suggestions = [],
+  displayValue,
   inlineSuggestions = false,
   validate,
   avatars = true,
@@ -114,7 +116,7 @@ export function ChipInput({
   const key = (v: string) => check === null ? v.trim() : v.trim().toLowerCase();
   const occurrences = new Map<string, number>();
   const known = new Map(suggestions.map((s) => [key(s.value), s]));
-  const nameOf = (v: string) => known.get(key(v))?.label ?? v;
+  const nameOf = (v: string) => known.get(key(v))?.label ?? displayValue?.(v) ?? v;
 
   const q = key(text);
   const taken = new Set(chips.map(key));

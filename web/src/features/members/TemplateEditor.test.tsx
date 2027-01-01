@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
-import { AppShell } from "../../shell/AppShell";
+import { SettingsExit } from "../../shell/settingsExit";
 import { stubDialogMethods } from "../../test/dialog";
-import { Profiles } from "./People";
+import { ProfileDialog } from "./People";
 
 stubDialogMethods();
 
@@ -23,13 +23,13 @@ const model = /^选择 Agent/;
 function open(create = false) {
   const onMutation = vi.fn();
   const onNavigate = vi.fn();
-  const onChat = vi.fn();
-  render(<AppShell projectsVisible layout="full" pane="chat" pageId="profiles" chat={null} context={null} projects={null} status="live"
-    page={<Profiles profiles={[profile]} providers={providers} onMutation={onMutation} />}
-    navigation={[{ id: "profiles", label: "预设模板" }, { id: "usage", label: "工作区用量" }]}
-    onNavigate={onNavigate} onChat={onChat} />);
+  const onClose = vi.fn();
+  const guard = { current: null as ((leave: () => void) => void) | null };
+  render(<SettingsExit.Provider value={guard}>
+    <ProfileDialog profiles={[profile]} providers={providers} onMutation={onMutation} onClose={onClose} />
+  </SettingsExit.Provider>);
   click(create ? "新建模板" : "编辑模板");
-  return { onMutation, onNavigate, onChat };
+  return { onMutation, onNavigate, onClose, navigate: () => act(() => guard.current!(onNavigate)) };
 }
 
 afterEach(() => {
@@ -75,10 +75,10 @@ it("模板按字段关联缺失项，一次列全，保留已填内容，选择�
     model: "", thinking_level: "", skills: ["sql", "review", "csv"] });
 });
 
-it("现有模板取消修改会恢复来源，导航和设置关闭先保留原稿再由用户决定", () => {
+it("现有模板取消修改会恢复来源，导航和弹窗关闭先保留原稿再由用户决定", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
-  const { onNavigate, onChat } = open();
+  const { onNavigate, onClose, navigate } = open();
   expect(button("移除 csv")).toBeVisible();
   expect(button("移除 review")).toBeVisible();
   expect(field("技能")).toHaveValue("");
@@ -87,15 +87,15 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
   type("角色", profile.role);
   expect(screen.queryByText("未保存")).toBeNull();
   type("角色", "第二版");
-  for (const target of ["返回工作区", "工作区用量", "返回模板列表"]) {
-    click(target);
+  for (const leave of [() => click("关闭"), navigate, () => click("返回模板列表")]) {
+    leave();
     expect(button("继续编辑")).toHaveFocus();
     expect(field("名称")).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("放弃本次模板修改");
     click("继续编辑");
     expect(field("角色")).toHaveValue("第二版");
   }
-  expect(onChat).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
   expect(onNavigate).not.toHaveBeenCalled();
   fireEvent.keyDown(field("名称"), { key: "Escape", isComposing: true });
   expect(screen.queryByText("放弃修改")).toBeNull();
@@ -105,9 +105,9 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
   click("编辑模板");
   expect(field("角色")).toHaveValue(profile.role);
   type("名称", "不保存");
-  click("工作区用量");
+  navigate();
   click("放弃修改");
-  expect(onNavigate).toHaveBeenCalledWith("usage");
+  expect(onNavigate).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -151,15 +151,15 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
     .mockResolvedValueOnce(Response.json({ ...profile, id: "wrong", name: "新名" }))
     .mockResolvedValueOnce(Response.json({ ...profile, name: "新名" }));
   vi.stubGlobal("fetch", send);
-  const { onChat, onNavigate, onMutation } = open();
+  const { onClose, onNavigate, navigate, onMutation } = open();
   type("名称", "新名");
   click("保存更改");
   expect(button("返回模板列表")).toBeDisabled();
   expect(field("角色")).toBeDisabled();
-  click("工作区用量");
-  click("返回工作区");
+  navigate();
+  click("关闭");
   expect(onNavigate).not.toHaveBeenCalled();
-  expect(onChat).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
   await act(async () => finish(Response.json({ error: { message: "名称冲突", code: "conflict" } }, { status: 409 })));
   expect(await screen.findByRole("alert")).toHaveTextContent("名称冲突");
   expect(field("名称")).toHaveValue("新名");
@@ -169,7 +169,7 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
   expect(retry).toHaveFocus();
   expect(field("名称")).toBeDisabled();
   expect(onMutation).not.toHaveBeenCalled();
-  expect(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(within(screen.getByRole("dialog", { name: "管理模板" })).getByRole("alert")).toHaveTextContent("回执与原请求不符");
   fireEvent.click(retry);
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(send).toHaveBeenCalledTimes(3);

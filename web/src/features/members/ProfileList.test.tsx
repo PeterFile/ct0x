@@ -128,3 +128,69 @@ it("错误模板、缺时间或无效时间不能清账，只有同一目标的�
   expect(keys[0]).toBeTruthy();
   expect(new Set(keys).size).toBe(1);
 });
+
+it("旧模板不可达时不显示原标识，仍可选择其他模板", () => {
+  history.replaceState(null, "", "/#aw?page=bots&tab=profiles&profile=private-template");
+  try {
+    render(<Profiles profiles={[first]} providers={[]} onMutation={vi.fn()} />);
+    expect(screen.getByText(/原模板已不可用/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent("private-template");
+    expect(location.hash).not.toContain("profile=");
+    expect(row(first.name).getByRole("button", { name: "编辑模板" })).toBeEnabled();
+    expect(screen.queryByLabelText("名称")).toBeNull();
+  } finally { history.replaceState(null, "", "/"); }
+});
+
+it("编辑期间模板归档保留草稿且不提交失效更新", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const view = (profile: AgentProfile) => <Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />;
+  const { rerender } = render(view(first));
+  fireEvent.click(row(first.name).getByRole("button", { name: "编辑模板" }));
+  const role = screen.getByLabelText("角色");
+  fireEvent.change(role, { target: { value: "新草稿" } });
+  rerender(view({ ...first, archived_at: date }));
+  expect(screen.getByRole("alert")).toHaveTextContent("模板已变更或不可用");
+  expect(role).toHaveValue("新草稿");
+  expect(screen.getByRole("button", { name: "保存更改" })).toBeDisabled();
+  fireEvent.submit(role.closest("form")!);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("归档回执晚于目录刷新时保留弹窗内焦点，完成后回到新建模板", async () => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  vi.stubGlobal("fetch", async () => pending);
+  const refresh = vi.fn();
+  const view = (profile: AgentProfile) => <Profiles profiles={[profile]} providers={[]} onMutation={refresh} />;
+  const { rerender } = render(view(first));
+  fireEvent.click(archive(first.name));
+  fireEvent.click(screen.getByRole("button", { name: "确认归档" }));
+  rerender(view({ ...first, archived_at: date }));
+  expect(screen.getByRole("group", { name: "预设模板列表" })).toHaveFocus();
+  finish(Response.json({ ...first, archived_at: date }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "新建模板" })).toHaveFocus();
+});
+
+it("最后一个模板归档后，目录再次读取期间始终保留新建按钮的焦点", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ ...first, archived_at: date }));
+  const refresh = vi.fn();
+  const view = (profiles?: AgentProfile[], updating = false) =>
+    <Profiles profiles={profiles} providers={[]} onMutation={refresh} updating={updating} />;
+  const { rerender } = render(view([first]));
+  fireEvent.click(archive(first.name));
+  fireEvent.click(screen.getByRole("button", { name: "确认归档" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const create = screen.getByRole("button", { name: "新建模板" });
+  expect(create).toHaveFocus();
+  rerender(view([]));
+  rerender(view(undefined, true));
+  expect(create).toHaveFocus();
+  rerender(view([]));
+  expect(screen.getByText("暂无预设模板")).toBeVisible();
+  expect(screen.getByRole("button", { name: "新建模板" })).toHaveFocus();
+  screen.getByRole("group", { name: "预设模板列表" }).focus();
+  rerender(view([]));
+  expect(screen.getByRole("group", { name: "预设模板列表" })).toHaveFocus();
+});

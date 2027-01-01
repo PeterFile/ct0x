@@ -60,11 +60,11 @@ async page => {
     await button(picker, "应用选择").click();
   };
 
-  const checkGreeting = async (bot, width) => {
+  const checkGreeting = async (bot, width, stage = "bot-greeting") => {
     await by(page, "heading", bot.name).waitFor();
     const timeline = by(page, "region", "消息时间线");
     await timeline.getByText("你好，有什么我能帮忙的吗？", { exact: true }).waitFor();
-    await capture("bot-greeting", width, timeline);
+    await capture(stage, width, timeline);
     const chat = new URLSearchParams(new URL(page.url()).hash.slice(4)).get("direct");
     if (!chat || chat !== bot.primary_chat_id) throw Error("创建 Bot 后没有进入主私聊");
     const { items } = await read("direct-chats/" + chat + "/messages");
@@ -155,16 +155,34 @@ async page => {
   await capture("bots", 1440, sidebar);
   await button(sidebar, "工作区设置").click();
   if (await settings.getByRole("button", { name: /Bot 管理|Bot 与模板/ }).count()) throw Error("设置仍有重复的 Bot 入口");
-  await button(settings, "预设模板").click();
-  const templateRow = by(settings, "article", "资料校对");
+  await button(settings, "返回工作区").click();
+  await button(sidebar, "新建 Bot").click();
+  await button(home, "复制已有 Bot").click();
+  await button(home, name).click();
+  await field(home, "名称").fill("林星副本");
+  const duplicate = await save(saveBot, "POST", "/api/v1/bots");
+  if (!duplicate.id || duplicate.id === bot.id || duplicate.primary || duplicate.template_profile_id ||
+      duplicate.role !== role || duplicate.model !== bot.model || duplicate.skills?.join() !== "review" ||
+      duplicate.public_role !== bot.public_role || duplicate.avatar?.shape !== "star" ||
+      (await read("bots/" + bot.id)).name !== name) throw Error("副本未保留原配置或改写原 Bot");
+  await checkGreeting(duplicate, 1440, "bot-copy-greeting");
+  await button(sidebar, "新建 Bot").click();
+  await button(home, "使用模板").click();
+  const manageTemplates = button(home, "管理模板");
+  await manageTemplates.click();
+  const templates = by(page, "dialog", "管理模板");
+  const templateRow = by(templates, "article", "资料校对");
   await button(templateRow, "编辑模板").click();
-  await field(settings, "角色").fill("只查新稿");
-  await button(settings, "移除 review").click();
-  await field(settings, "技能").fill("draft");
-  const template = await save(button(settings, "保存更改"), "PUT", "/agent-profiles/" + bot.template_profile_id);
+  await field(templates, "角色").fill("只查新稿");
+  await button(templates, "移除 review").click();
+  await field(templates, "技能").fill("draft");
+  const template = await save(button(templates, "保存更改"), "PUT", "/agent-profiles/" + bot.template_profile_id);
   if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");
   await templateRow.waitFor();
-  await button(settings, "返回工作区").click();
+  await button(templates, "关闭").click();
+  await templates.waitFor({ state: "hidden" });
+  if (!await manageTemplates.evaluate(el => document.activeElement === el)) throw Error("关闭模板未回到触发器");
+  await button(home, "返回 Bot 列表").click();
   await editBot();
   await field(home, "角色").waitFor();
   await page.reload();

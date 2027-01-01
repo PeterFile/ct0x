@@ -319,7 +319,7 @@ export const t = translator({
   "切换设置": "Switching settings",
   "成员": "Member",
   "暂无可设置的本机成员。": "No local members to configure.",
-  "成员已不可用，请重新选择。": "Member unavailable. Choose another.",
+  "成员不可用或你无权修改此成员。": "This member is unavailable or you do not have permission to edit them.",
   "首选": "Preferred",
   "最近切换": "Last switch",
   "自动切换备用账号": "Switch to backup accounts automatically",

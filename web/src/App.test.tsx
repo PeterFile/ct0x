@@ -1715,6 +1715,33 @@ describe("原生工作台", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("在频道新建模板时，后退先确认并允许继续编辑，放弃后才返回设置", async () => {
+    const { writes } = setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+    const previous = location.hash;
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+    const current = location.hash;
+    fireEvent.click(openMembers().getByRole("button", { name: "添加 Bot" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+    fireEvent.click(screen.getByRole("button", { name: "管理模板" }));
+    const manager = within(screen.getByRole("dialog", { name: "管理模板" }));
+    fireEvent.click(await manager.findByRole("button", { name: "新建模板" }));
+    const name = manager.getByRole("textbox", { name: "名称" });
+    fireEvent.change(name, { target: { value: "模板草稿" } });
+    history.back();
+    fireEvent.click(await manager.findByRole("button", { name: "继续编辑" }));
+    expect(location.hash).toBe(current);
+    expect(name).toHaveValue("模板草稿");
+    expect(name).toBeVisible();
+    history.back();
+    fireEvent.click(await manager.findByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByRole("region", { name: "工作区设置" })).toBeVisible();
+    expect(location.hash).toBe(previous);
+    expect(writes).toHaveLength(0);
+  });
+
   it("从预设模板添加固定成员，并单独确认其退出", async () => {
     const { writes } = setup([{ id: "pi", display_name: "Pi", install: "installed" }]);
     render(<App />);
@@ -3417,10 +3444,12 @@ it("从首页 Bot 选择器管理模板，返回后保留筛选和焦点，不�
   const home = within(screen.getByRole("region", { name: "Bot 工作区" }));
   fireEvent.change(home.getByRole("searchbox", { name: "搜索模板" }), { target: { value: "复核" } });
   fireEvent.click(home.getByRole("button", { name: "管理模板" }));
-  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("dialog", { name: "管理模板" }));
+  expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
   fireEvent.click(await settings.findByRole("button", { name: "新建模板" }));
-  expect(new URLSearchParams(location.hash.slice(4)).get("profile")).toBe("new");
-  fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
+  expect(settings.getByRole("textbox", { name: "名称" })).toHaveFocus();
+  fireEvent.click(settings.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "管理模板" })).toBeNull());
   expect(home.getByRole("searchbox", { name: "搜索模板" })).toHaveValue("复核");
   expect(home.getByRole("button", { name: "管理模板" })).toHaveFocus();
   expect(reads.some(url => url.includes("/bots?"))).toBe(false);

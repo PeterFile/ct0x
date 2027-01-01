@@ -1,5 +1,6 @@
 import { reasoningLevel, t } from "../../i18n/members";
 import { ScrollRail } from "../../ui/ScrollRail";
+import { newAgentModel } from "../accounts/defaultModel";
 import { AccountField } from "./AccountField";
 import { createContext, useContext, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
@@ -60,14 +61,20 @@ function describe(selection: Selection, agent?: Agent) {
   ].join(" ");
 }
 
-export function ModelFields({ providers, initial, owner, invalid, onApply, withAccount = true }: {
+export function ModelFields({ providers, initial, owner, invalid, onApply, newAgent, withAccount = true }: {
   providers: ProviderStatus[]; initial?: MemberInput; owner?: string; invalid?: boolean; onApply?: (value: Selection) => void;
-  withAccount?: boolean;
+  withAccount?: boolean; newAgent?: boolean;
 }) {
   const errorId = useId();
-  const [value, setValue] = useState<Selection>({
-    agent: initial?.provider_id ?? "", model: initial?.model ?? "", level: initial?.thinking_level ?? "",
+  const [value, setValue] = useState<Selection>(() => {
+    const model = initial ?? (newAgent ? newAgentModel(providers) : undefined);
+    return { agent: model?.provider_id ?? "", model: model?.model ?? "", level: initial?.thinking_level ?? "" };
   });
+  useLayoutEffect(() => {
+    if (!newAgent || initial || value.agent) return;
+    const preferred = newAgentModel(providers);
+    if (preferred) setValue({ agent: preferred.provider_id, model: preferred.model, level: "" });
+  }, [initial, newAgent, providers, value.agent]);
   const trigger = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [session, restart] = useReducer(n => n + 1, 0);

@@ -478,3 +478,7 @@
 .avatar-picker { max-height: calc(100dvh - 16px); overflow: auto; }
 .bot-dialog .bot-identity > .ui-popover { display: contents; }
 .bot-dialog .avatar-picker { position: static; grid-area: 2 / 1 / auto / -1; width: 100% !important; box-shadow: none; }
+
+.profile-dialog {
+  --dialog-width: min(42rem, calc(100vw - var(--space-6)));
+}

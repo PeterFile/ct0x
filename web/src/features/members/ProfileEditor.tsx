@@ -8,6 +8,7 @@ import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance
 import { useSettingsExit } from "../../shell/settingsExit";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { ChipInput } from "../../ui/TagInput";
 import { Textarea } from "../../ui/Textarea";
 import { BotAppearance } from "./AvatarEditor";
@@ -15,20 +16,26 @@ import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
 
-export function SkillInput({ skills, autoFocus, onChange, workspace }: {
-  skills?: string[]; autoFocus?: boolean; onChange: () => void; workspace?: boolean;
+const versionId = /^[a-f0-9]{64}$/;
+
+export function SkillInput({ skills, autoFocus, onChange, workspace, botId }: {
+  skills?: string[]; autoFocus?: boolean; onChange: () => void; workspace?: boolean; botId?: string;
 }) {
   const [browse, setBrowse] = useState(false);
-  const pinned = skills?.some(item => /^[a-f0-9]{64}$/.test(item));
+  const pinned = skills?.some(item => versionId.test(item));
   const catalog = useCatalog<SkillSnapshot>(workspace && (browse || pinned) ? api + "/skills" : "", 0);
   const suggestions = catalog.data?.filter(item => (item.source === "user" || item.source === "builtin") &&
-    !item.project_id && !item.channel_id && !item.source_missing && !item.conflict).map(item => ({
-    value: item.id, matchName: item.name, label: item.name + " · " + item.content_sha256.slice(0, 8), description: item.description,
+    !item.project_id && !item.channel_id && !item.source_missing && !item.conflict &&
+    !item.access?.removed && !item.access?.disabled &&
+    (!item.access?.bot_ids?.length || botId && item.access.bot_ids.includes(botId))).map(item => ({
+    value: item.id, matchName: item.name, label: item.name + " · " + (item.source === "builtin" ? t("内置") : t("工作区")),
+    description: item.description ?? "",
   }));
   const field = <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
     placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
     suggestions={suggestions} inlineSuggestions={workspace}
+    displayValue={value => versionId.test(value) ? t("已绑定版本") : value}
     hint={workspace && (catalog.error ? t("技能库读取失败，仍可输入技能名称。") : t("输入名称查找工作区技能，选择后绑定该版本。"))}
     defaultValue={skills} onValueChange={onChange} />;
   return workspace ? <div onFocusCapture={() => setBrowse(true)}>{field}</div> : field;
@@ -43,16 +50,34 @@ function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProf
     JSON.stringify(profile.skills ?? []) === JSON.stringify(body.skills ?? []);
 }
 
+export type BotSource = { kind: "blank"; item?: never } | { kind: "template"; item?: AgentProfile } | { kind: "copy"; item?: Bot };
+
+export function BotSourceControl({ source, onChange }: { source: BotSource; onChange: (next: BotSource) => void }) {
+  return <>
+    <SegmentedControl<BotSource["kind"]> label={t("创建方式")} value={source.kind}
+      items={[{ value: "blank", label: t("从空白开始") }, { value: "template", label: t("使用模板") },
+        { value: "copy", label: t("复制已有 Bot") }]}
+      onChange={kind => { if (kind !== source.kind) onChange({ kind }); }} />
+    {source.kind === "copy" && <p className="people-hint">{t("复制角色、模型、头像、技能和工具限制。聊天、记忆和频道成员关系保留在原 Bot。")}</p>}
+    {source.item && <div className="button-row">
+      <span className="people-hint">{source.item.name}</span>
+      <Button type="button" variant="link" onClick={() => onChange({ kind: source.kind })}>{t("重新选择")}</Button>
+    </div>}
+  </>;
+}
+
 type EditorProps = {
   providers: ProviderStatus[]; close: () => void; saved: (chatId?: string) => void; blocked?: ReactNode;
-} & ({ kind: "template"; record?: AgentProfile; template?: never } |
-  { kind: "bot"; record?: Bot; template?: AgentProfile });
+} & ({ kind: "template"; record?: AgentProfile; source?: never; onSourceChange?: never } |
+  { kind: "bot"; record?: Bot; source: BotSource; onSourceChange?: (next: BotSource) => void });
 
-export function ProfileEditor({ kind, record, template, providers, close, saved, blocked }: EditorProps) {
+export function ProfileEditor({ kind, record, source, onSourceChange, providers, close, saved, blocked }: EditorProps) {
   const bot = kind === "bot";
-  const profile = record ?? template;
+  const template = source?.kind === "template" ? source.item : undefined;
+  const copy = source?.kind === "copy" ? source.item : undefined;
+  const profile = record ?? source?.item;
   const publicRole = bot ? record?.public_role : undefined;
-  const [original] = useState(() => bot && storedAppearance(record?.id ?? crypto.randomUUID(), record?.avatar));
+  const [original] = useState(() => bot && storedAppearance(record?.id ?? crypto.randomUUID(), record?.avatar ?? copy?.avatar));
   const [avatar, setAvatar] = useState<Appearance>();
   const form = useRef<HTMLFormElement>(null);
   const composing = useRef(false);
@@ -124,7 +149,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
         const summary = String(data.get("public_role") ?? "").trim();
         const details: BotInput = { name, role, public_role: summary !== (publicRole ?? "") ? summary : undefined,
           provider_id, model, thinking_level, skills, avatar: { shape: shape.id, tint: tint.id } };
-        body = record ? details : { ...details, template_profile_id: template?.id, greeting_locale: getLocale() };
+        body = record ? details : { ...details, template_profile_id: template?.id, greeting_locale: getLocale(), tools: copy?.tools };
       } else body = { ...input, name, role, provider_id };
     }
     const content = body;
@@ -132,7 +157,10 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
     setBusy(true);
     try {
       const savedProfile = await request<Bot | AgentProfile>(path, { method, body, key: pending?.key,
-        confirmReceipt: bot ? undefined : value => matchesTemplate(value, content, record) });
+        confirmReceipt: bot ? copy && (value => {
+          const result = value as Bot;
+          return result.id !== copy.id && JSON.stringify(result.tools ?? []) === JSON.stringify(copy.tools ?? []);
+        }) : value => matchesTemplate(value, content, record) });
       saved(bot && !record && "primary_chat_id" in savedProfile ? savedProfile.primary_chat_id : undefined);
     } catch (error) {
       setPending(pendingWrites().find(write => write.path === path && write.method === method &&
@@ -158,19 +186,20 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       {pending ? <span>{t("保存待确认")}</span> : dirty && !busy && <span>{t("未保存")}</span>}
     </div>
     <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? t("Bot 资料") : t("模板资料")}>
+      {source && onSourceChange && <BotSourceControl source={source} onChange={next => leave(() => onSourceChange(next))} />}
       {original && <BotAppearance draft={avatar ?? original} onChange={setAvatar}
         onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} />}
       <Input name="name" autoFocus label={<>{t("名称")}<span className="ws-required" aria-hidden="true"> *</span></>}
-        aria-label={t("名称")} aria-required="true" placeholder={bot ? undefined : t("例如：后端工程师")} defaultValue={profile?.name}
+        aria-label={t("名称")} aria-required="true" placeholder={bot ? undefined : t("例如：后端工程师")} defaultValue={copy ? t("{0}的副本", copy.name) : profile?.name}
         error={invalid.name && (bot ? t("请输入 Bot 名称。") : t("请输入模板名称。"))} />
       {bot && <Input name="public_role" label={t("公开职责")} aria-label={t("公开职责")} maxLength={80}
-        placeholder={t("例如：核对发票并整理月报")} defaultValue={publicRole}
+        placeholder={t("例如：核对发票并整理月报")} defaultValue={copy?.public_role ?? publicRole}
         hint={t("其他 Bot 可按公开职责分工。下方的角色和规则不会加入花名册。")} />}
       <Textarea name="role" label={<>{t("角色")}<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label={t("角色")} aria-required="true" placeholder={t("描述职责、偏好与协作边界")}
         defaultValue={profile?.role} error={invalid.role && (bot ? t("请输入 Bot 角色。") : t("请输入模板角色。"))} />
-      <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
-      <SkillInput skills={profile?.skills} onChange={changed} workspace={bot} />
+      <ModelFields providers={providers} newAgent={bot && !profile} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
+      <SkillInput skills={profile?.skills} onChange={changed} workspace={bot} botId={record?.id} />
     </fieldset>
     {!pending && blocked}
     {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「写入待确认」。")}</div>}

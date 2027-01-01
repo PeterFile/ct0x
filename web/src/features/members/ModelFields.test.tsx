@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { setLocale } from "../../i18n";
+import { saveModel } from "../accounts/defaultModel";
 import { AgentDirectory, ModelFields } from "./ModelFields";
 
 const base: ProviderStatus = {
@@ -167,4 +168,20 @@ it("切换语言只翻译模型选项，不改服务商名称、未应用选择�
   }
   rerender(view());
   expect(trigger()).toHaveTextContent("本机助手 group/model-first 高");
+});
+
+it("新建偏好等目录就绪后应用，已有成员和模板保持原模型与推理选择", async () => {
+  await saveModel({ provider_id: orbit.id, model: "group/model" });
+  try {
+    const view = (providers: ProviderStatus[]) => <form aria-label="新建"><ModelFields newAgent providers={providers} /></form>;
+    const { rerender } = render(view([]));
+    expect(fields()).toMatchObject({ provider: "", model: "" });
+    rerender(view([orbit]));
+    expect(fields()).toMatchObject({ provider: orbit.id, model: "group/model" });
+    rerender(<form key="existing" aria-label="已有成员"><ModelFields providers={[base, orbit]}
+      initial={{ provider_id: base.id, model: "existing", thinking_level: "high" }} /></form>);
+    expect(fields()).toMatchObject({ provider: base.id, model: "existing", thinking: "high" });
+    rerender(<form key="template" aria-label="模板"><ModelFields providers={[orbit]} /></form>);
+    expect(fields()).toMatchObject({ provider: "", model: "" });
+  } finally { await saveModel(); }
 });
