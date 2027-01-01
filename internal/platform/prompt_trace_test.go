@@ -71,7 +71,7 @@ func TestPromptTrace(t *testing.T) {
 	run("", true)
 	run("true", true)
 	first := run("1", true)
-	if first["provider"] != "pi" || first["session_reason"] != "resumed" || first["resumed"] != true || first["native_in"] != first["native_out"] ||
+	if first["provider_hash"] == "" || first["provider_hash"] == "pi" || first["driver_state"] != string(domain.RunSucceeded) || first["session_reason"] != "resumed" || first["resumed"] != true || first["native_in"] != first["native_out"] ||
 		first["first_text_us"] == nil || first["elapsed_us"].(float64) < first["first_text_us"].(float64) || first["key_applied"] != false ||
 		first["first_usage"].(map[string]any)["cache_read_tokens"] != float64(15) || first["usage"].(map[string]any)["cache_read_tokens"] != float64(80) ||
 		first["cache_write_tokens"] != float64(5) {
@@ -80,7 +80,7 @@ func TestPromptTrace(t *testing.T) {
 	req.Prompt = strings.Replace(req.Prompt, "private-value", "private-other", 1)
 	receipt.Provider.PromptCacheKeyApplied = new(true)
 	second := run("1", false)
-	for _, field := range []string{"session", "native_in", "cache_key", "system_hash"} {
+	for _, field := range []string{"provider_hash", "session", "native_in", "cache_key", "system_hash"} {
 		if first[field] == nil || first[field] == "" || first[field] != second[field] {
 			t.Errorf("未变的 %s 无法比较", field)
 		}
@@ -109,6 +109,9 @@ func TestPromptTrace(t *testing.T) {
 	req.ProviderID, req.Prompt = "private-driver", "private-invalid-json"
 	receipt = domain.ExecutionReceipt{State: "private-state", Reason: "private-reason"}
 	unknown := run("1", false)
+	if first["provider_hash"] == unknown["provider_hash"] || unknown["driver_state"] != string(domain.RunUnknown) {
+		t.Fatal("未隔离驱动标识或未识别未知状态")
+	}
 	for _, key := range []string{"key_applied", "usage", "first_usage", "cache_write_tokens", "first_text_us", "segments"} {
 		if v, ok := unknown[key]; !ok || v != nil {
 			t.Errorf("未知的 %s 应为 null，得到 %v", key, v)

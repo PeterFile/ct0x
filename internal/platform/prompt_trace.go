@@ -95,12 +95,6 @@ func promptSegments(text string) []promptSegment {
 }
 
 func logPromptTrace(req domain.RunRequest, r domain.ExecutionReceipt, reason sessionReason, firstText *int64, elapsed time.Duration) {
-	provider := req.ProviderID
-	switch provider {
-	case "codex", "claude", "pi", "opencode":
-	default:
-		provider = "other"
-	}
 	state := r.State
 	if !scheduler.ProvenTerminal(state) {
 		state = domain.RunUnknown
@@ -114,7 +108,7 @@ func logPromptTrace(req domain.RunRequest, r domain.ExecutionReceipt, reason ses
 		writes = r.Accounting.CacheWriteTokens
 	}
 	promptTraceLog.Info("prompt_trace",
-		"provider", provider, "model_hash", traceDigest(req.Model), "state", state,
+		"provider_hash", traceDigest(req.ProviderID), "model_hash", traceDigest(req.Model), "driver_state", state,
 		"session", traceDigest(string(req.SessionID)), "session_reason", reason, "generation", traceDigest(req.ContextGeneration),
 		"native_in", traceDigest(req.NativeSessionID), "native_out", traceDigest(r.NativeSessionID),
 		"resumed", req.NativeSessionID != "", "single_use", req.SingleUse,
