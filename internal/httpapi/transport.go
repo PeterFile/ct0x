@@ -46,7 +46,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		defaultAuthority = strings.TrimSuffix(authority, ":80")
 	}
 
-	routes := restRoutes(service)
+	routes := append(restRoutes(service), localReceiptRoutes(service)...)
 	if nodes, ok := service.(interface{ DefaultExecutionNode() domain.ExecutionNodeID }); ok {
 		config.ExecutionNodeID = nodes.DefaultExecutionNode()
 	}
