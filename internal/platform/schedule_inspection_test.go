@@ -44,7 +44,8 @@ func TestScheduledInspectionSleepRestartAndAccept(t *testing.T) {
 		if err := f.s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(25*time.Minute + time.Second)
+		nextDue := p.NextAt.Add(25 * time.Minute)
+		time.Sleep(time.Until(nextDue.Add(-10 * time.Second)))
 		start := func() {
 			t.Helper()
 			reopenFixture(t, &f)
@@ -63,10 +64,10 @@ func TestScheduledInspectionSleepRestartAndAccept(t *testing.T) {
 		if same := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded); same.ID != first.ID || driver.calls.Load() != 1 {
 			t.Fatal(same)
 		}
-		time.Sleep(5 * time.Minute)
+		time.Sleep(time.Until(nextDue))
 		synctest.Wait()
 		next := f.waitSchedule(t, p.ID, 2, domain.ScheduleSucceeded)
-		if next.InspectionID == "" || next.InspectionID == first.InspectionID || next.Missed != 0 || driver.calls.Load() != 2 {
+		if !next.ScheduledAt.Equal(nextDue) || next.InspectionID == "" || next.InspectionID == first.InspectionID || next.Missed != 0 || driver.calls.Load() != 2 {
 			t.Fatal(next, driver.calls.Load())
 		}
 		item := inspectionSuggestions(t, f, domain.SuggestionPending, 1)[0]
