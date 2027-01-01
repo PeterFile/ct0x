@@ -60,6 +60,7 @@ import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageConte
 import type { PreviewReference } from "./MessageContent";
 import { answerDraftKey, answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
 import { ComposerFileTray } from "./ComposerFileTray";
+import { ComposerFailure } from "./ComposerFailure";
 import { FileTypeIcon, fileBaseName } from "./FileTypeIcon";
 import { ComposerPopover, type ComposerPopoverGroup, type ComposerPopoverItem } from "./ComposerPopover";
 import { ComposerRichInput, type ComposerCompletionAnimation } from "./ComposerRichInput";
@@ -1326,7 +1327,7 @@ export function Chat({
   const hasContext = Boolean(
     draft.quote || barTaskReferences.length || plainMention || visibleRecipients.length ||
     (checkFailed && !pending) || (!checkFailed && invalid.length) ||
-    (retryAnswer && !writing) || (failure && !original),
+    (retryAnswer && !writing),
   );
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
@@ -1621,6 +1622,7 @@ export function Chat({
       </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
+      {failure && !original && <ComposerFailure message={failure} onDismiss={() => setFailure("")} />}
       {!readOnly && direct && memory?.chat_id === direct.id && memory.bot_id === direct.bot_id &&
         <DirectMemoryCard key={"preview_id" in memory ? memory.preview_id : memory.action} memory={memory} chat={direct}
           visible={visible} botRevision={branchList?.botRevision}
@@ -1780,7 +1782,6 @@ export function Chat({
                 <span>{answeredHere ? t("原题已有答复，请到收件箱核对。") : expired ? t("原题已过期，不能重试。") :
                   retryBlocked ? t("原题已变化，请到收件箱核对。") : t("重试仅发送原答复，保留新草稿。")}</span>
               </div>}
-              {failure && !original && <p role="alert">{failure}</p>}
             </div>}
             {original && !writing && <section className="original-message" aria-label={t("待确认的原消息")}>
               <header role="alert"><strong>{original.steer_turn_id ? t("原补充") : t("原消息")} {t("发送结果未知")}</strong>
