@@ -17,8 +17,10 @@ const note: Note = {
 const second = { ...note, id: "second", version_id: "table", artifact_id: "sales", body: "核对公式",
   version: { ...version, path: "订单.xlsx", id: "table", artifact_id: "sales" } };
 
-function Work({ request, open, latest = version, revision }: { request: ApiRequest; revision?: number; open?: () => void; latest?: ArtifactVersion }) {
-  const notes = useArtifactNotes({ projectID: "project", version: latest, compare: version, turnRevision: revision, request, onOpen: open ?? vi.fn() });
+function Work({ request, open, latest = version, revision, access }: {
+  request: ApiRequest; revision?: number; access?: number; open?: () => void; latest?: ArtifactVersion;
+}) {
+  const notes = useArtifactNotes({ projectID: "project", version: latest, compare: version, turnRevision: revision, access, request, onOpen: open ?? vi.fn() });
   return <>
     {notes.toolbar}
     <button onClick={() => notes.preview.onAnnotate(note.anchor, "v1")}>标注文段</button>
@@ -160,6 +162,77 @@ it("另起意见和切换未保存编辑时保留每条输入", async () => {
   expect(editor()).toHaveValue("统一金额单位");
   click(/切换未保存意见/);
   expect(editor()).toHaveValue("在此注明币种");
+});
+
+function reconnect(items: Note[] = []) {
+  const list = vi.fn().mockResolvedValue({ items });
+  const source = vi.fn().mockResolvedValue(version);
+  const write = vi.fn();
+  const request: ApiRequest = (path, options) => {
+    if (options?.method && options.method !== "GET") return write(options);
+    if (path === "/api/v1/projects/project/artifacts/versions/v1") return source();
+    return list();
+  };
+  const latest = { ...version, id: "v3", version: 3 };
+  const view = (access: number) => <Work request={request} latest={latest} access={access} />;
+  const tree = render(view(1));
+  return { list, source, write, refresh: (access: number) => tree.rerender(view(access)) };
+}
+
+it("重连时隐藏未保存意见，原版本仍可读才恢复输入", async () => {
+  const { source, write, refresh } = reconnect();
+  click("标注文段");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "保留原版修改" } });
+  let finish!: () => void;
+  source.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(version); }));
+  await act(async () => refresh(2));
+  expect(source).toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存草稿" })).toBeNull();
+  await act(async () => finish());
+  expect(await screen.findByRole("textbox")).toHaveValue("保留原版修改");
+  expect(screen.getByText("说明.md · v1")).toBeVisible();
+  source.mockRejectedValue(new ApiError(403, { code: "forbidden", message: "禁止访问" }));
+  await act(async () => refresh(3));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it.each([{ project_id: "other" }, { id: "v2" }])("重连读到不匹配的版本 %j 时不显示旧输入", async mismatch => {
+  const { source, write, refresh } = reconnect();
+  click("标注文段");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "仅限原项目" } });
+  source.mockResolvedValue({ ...version, ...mismatch });
+  await act(async () => refresh(2));
+  expect(source).toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("重连后核对原批次再恢复勾选和整体要求，部分修订变化时不沿用原要求", async () => {
+  const { list, write, refresh } = reconnect([note, second]);
+  click(/^意见/);
+  await screen.findByText(note.body);
+  fireEvent.change(screen.getByLabelText("筛选意见"), { target: { value: "draft" } });
+  click("全选当前列表");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "两条一并核对" } });
+  refresh(2);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "提交返工" })).toBeNull();
+  expect(await screen.findByRole("textbox")).toHaveValue("两条一并核对");
+  expect(screen.getByLabelText("选择意见 分列退款")).toBeChecked();
+  expect(screen.getByLabelText("选择意见 核对公式")).toBeChecked();
+  list.mockResolvedValue({ items: [note, { ...second, revision: 2, body: "新公式" }] });
+  refresh(3);
+  expect(await screen.findByLabelText("选择意见 新公式")).not.toBeChecked();
+  expect(screen.queryByDisplayValue("两条一并核对")).toBeNull();
+  click("全选当前列表");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "只在当前项目可见" } });
+  list.mockRejectedValue(new ApiError(403, { code: "forbidden", message: "禁止访问" }));
+  await act(async () => refresh(4));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(write).not.toHaveBeenCalled();
 });
 
 it("筛选到另一批次时不会在列表外解决意见", async () => {
