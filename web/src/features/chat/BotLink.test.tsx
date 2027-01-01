@@ -157,6 +157,37 @@ it.each([
   expect(screen.getByRole("menu", { name: "小圆 接任" })).toBeVisible();
 });
 
+it.each([
+  ["小圆", "小云", 0],
+  ["小云", "小圆", 240],
+] as const)("从 %s 快速划过 %s 时仍需停留才展示预览", (from, to, gap) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  render(
+    <HoverCardGroup>
+      <BotLinks bots={[bot, { ...bot, id: "b2", name: "小云" }]} members={[member]} onOpen={vi.fn()}>
+        <MessageContent path="/chat" content="小圆和小云" hoverPreviews />
+      </BotLinks>
+    </HoverCardGroup>,
+  );
+  const first = screen.getByRole("button", { name: "查看 Bot " + from });
+  const next = screen.getByRole("button", { name: "查看 Bot " + to });
+  const mouse = { pointerType: "mouse" };
+  fireEvent.pointerEnter(first, mouse);
+  act(() => vi.advanceTimersByTime(350));
+  expect(screen.getByRole("dialog", { name: "成员预览 " + from })).toBeInTheDocument();
+  fireEvent.pointerLeave(first, mouse);
+  act(() => vi.advanceTimersByTime(gap));
+  fireEvent.pointerEnter(next, mouse);
+  act(() => vi.advanceTimersByTime(90));
+  expect(screen.queryByRole("dialog", { name: "成员预览 " + to })).toBeNull();
+  fireEvent.pointerLeave(next, mouse);
+  act(() => vi.advanceTimersByTime(350));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.pointerEnter(next, mouse);
+  act(() => vi.advanceTimersByTime(350));
+  expect(screen.getByRole("dialog", { name: "成员预览 " + to })).toBeInTheDocument();
+});
+
 it("消息中的 Bot 采用整体圆角背景高亮而非下划线，悬停按 Hover Intent 延迟展示成员信息卡并保留离场缓冲", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const css = readFileSync(resolve(import.meta.dirname, "bot-link.css"), "utf8");
