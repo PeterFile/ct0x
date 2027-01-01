@@ -9,7 +9,7 @@ async page => {
   };
   await page.setViewportSize({ width: 1366, height: 844 });
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await selected("简体中文", "zh-CN");
   const route = page.url();
   await button("English").click();
@@ -29,7 +29,7 @@ async page => {
   await selected("简体中文", "zh-CN");
   await page.reload();
   await selected("简体中文", "zh-CN");
-  await page.getByRole("heading", { name: "通用设置" }).waitFor();
+  await page.getByRole("heading", { name: "通用" }).waitFor();
   await button("返回工作区").click();
   await button("工作区设置").waitFor();
   return "language-e2e passed";

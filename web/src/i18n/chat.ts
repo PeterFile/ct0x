@@ -261,6 +261,8 @@ export const t = translator({
   "选择附件文件": "Choose files to attach",
   "在此核对": "Check here",
   "在此作答": "Answer here",
+  "{0}。Ctrl + Enter 发送，Enter 换行": "{0}. Ctrl + Enter to send, Enter for a new line",
+  "{0} · Ctrl + Enter 发送": "{0} · Ctrl + Enter to send",
   "{0}。Enter 发送，Shift+Enter 换行": "{0}. Enter to send, Shift+Enter for a new line",
   "发新消息": "New message",
   "跳转到{0}的原消息": "Jump to the original message from {0}",

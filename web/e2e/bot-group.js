@@ -400,7 +400,7 @@ async page => {
   await source.click();
   await timeline.locator('[data-message="' + original.id + '"][data-located="true"]').waitFor();
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await button("English").click();
   await button("Back to workspace").click();
   await page.getByText("文件检索员 left the group", { exact: true }).waitFor();

@@ -121,7 +121,7 @@ async page => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await button("工作区设置").click();
-  await button("通用设置", nav).focus();
+  await button("通用", nav).focus();
   await dialog.locator(":scope > header").click();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });

@@ -1502,6 +1502,7 @@ export interface WorkspaceEvent extends Partial<Scope> {
   id: string;
   type: EventType;
   entity_id?: ID;
+  task_completed?: boolean;
   at: Timestamp;
 }
 

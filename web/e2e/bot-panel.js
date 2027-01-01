@@ -250,7 +250,7 @@ async page => {
   await capture("forgotten-1440", text(panel, "记忆"));
   await tab("详情").click();
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await button("English").click();
   await button("Back to workspace").click();
   const english = by(page, "complementary", "Bot details");

@@ -102,8 +102,9 @@ type Event struct {
 	ID        string    `json:"id"`
 	Type      EventType `json:"type"`
 	Scope
-	EntityID ID        `json:"entity_id,omitempty"`
-	At       time.Time `json:"at"`
+	EntityID      ID        `json:"entity_id,omitempty"`
+	TaskCompleted bool      `json:"task_completed,omitempty"`
+	At            time.Time `json:"at"`
 }
 
 type EventBus interface {

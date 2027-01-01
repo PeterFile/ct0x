@@ -912,7 +912,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
-    { id: "general", label: t("通用设置") },
+    { id: "general", label: t("通用") },
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label: t(label) })) : []),
     { id: "remote", label: t("远程访问") },
     { id: "profiles", label: t("预设模板") },

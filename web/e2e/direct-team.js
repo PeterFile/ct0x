@@ -143,7 +143,7 @@ async page => {
   await composer.waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await button("English").click();
   await button("Back to workspace").click();
   const translated = button("dr eggbot · Plan a Bot team");

@@ -1,0 +1,65 @@
+.general-settings {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.general-settings > section {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.general-settings > section > h2 {
+  font-size: var(--text-body);
+  margin-block-end: var(--space-2);
+}
+
+.general-settings > section > :is(.ui-kit, .ws-stack, .settings-language, .preference-row) {
+  min-height: 3.5rem;
+  padding-block: var(--space-3);
+  border-block-end: var(--border-rule);
+  margin: 0;
+}
+
+.general-settings > section > .ui-kit {
+  align-items: center;
+}
+
+.general-settings .settings-language > :last-child {
+  flex-basis: auto;
+  justify-content: flex-end;
+}
+
+.general-settings > section > .ui-kit:has([role="switch"]:disabled) {
+  opacity: 1;
+}
+
+.general-settings .preference-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16rem;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.general-settings :is(.preference-row h3, .settings-language h2) {
+  font-size: var(--text-small);
+  font-weight: var(--weight-normal);
+}
+
+.general-settings :is(.preference-row, .settings-language) p {
+  margin-block-start: var(--space-1);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+
+.general-settings .preference-row [role="alert"] {
+  color: var(--color-danger);
+}
+
+@container (max-width: 31rem) {
+  .general-settings .preference-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+}

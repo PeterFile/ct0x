@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./tokens.css";
 import "./styles.css";
 import "./ui/components.css";
+import { startPreferences } from "./preferences";
 import { restoreLocale } from "./i18n";
 import { t } from "./i18n/core";
 import { App } from "./App";
@@ -23,6 +24,7 @@ if (isClient) {
     root.render(<EmptyState variant="error" title={t("无法恢复设备记录")} description={t("请重新打开客户端。")} />);
   });
 } else {
+  startPreferences();
   restoreLocale();
   root.render(<StrictMode><App /></StrictMode>);
 }

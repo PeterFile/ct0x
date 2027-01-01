@@ -6,6 +6,7 @@ import type { Decision, Member, Message, Task } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
+import { restorePreferences, setPreferences } from "../../preferences";
 import { setLocale } from "../../i18n";
 import * as buttons from "../../ui/Button";
 import { Chat } from "./Chat";
@@ -2959,6 +2960,33 @@ it("打开引用弹窗后按 Esc 关闭并回到消息输入框，保留草稿�
   expect(input).toHaveValue("核对导出表头和格式");
   expect(input.selectionStart).toBe(2);
   expect(input.selectionEnd).toBe(6);
+});
+
+it("改用 Ctrl + Enter 后，按 Enter 换行，输入法确认不发出请求", async () => {
+  const writes = captureMessage();
+  const view = openChat();
+  try {
+    await screen.findByText(message.content);
+    const input = screen.getByRole("textbox", { name: "消息" });
+    act(() => setPreferences({ sendKey: "ctrl" }));
+    expect(input).toHaveAttribute("placeholder", "描述任务，或 @ 提及 Bot · Ctrl + Enter 发送");
+    expect(input).toHaveAccessibleDescription("发到 #导出。Ctrl + Enter 发送，Enter 换行");
+    expect(screen.getByRole("button", { name: "发送" })).toHaveAccessibleDescription("发到 #导出。Ctrl + Enter 发送，Enter 换行");
+    fireEvent.change(input, { target: { value: "新行" } });
+    await readyToSend();
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, keyCode: 229 });
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, repeat: true });
+    expect(writes).toEqual([]);
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    await within(screen.getByRole("region", { name: "消息时间线" })).findByText("新行");
+    expect(writes.map(write => write.body)).toEqual([{ content: "新行" }]);
+  } finally {
+    view.unmount();
+    localStorage.clear();
+    restorePreferences();
+  }
 });
 
 it("输入法组词期间按回车不发送消息，组词结束后按回车正常提交", async () => {

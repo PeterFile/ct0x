@@ -35,7 +35,7 @@ async page => {
   await page.screenshot({ path: "approval-mobile.png", animations: "disabled" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await page.getByText("在私聊中交接", { exact: true }).click();
   await page.getByText(/请在完整的 Bot 名称后加冒号/).waitFor();
   await button("English").click();

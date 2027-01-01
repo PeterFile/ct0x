@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { notifyDesktop, useDesktopEnabled } from "../preferences";
 import { channelPath, query, readLocal, writeLocal } from "./client";
 import { recordDiagnostic } from "./diagnostics";
 import { applyLiveActivity } from "./liveActivity";
@@ -23,11 +24,11 @@ export function eventRevision(changes: Changes, type: EventType, scope?: Partial
   return Math.max(changes.reset, changes.events.get(eventKey(type, scope))?.revision ?? 0);
 }
 
-export function watchStreamConnection(restart: (visible: boolean) => void) {
+export function watchStreamConnection(restart: (visible: boolean) => void, background = false) {
   const network = (navigator as Navigator & { connection?: EventTarget }).connection;
-  const resume = () => restart(!document.hidden);
+  const resume = () => restart(background || !document.hidden);
   const offline = () => restart(false);
-  document.addEventListener("visibilitychange", resume);
+  if (!background) document.addEventListener("visibilitychange", resume);
   window.addEventListener("online", resume);
   window.addEventListener("offline", offline);
   network?.addEventListener("change", resume);
@@ -51,6 +52,7 @@ export function markMessageUpdated(path: string, id: string) {
 }
 
 export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
+  const background = useDesktopEnabled();
   const project = activityScope?.project_id ?? "";
   const channel = activityScope?.channel_id ?? "";
   const area = activityScope?.subarea_id;
@@ -108,6 +110,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       const id = frame.lastEventId || event.id;
       if (event.type !== "reset" && id && id === durable.cursor) return;
       if (id || event.type === "reset") durable.cursor = id || "";
+      if (event.type === "task" && event.task_completed === true && id) notifyDesktop("completed", id);
       if (event.type === "message" && event.project_id && event.channel_id && event.entity_id) {
         markMessageUpdated(channelPath({ project_id: event.project_id, channel_id: event.channel_id }), event.entity_id);
       }
@@ -184,12 +187,12 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       setStatus("offline");
       setActivity(previous => ({ ...previous, fresh: false }));
       if (visible) connect();
-    });
-    if (!document.hidden) connect();
+    }, background);
+    if (background || !document.hidden) connect();
     return () => {
       unwatch();
       stop();
     };
-  }, [project, channel, area, selection, durable]);
+  }, [project, channel, area, selection, durable, background]);
   return { changes, status, activity: activity.selection === selection ? activity.runs : emptyActivity, activityFresh: activity.selection === selection && activity.fresh };
 }

@@ -102,7 +102,7 @@ async page => {
   if (shown.shape !== received.shape || shown.fill !== received.fill) throw Error("收件人头像与原聊回报不一致");
   await page.screenshot({ path: "recipient.png", animations: "disabled" });
   await button("工作区设置").click();
-  await button("通用设置").click();
+  await button("通用").click();
   await page.getByRole("group", { name: "界面语言" }).waitFor();
   await page.getByText("在私聊中交接", { exact: true }).click();
   await page.getByText(/只交接指定的文字，结果会回到原私聊/).waitFor();

@@ -1,3 +1,4 @@
+import { useSendKey } from "../../preferences";
 import { BrowserShare } from "../browser/BrowserDevice";
 import { byLocale, getLocale, useLocale } from "../../i18n";
 import { t } from "../../i18n/chat";
@@ -419,6 +420,7 @@ export function Chat({
   const retiredChatId = direct?.read_only ? direct.id : undefined;
   const timeDividers = Boolean(direct || botGroup && !subareaId);
   const locale = useLocale();
+  const requireCtrl = useSendKey() === "ctrl";
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
     readOnly, timeDividers, retiredChatId, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
     hasAnswer, constraints, tasksById, changesByMessage: changed.byMessage,
@@ -1180,6 +1182,7 @@ export function Chat({
       if (selectedItem && !event.repeat) selectedItem.onSelect();
       return;
     }
+    if (requireCtrl && !event.ctrlKey) return;
     event.preventDefault();
     if (!event.repeat) event.currentTarget.form?.requestSubmit();
   }
@@ -1292,6 +1295,7 @@ export function Chat({
   const destination = subareaId ? channelName || inbox?.subarea_name || t("当前子区") : channelName ? `#${channelName}` : t("当前频道");
   const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? t("当前子区") : t("当前频道"));
   const address = direct ? t("发到私聊 {0}", direct.title) : t("发到 {0}", destination);
+  const sendHint = requireCtrl ? t("{0}。Ctrl + Enter 发送，Enter 换行", address) : t("{0}。Enter 发送，Shift+Enter 换行", address);
   const placeholder = direct ? t("给 {0} 发消息", direct.bot_name) : subareaId ? t("给「{0}」负责人发消息", destination) : t("描述任务，或 @ 提及 Bot");
   const hasFiles = Boolean(draft.attachments?.length || fileReferences.length || uploads.length);
   const hasContext = Boolean(
@@ -1775,9 +1779,9 @@ export function Chat({
               <ComposerRichInput
                 textareaRef={textarea}
                 value={draft.content}
-                placeholder={!draft.content && (hasContext || hasFiles || writing) ? t("写消息") : placeholder}
+                placeholder={requireCtrl ? t("{0} · Ctrl + Enter 发送", placeholder) : !draft.content && (hasContext || hasFiles || writing) ? t("写消息") : placeholder}
                 ariaLabel={composerOnly ? t("子区消息") : t("消息")}
-                ariaDescription={address}
+                ariaDescription={requireCtrl ? sendHint : address}
                 ariaControls={picker ? pickerId : undefined}
                 ariaActiveDescendant={selected >= 0 ? `${pickerId}-${selected}` : undefined}
                 tokens={tokens}
@@ -1881,7 +1885,7 @@ export function Chat({
                 {elsewhere ? <Button type="button" key="resume" variant="link" className="composer-resume" disabled={editor.saving} onClick={editor.edit}>
                   {retryAnswer ? t("在此核对") : t("在此作答")}
                 </Button> : <Button type="submit" key="submit" variant="icon" className="composer-send" disabled={!canSend} aria-label={actionLabel}
-                  aria-description={t("{0}。Enter 发送，Shift+Enter 换行", address)} data-tip={pending || writing || answering || taskReply.selected ? undefined : t("发送")}>
+                  aria-description={sendHint} data-tip={pending || writing || answering || taskReply.selected ? undefined : t("发送")}>
                   {pending || writing || answering || taskReply.selected ? actionLabel : <>
                     <span className="send-new-label" aria-hidden="true">{t("发新消息")}</span>
                     <Icon name="up" size={16} />

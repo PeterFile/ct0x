@@ -1,3 +1,4 @@
+import { notifyDesktop } from "../../preferences";
 import { t } from "../../i18n/schedules";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
@@ -736,6 +737,8 @@ export function useDecisionReminders(items: Decision[] | undefined, waiting: Rea
     if (!items) return;
     const previous = readLocal(reminderKey, seen.current);
     const snapshot = Object.fromEntries(items.map(item => [item.id, item.version]));
+    const incoming = previous && items.find(item => !waiting.has(item.id) && !Object.hasOwn(previous, item.id));
+    if (incoming) notifyDesktop("decisions", incoming.id);
     seen.current = snapshot;
     try { writeLocal(reminderKey, snapshot); } catch {}
     setReminders(current => new Set(items.filter(item =>
