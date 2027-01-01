@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -31,7 +30,7 @@ func checkinsFor(t *testing.T, f fixture, bot domain.ID, kinds ...string) domain
 
 func ageCheckinQuestion(t *testing.T, f fixture, d domain.Decision, age time.Duration) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw&_pragma=busy_timeout(5000)")
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}

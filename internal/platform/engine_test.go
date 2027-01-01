@@ -3,9 +3,11 @@ package platform_test
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +88,31 @@ type fixture struct {
 	databasePath  string
 	serviceConfig platform.Config
 	executor      domain.Provider
+}
+
+func (f fixture) openFixtureWriter() (*sql.DB, error) {
+	dsn := url.URL{Scheme: "file", Path: f.databasePath, RawQuery: "mode=rw&_pragma=busy_timeout(5000)"}
+	return sql.Open("sqlite", dsn.String())
+}
+
+func TestFixtureWriterUsesStoreLockWait(t *testing.T) {
+	f := newFixture(t)
+	settings, err := f.db.InspectPragmas(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := f.openFixtureWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var wait int
+	if err := db.QueryRowContext(f.ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil {
+		t.Fatal(err)
+	}
+	if wait <= 0 || wait != settings.BusyTimeout {
+		t.Fatalf("fixture busy_timeout=%d, store busy_timeout=%d", wait, settings.BusyTimeout)
+	}
 }
 
 func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {

@@ -1,7 +1,6 @@
 package platform_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -62,7 +61,7 @@ func TestLocalDirectReadReceipt(t *testing.T) {
 	check(path, "seen", "", second, http.StatusConflict)
 	check(path, "seen", "member", first, http.StatusForbidden)
 	check(path, "seen", "", map[string]string{"through_message_id": "first", "extra": "value"}, http.StatusBadRequest)
-	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw&_pragma=busy_timeout(5000)")
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}

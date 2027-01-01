@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
@@ -94,7 +93,7 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if row.AccountName != "本机配置" || row.AccountID != "host:test" || read("?account_id=host:test").Totals != expected {
 		t.Fatalf("本机用量归属错误 %+v", row)
 	}
-	db, err := sql.Open("sqlite", f.databasePath)
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}

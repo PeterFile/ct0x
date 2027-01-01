@@ -169,7 +169,7 @@ func TestDirectLookupPublicBindingAndRestart(t *testing.T) {
 
 func TestDirectLookupCompleteWorkspaceAndCase(t *testing.T) {
 	f, chat := teamFixture(t, "不应执行")
-	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw")
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestDirectLookupOwnerAndUnknownOutcome(t *testing.T) {
 	f, chat := teamFixture(t, "不应执行")
 	saveLookupBot(t, f, "", "小圆", "核查任务", "owner-peer")
 	item := askLookup(t, f, chat.ID, "我能找到小圆吗", "小圆")
-	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw")
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}

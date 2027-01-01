@@ -554,7 +554,7 @@ func TestDirectQuestionsRejectChangedRunAndReceipt(t *testing.T) {
 			var err error
 			if field == "answer" {
 				var db *sql.DB
-				db, err = sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw")
+				db, err = f.openFixtureWriter()
 				if err != nil {
 					t.Fatal(err)
 				}
