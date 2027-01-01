@@ -38,6 +38,9 @@ func TestTeamApprovalRequiresLocalInput(t *testing.T) {
 		if res := callHTTP(t, server, "POST", base+"/messages", `{"content":"创建两个 Bot"}`, header); res.Code != 201 || api.local {
 			t.Fatalf("不可信来源只能发普通消息，状态 %d，本机 %v", res.Code, api.local)
 		}
+		if res := callHTTP(t, server, "POST", base+"/team-plans/reply", `{"action":"group","publish_roles":true,"review":"untrusted"}`, header); res.Code != 403 || api.writes != 0 {
+			t.Fatalf("不可信来源能建群或公开职责，状态 %d", res.Code)
+		}
 		if res := callHTTP(t, server, "POST", base+"/team-plans/reply", `{"action":"create"}`, header); res.Code != 403 || api.writes != 0 {
 			t.Fatalf("不可信来源能批准方案，状态 %d", res.Code)
 		}

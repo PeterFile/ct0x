@@ -147,3 +147,34 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "查看成员 小圆" }));
   expect(screen.getByRole("menu", { name: "小圆 接任" })).toBeVisible();
 });
+
+it("团队静态正文只启用同主机 Bot，保留普通链接与代码限制，本机静态正文不变", () => {
+  const onOpen = vi.fn();
+  const peer = { ...bot, team_host_id: "team-a" };
+  const view = (teamHostID?: string) => <BotLinks teamHostID={teamHostID} bots={[peer]} members={[member]} onOpen={onOpen}>
+    <MessageContent staticLinks path="/chat" content="请 @小圆 看小圆，`小圆` [小圆](https://example.org)"
+      recipients={["m1"]} names={recipientNames([member])} members={new Map([[member.id, member]])} hoverPreviews />
+  </BotLinks>;
+  const { container, rerender } = render(view());
+  expect(container.querySelector("button, a")).toBeNull();
+  rerender(view("team-a"));
+  const links = screen.getAllByRole("button", { name: "查看 Bot 小圆" });
+  expect(links.map(item => item.textContent)).toEqual(["@小圆", "小圆"]);
+  fireEvent.click(links[0]);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("b1");
+  expect(container.querySelector("button button, a, code button")).toBeNull();
+  rerender(view("team-b"));
+  expect(container.querySelector("button, a")).toBeNull();
+  expect(container).toHaveTextContent("请 @小圆 看小圆，小圆 小圆");
+});
+
+it("团队目录重名、缺失或未匹配成员时不降级到本机成员资料", () => {
+  const peer = { ...bot, team_host_id: "team-a" };
+  const missing = { ...member, bot_id: "missing", name: "已移除" };
+  const { container } = render(<BotLinks teamHostID="team-a" bots={[peer, { ...peer, id: "duplicate" }]} members={[missing]} onOpen={vi.fn()}>
+    <MessageContent staticLinks path="/chat" content="小圆 请 @已移除 核对" recipients={[missing.id]}
+      names={recipientNames([missing])} members={new Map([[missing.id, missing]])} />
+  </BotLinks>);
+  expect(container).toHaveTextContent("小圆 请 @已移除 核对");
+  expect(container.querySelector("button, a")).toBeNull();
+});

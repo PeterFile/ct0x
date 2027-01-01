@@ -12,6 +12,7 @@ import { detectComposerTrigger, replaceTextRange, type ComposerTrigger } from ".
 import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftStorageKey, emptyDraft, type Draft } from "../chat/draft";
 import type { RecipientNames } from "../chat/mentions";
 import type { PreviewReference } from "../chat/MessageContent";
+import { TeamQuoteAuthor } from "./TeamBotLinks";
 import type { useChatUploads } from "../chat/uploads";
 
 function currentDraft(key: string, host?: string) {
@@ -148,7 +149,7 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
       save={recipients => save({ ...draft, recipients })} />}
     <div className="composer-shell">
       {teamHostID && draft.quote && <div className="client-group-quote">
-        <span>{t("回复 {0}", draft.quote.sender_id === "user" ? t("我") : names?.get(draft.quote.sender_id)?.recipient ?? draft.quote.sender_id)} · {draft.quote.content}</span>
+        <span><TeamQuoteAuthor sender={draft.quote.sender_id} names={names} /> · {draft.quote.content}</span>
         <Button variant="icon" aria-label={t("取消回复")} data-tip={t("取消")} onClick={() => save({ ...draft, quote: undefined })}>
           <Icon name="close" size={14} />
         </Button>

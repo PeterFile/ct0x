@@ -731,3 +731,55 @@ it("待核终端启动只能查询原键，不重放命令，查不到时保留�
     .toEqual(Array(2).fill([path + "/receipt", "POST", "original"]));
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
 });
+
+it("本机私聊已读只核对原回执，未命中时保留核对入口", async () => {
+  const write = { method: "POST", path: "/api/v1/direct-chats/a/read", key: "read", body: { through_message_id: "m" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ id: "a", through_message_id: "m" }));
+  vi.stubGlobal("fetch", send);
+  const recovered = vi.fn();
+  render(<Journal onRetry={recovered} directChats={[{ ...chat, through_message_id: "later" }]} />);
+  const check = () => screen.getByRole("button", { name: "核对已读回执" });
+  expect(screen.queryByRole("button", { name: /重试原请求|清除失效记录/ })).toBeNull();
+  fireEvent.click(check());
+  expect(await screen.findByRole("alert")).toHaveTextContent("已读回执尚未确认，原记录已保留。");
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  expect(recovered).not.toHaveBeenCalled();
+  fireEvent.click(check());
+  await screen.findByText("已核对私聊已读回执。");
+  expect(send.mock.calls.map(([url]) => url)).toEqual([write.path + "/receipt", write.path + "/receipt"]);
+  expect(recovered).toHaveBeenCalledExactlyOnceWith(write, { id: "a", through_message_id: "m" });
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});
+
+it("本机私聊已读暂存目标无效或失去原会话时不能重试和清除", () => {
+  const entry = { method: "POST", path: "/api/v1/direct-chats/a/read", key: "read", body: { through_message_id: "m" } };
+  const invalid = { ...entry, key: "invalid", body: {} };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([entry, invalid]));
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  render(<Journal onRetry={vi.fn()} directChats={[]} />);
+  expect(screen.queryByRole("button", { name: /重试原请求|清除失效记录/ })).toBeNull();
+  const checks = screen.getAllByRole("button", { name: "核对已读回执" });
+  expect(checks).toHaveLength(2);
+  for (const check of checks) expect(check).toBeDisabled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("本机私聊已读核对时另一处已处理原记录，不能称记录仍在或据此确认", async () => {
+  const write = { method: "POST", path: "/api/v1/direct-chats/a/read", key: "read", body: { through_message_id: "m" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockImplementationOnce(async () => {
+    localStorage.setItem("aw:v1:writes", "[]");
+    return Response.json({ id: "a", through_message_id: "m" });
+  });
+  vi.stubGlobal("fetch", send);
+  const recovered = vi.fn();
+  render(<Journal onRetry={recovered} directChats={[chat]} />);
+  fireEvent.click(screen.getByRole("button", { name: "核对已读回执" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(screen.queryByText(/原记录已保留|已核对私聊已读回执/)).toBeNull();
+  expect(recovered).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+});

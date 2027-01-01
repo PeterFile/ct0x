@@ -33,6 +33,7 @@ const type = (value: string) => fireEvent.change(input(), { target: { value } })
 
 class Events extends EventTarget {
   static current: Events;
+  onopen?: () => void;
   constructor() {
     super();
     Events.current = this;
@@ -163,6 +164,45 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   expect(await activity.findByText("正在回复")).toBeVisible();
   expect(activity.queryByText("读取文件")).toBeNull();
   expect(await activity.findByText("已完成核对。")).toBeVisible();
+});
+
+it("主 Bot 名册查询只在平台结果中按原 ID 显示当前公开职责，撤回和旧名接管不误链", async () => {
+  const { feeds, fetcher, writes } = setup([chat(a, "名册查询")]);
+  const question = { ...message(a, "我能找到林青吗"), source_kind: "local_user_chat" as const, sender_id: "user", has_bot_lookup: true };
+  const reply = { ...message(a, "查询时在当前工作区找到了「林青」。", 2), source_kind: "platform" as const,
+    sender_id: "platform", has_bot_lookup: true };
+  feeds.set(a, [question, reply]);
+  const path = direct + "/" + a + "/bot-lookups/m2";
+  const found = { chat_id: a, message_id: "m2", state: "found", bot_id: bot.id, name: bot.name };
+  const lookup = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ ...found, public_role: "整理版本差异" }))
+    .mockResolvedValueOnce(Response.json(found))
+    .mockResolvedValueOnce(Response.json({ chat_id: a, message_id: "m2", state: "changed", name: bot.name }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === path ? lookup() : fetcher(url, init));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 名册查询" }));
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  act(() => { Events.current.onopen?.(); });
+  const [input, answer] = await timeline.findAllByRole("article");
+  expect(input).toHaveTextContent(question.content);
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(answer).toHaveAttribute("data-system", "true");
+  expect(await within(answer).findByText("整理版本差异")).toBeVisible();
+  const link = within(answer).getByRole("button", { name: "查看 Bot 林青" });
+  expect(link.querySelector("svg")).toBeVisible();
+  expect(answer.textContent).not.toContain(bot.role);
+  const change = () => act(() => {
+    Events.current.dispatchEvent(new MessageEvent("bot", { data: JSON.stringify({ type: "bot", entity_id: bot.id, id: crypto.randomUUID() }) }));
+  });
+  change();
+  expect(await within(answer).findByText("尚未公开职责。")).toBeVisible();
+  expect(answer).not.toHaveTextContent("整理版本差异");
+  change();
+  expect(await within(answer).findByText("这位 Bot 已改名或不再可见，请重新查询。")).toBeVisible();
+  expect(answer.querySelector(".chat-bot-link")).toBeNull();
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(lookup).toHaveBeenCalledTimes(3);
+  expect(writes).toEqual([]);
 });
 
 it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回复的 Bot", async () => {
@@ -1032,33 +1072,63 @@ it("关联项目核对失败时暂停发送，不把暂时失败当删除，恢�
 
 it("只有服务端确认只读后才能清除待确认发送与核对，已读请求仍有效", async () => {
   const chats: DirectChat[] = [];
-  const { options, writes, reads } = setup(chats);
+  const { options, writes, reads, fetcher } = setup(chats);
   const saved = [
     { path: direct + "/" + a + "/messages", body: { content: "原消息" } },
     { path: direct + "/" + a + "/reconcile", body: { turn_id: "old" } },
     { path: direct + "/" + a + "/read", body: { through_message_id: "m1" } },
   ].map((write, index) => ({ ...write, key: "key" + index, method: "POST" }));
+  const lookup = { path: saved[2].path + "/receipt", key: saved[2].key, body: saved[2].body };
+  const checks: typeof writes = [];
+  let confirmedKey = "other";
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path !== lookup.path || init?.method !== "POST") return fetcher(path, init);
+    const key = new Headers(init.headers).get("Idempotency-Key");
+    const body = JSON.parse(String(init.body));
+    checks.push({ path, key, body });
+    if (key !== confirmedKey || body.through_message_id !== "m1") return new Response(null, { status: 404 });
+    return Response.json({ id: a, through_message_id: "m1" });
+  });
   localStorage.setItem("aw:v1:writes", JSON.stringify(saved));
   options.unavailable = true;
   render(<App />);
   await screen.findByText(/私聊读取失败/);
   fireEvent.click(button("写入待确认"));
   const journal = within(screen.getByRole("region", { name: "工作区设置" }));
-  for (const retry of journal.getAllByRole("button", { name: "重试原请求" })) expect(retry).toBeDisabled();
+  const verify = () => journal.getByRole("button", { name: "核对已读回执" });
+  const retries = journal.getAllByRole("button", { name: "重试原请求" });
+  expect(retries).toHaveLength(2);
+  for (const retry of retries) expect(retry).toBeDisabled();
+  expect(verify()).toBeDisabled();
+  expect(checks).toEqual([lookup]);
   expect(journal.queryByText("清除失效记录")).toBeNull();
   options.unavailable = false;
   Events.projectChanged();
   await waitFor(() => expect(reads.filter(path => path.startsWith(direct + "?"))).toHaveLength(2));
   expect(journal.queryByText("清除失效记录")).toBeNull();
+  expect(verify()).toBeDisabled();
   expect(pendingWrites()).toEqual(saved);
   chats.push(retired);
   Events.projectChanged();
   await waitFor(() => expect(journal.getAllByText(/关联项目已永久删除，此私聊已只读/)).toHaveLength(2));
-  expect(journal.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(verify()).toBeEnabled();
   const clear = journal.getAllByRole("button", { name: "清除失效记录" });
   expect(clear).toHaveLength(2);
   clear.forEach(button => fireEvent.click(button));
   expect(pendingWrites()).toEqual([saved[2]]);
+  expect(writes).toEqual([]);
+  fireEvent.click(verify());
+  await journal.findByText(/已读回执尚未确认，原记录已保留/);
+  expect(checks).toEqual([lookup, lookup]);
+  expect(pendingWrites()).toEqual([saved[2]]);
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(journal.queryByText("清除失效记录")).toBeNull();
+  confirmedKey = saved[2].key;
+  fireEvent.click(verify());
+  await journal.findByText(/已核对私聊已读回执/);
+  expect(checks).toEqual([lookup, lookup, lookup]);
+  expect(pendingWrites()).toEqual([]);
   expect(writes).toEqual([]);
 });
 

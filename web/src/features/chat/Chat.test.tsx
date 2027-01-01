@@ -3483,3 +3483,45 @@ it("群聊的任务子区仍逐条显示时间", async () => {
   expect(within(row).getByRole("button", { name: /^发送于 / })).toBeVisible();
   expect(screen.getByRole("separator")).toHaveTextContent("2026年12月2日");
 });
+
+it("名册查询断线时隐藏当前职责和入口，重连后迟到结果不能覆盖新身份", async () => {
+  const bot = { id: "peer", name: "小圆", avatar: { shape: "star", tint: "blue" } };
+  const direct = { id: "chat-a", bot_id: "lead", bot_name: "总管", bot_avatar: bot.avatar,
+    title: "公开名册", unread: 0, created_at: scope.created_at, updated_at: scope.created_at };
+  const path = "/api/v1/direct-chats/" + direct.id;
+  const notice: Message = { id: "notice", project_id: "", direct_chat_id: direct.id, sequence: 1,
+    source_kind: "platform", sender_id: "platform", content: "查询时在当前工作区找到了「小圆」。", created_at: scope.created_at, has_bot_lookup: true };
+  const result = { chat_id: direct.id, message_id: notice.id, state: "found", name: bot.name, bot_id: bot.id };
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const read = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ ...result, public_role: "整理材料" }))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ ...result, public_role: "审核清单" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === path + "/bot-lookups/notice") return read();
+    return page(notice);
+  }));
+  const view = (online: boolean, readOnly = false) => <BotLinks bots={[bot]} onOpen={vi.fn()}>
+    <Chat {...chat([]).props} path={path} direct={{ ...direct, read_only: readOnly }} activityFresh={online} />
+  </BotLinks>;
+  const mounted = render(view(true));
+  expect(await screen.findByText("整理材料")).toBeVisible();
+  mounted.rerender(view(false));
+  expect(screen.queryByText("整理材料")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+  expect(screen.getByText(notice.content)).toBeVisible();
+  mounted.rerender(view(true));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  mounted.rerender(view(false));
+  mounted.rerender(view(true));
+  expect(await screen.findByText("审核清单")).toBeVisible();
+  await act(async () => { release(Response.json({ ...result, public_role: "失效职责" })); });
+  expect(screen.queryByText("失效职责")).toBeNull();
+  expect(screen.getByText("审核清单")).toBeVisible();
+  mounted.rerender(view(true, true));
+  expect(screen.getByText(notice.content)).toBeVisible();
+  expect(screen.queryByText("审核清单")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
+});

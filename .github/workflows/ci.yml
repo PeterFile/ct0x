@@ -146,7 +146,7 @@ jobs:
             TestNonInteractiveResumesAndCompacts TestNonInteractiveMemberMCP TestNonInteractiveResumeCancellation \
             TestDirectTerminalDriver TestPTYAgentCapabilities/direct=true TestPTYAgentCapabilities/direct=false \
             TestOpenCodeDirectLaunch TestAdapterProxyRevokedWithExecution TestAdapterCapabilityRegistration TestProductionAdapterRejectsInvalidCapabilities \
-            TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
+            TestProductionAdapterPolicyReadBoundary TestAdapterRelayInput TestRestrictedPTYAgent TestRestrictedTerminalDriver \
             TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
             TestNativeExecutionScopePinsMatchingTerminalTree TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement \
