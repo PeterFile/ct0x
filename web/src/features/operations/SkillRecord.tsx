@@ -4,7 +4,7 @@ import type { SkillLocation, SkillSnapshot } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
 import { AlertBanner } from "../../ui/Alert";
 import { useScrollableContent } from "../../ui/useScrollableContent";
-import { Facts, TechnicalFacts } from "../../ui/RecordDisplay";
+import { Facts } from "../../ui/RecordDisplay";
 import "./skill-record.css";
 
 const sources = {
@@ -22,7 +22,6 @@ export function skillSource(skill: SkillSnapshot) {
 }
 
 export const watchLabels = {
-  get watching() { return t("监听中"); },
   get update() { return t("有更新"); },
   get unavailable() { return t("来源不可用"); },
 };
@@ -37,28 +36,27 @@ export function skillLabel(skill: SkillSnapshot) {
   return [skill.name, skillSource(skill), ...skillWarnings(skill)].join(" ");
 }
 
-export function SkillOrigin({ source }: { source: SkillLocation & { commit?: string } }) {
+export function SkillOrigin({ source }: { source: SkillLocation }) {
+  const origin = source.location.replace(/^https:\/\//i, "").replace(/\.git$/, "");
   return <Facts rows={[
-    [source.kind === "git" ? t("Git 仓库") : t("本地目录"), <code>{source.location}</code>],
-    [t("Git 引用"), source.kind === "git" && (source.ref || "HEAD")], [t("子目录"), source.subdir],
-    [t("本次提交"), source.commit && <code>{source.commit}</code>],
+    [source.kind === "git" ? t("Git 仓库") : t("本地目录"), origin],
+    [t("子目录"), source.subdir],
   ]} />;
 }
 
-export function SkillContents({ skill, preview }: { skill: SkillSnapshot; preview?: boolean }) {
+export function SkillContents({ skill, preview, previous }: { skill: SkillSnapshot; preview?: boolean; previous?: SkillSnapshot }) {
+  const added = previous && skill.tools?.filter(tool => !previous.tools?.includes(tool));
   const text = useScrollableContent<HTMLPreElement>(skill.content);
   const body = skill.content !== undefined && <pre ref={text} className="skill-body" aria-label={t("技能正文")}>{skill.content}</pre>;
   return <>
     <Facts rows={[
-      [t("当前提交"), !preview && skill.commit && <code>{skill.commit}</code>],
-      [t("兼容环境"), skill.compatibility], [t("工具"), skill.tools?.join(t("，"))],
+      [t("兼容环境"), skill.compatibility], [t("工具权限"), skill.tools?.join(t("，")) || t("沿用 Agent 已有权限，不会新增授权。")],
       [t("资源"), skill.resources?.join(t("，")) || (preview ? t("无") : undefined)],
     ]} />
-    {preview && body ? <Disclosure label={t("查看技能正文")}>{body}</Disclosure> : body}
-    <TechnicalFacts rows={[
-      [t("版本 ID"), skill.id], ["SHA-256", skill.content_sha256], [t("来源地址"), skill.source_uri],
-      [t("项目 ID"), skill.project_id], [t("频道 ID"), skill.channel_id],
-    ]} />
+    {!!added?.length && <AlertBanner size="sm" variant="warning" title={t("新增工具要求：{0}", added.join(t("，")))}>
+      {t("沿用 Agent 已有权限，不会新增授权。")}
+    </AlertBanner>}
+    {body && <Disclosure label={preview ? t("查看技能正文") : t("查看工作方式")}>{body}</Disclosure>}
   </>;
 }
 
@@ -70,9 +68,11 @@ export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
       <span className="skill-source">{skillSource(skill)}</span>
     </div>
     {skill.description && <p className="skill-description">{skill.description}</p>}
+    {skill.access?.removed ? <p>{t("已移除。恢复后才能使用。")}</p> :
+      skill.access?.disabled && <p>{t("已停用。重新启用后按原范围使用。")}</p>}
     {skill.source_missing ? <AlertBanner size="sm" variant="warning"
       title={hasContent ? t("来源缺失，已保留当前版本") : t("来源缺失")}>
-      {hasContent && t("此版本需按版本 ID 加载。")}
+      {hasContent && t("原有绑定保持不变。请检查来源后再更新。")}
     </AlertBanner> : skill.conflict && <AlertBanner size="sm" variant="warning" title={t("名称冲突")} />}
     <SkillContents skill={skill} />
   </>;

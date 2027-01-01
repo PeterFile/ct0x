@@ -2,7 +2,7 @@ async page => {
   const button = name => page.getByRole("button", { name, exact: true });
   const input = name => page.getByRole("textbox", { name, exact: true });
   const resize = width => page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-  const detail = page.getByRole("region", { name: "技能详情" });
+  let detail;
   const read = path => page.evaluate(async path => {
     const response = await fetch("/api/v1/" + path);
     if (!response.ok) throw Error("无法读取 " + path + " " + response.status);
@@ -31,6 +31,7 @@ async page => {
   }
   async function checkDetail(name, revision, resource) {
     await detail.getByRole("heading", { name, exact: true }).waitFor();
+    await detail.getByText("查看工作方式", { exact: true }).click();
     await detail.getByLabel("技能正文").filter({ hasText: revision }).waitFor();
     await detail.getByText(resource, { exact: true }).waitFor();
   }
@@ -54,6 +55,7 @@ async page => {
     ["项目", "git", "release-notes", 390],
   ]) {
     const projectID = scope === "项目" ? project.id : undefined;
+    detail = page.getByRole(projectID ? "region" : "dialog", { name: "技能详情", exact: true });
     const git = kind === "git";
     const file = name + "-" + width;
     async function checkConfirmation(stage, action) {
@@ -71,8 +73,8 @@ async page => {
     } else {
       if (width === 390) await button("展开侧栏").click();
       await button("工作区设置").click();
-      if (width === 390) await button("服务商").click();
-      await button("技能库").click();
+      if (width === 390) await page.locator(".settings-switch").click();
+      await page.locator('#settings-navigation [data-route="skills"]').click();
     }
 
     const original = originals.find(item => item.name === name);
@@ -81,7 +83,7 @@ async page => {
       await button(name + " " + scope + (git ? " Git 导入" : "本地导入")).click();
       await checkDetail(name, first, originalFile);
     } else {
-      await button("导入技能").click();
+      await button(projectID ? "导入技能" : "添加技能").click();
       await page.getByRole("combobox", { name: "来源类型" }).selectOption(kind);
       if (git) {
         await input("仓库地址").fill(project.root_path);
@@ -118,7 +120,7 @@ async page => {
     await capture(file + "-saved", button("检查更新"));
 
     if (updating) {
-      await button("版本历史").click();
+      await button("恢复").click();
       const history = page.getByRole("article", { name: /^技能版本/ });
       await history.first().getByText("当前版本", { exact: true }).waitFor();
       await history.nth(1).getByRole("button").click();
@@ -134,6 +136,7 @@ async page => {
           current.current_id !== original.id || current.items.length !== 2) throw Error(name + " 回滚未保留原快照和新版历史");
       await capture(file + "-restored", button("检查更新"));
     }
+    if (!projectID) await button("关闭技能详情").click();
     await button(projectID ? (width === 390 ? "返回聊天" : "关闭详情") : "返回工作区").click();
   }
   return "skill-import-e2e passed " + (updating ? "update and rollback" : "import");

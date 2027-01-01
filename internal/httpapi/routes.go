@@ -491,6 +491,12 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/providers/{provider}/configuration", "", http.StatusOK, func(q request, body domain.ConnectionModel, mutation domain.Mutation) (domain.ConnectionModel, error) {
 			return s.ConfigureProviderConnection(q.ctx, string(q.id("provider")), body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-drafts", "", http.StatusCreated, func(q request, body domain.SkillDraftRequest, m domain.Mutation) (domain.SkillDraftJob, error) {
+			if !localPromptRequest(q.r) {
+				return domain.SkillDraftJob{}, domain.Forbidden
+			}
+			return s.DraftSkill(q.ctx, body, m)
+		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports/preview", "", http.StatusOK, func(q request, body domain.SkillPreviewInput, _ domain.Mutation) (domain.SkillImportPreview, error) {
 			return s.PreviewSkills(q.ctx, body)
 		})),

@@ -181,6 +181,7 @@ async page => {
   await focus(text(panel, "记忆"));
   await text(panel, "技能").click();
   await text(panel, "review-field-notes").waitFor();
+  await text(panel, "查看工作方式").click();
   await panel.getByLabel("技能正文").filter({ hasText: "按花期复核记录" }).waitFor();
   await capture("skill-1440", text(panel, "技能"));
   await text(panel, "工作日志").click();

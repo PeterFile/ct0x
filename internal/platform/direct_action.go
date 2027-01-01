@@ -27,6 +27,7 @@ func directInputOrigin(ctx context.Context, in domain.DirectMessageInput) domain
 type directActionKind string
 
 const (
+	planSkill   directActionKind = "plan_skill"
 	planRoutine directActionKind = "plan_routine"
 	createTeam  directActionKind = "create_team"
 	planTeam    directActionKind = "plan_team"
@@ -43,7 +44,7 @@ type directAction struct {
 }
 
 func (a directAction) planning() bool {
-	return a.kind == createTeam || a.kind == planTeam || a.kind == planRoutine
+	return a.kind == createTeam || a.kind == planTeam || a.kind == planRoutine || a.kind == planSkill
 }
 
 const teamPrefix = `(?i)^(?:(?:请你?|麻烦你?|帮我|帮忙|给我|你来|我需要你|替我|现在|直接|自动|按需|为我|马上|立即|please)\s*)*`
@@ -191,6 +192,15 @@ func verifiedDirectProposalTurn(turn domain.DirectTurn, chat, message domain.ID)
 }
 
 func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (directAction, error) {
+	if j.turn.SkillDraftVersion != nil {
+		if !j.turn.SkillDraftVersion.Equal(j.bot.UpdatedAt) || j.chat.ProjectID != "" || j.chat.Handoff ||
+			j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
+			msg.SourceKind != domain.SourceUser || msg.SenderID != domain.LocalUser || msg.ReplyToMessageID != "" ||
+			msg.InheritedAuthor != "" || msg.Sequence != j.turn.ContextThrough {
+			return directAction{}, domain.Forbidden
+		}
+		return directAction{kind: planSkill}, nil
+	}
 	if j.chat.Handoff || j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
 		msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.ReplyToMessageID != "" ||
 		msg.InheritedAuthor != "" || msg.Sequence != j.turn.ContextThrough {
@@ -207,6 +217,9 @@ func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (dir
 }
 
 func (action directAction) instructions() string {
+	if action.kind == planSkill {
+		return " Draft one reusable skill from the user's description. Do not do the work, use tools, access files, request credentials or claim the skill is installed. Reply in the user's language. Return only Markdown. First line: # short-lowercase-name using lowercase ASCII letters, digits and hyphens, at most 64 characters. Next nonempty line: a single sentence describing when to use the skill. Then give clear instructions, checks and actions that need the user's approval. Never grant permissions or bypass existing restrictions."
+	}
 	if action.kind == planRoutine {
 		return routinePrompt(action.routine)
 	}

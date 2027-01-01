@@ -13,7 +13,7 @@ import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswer
 import type {
   AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
-  SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
+  SkillAccessInput, SkillDraftJob, SkillDraftRequest, SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   Bot, BotCreation, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -545,6 +545,20 @@ function checkTaskDependencyReceipt(write: Write, result: unknown) {
 }
 
 function checkSkillReceipt(write: Write, result: unknown) {
+  if (write.method === "PUT" && /^\/api\/v1\/skills\/[^/]+\/access$/.test(write.path)) {
+    const body = write.body as SkillAccessInput | undefined;
+    const skill = result as SkillSnapshot | undefined;
+    const access = skill?.access;
+    if (!body || !skill?.id || skill.project_id || skill.channel_id || !access || access.version !== body.version + 1 ||
+        api + "/skills/" + encodeURIComponent(skill.id) + "/access" !== write.path ||
+        !!access.removed !== (body.action === "remove") ||
+        (body.action === "limit" && JSON.stringify(access.bot_ids) !== JSON.stringify(body.bot_ids)) ||
+        (body.action === "all" && access.bot_ids?.length) ||
+        (body.action === "enable" && access.disabled) || (body.action === "disable" && !access.disabled)) {
+      throw new ApiError(0, { code: "unavailable", message: "技能范围回执不符，请在「写入待确认」核对。" });
+    }
+    return;
+  }
   if (write.method === "PUT" && /^\/api\/v1\/skills\/[^/]+\/local-watch$/.test(write.path)) {
     const body = write.body as SkillLocalWatchInput | undefined;
     const skill = result as SkillSnapshot;
@@ -556,6 +570,13 @@ function checkSkillReceipt(write: Write, result: unknown) {
     return;
   }
   if (write.method !== "POST") return;
+  if (write.path === api + "/skill-drafts") {
+    const job = result as SkillDraftJob;
+    if (!validId(job?.chat_id) || !validId(job.turn_id) || job.bot_id !== (write.body as SkillDraftRequest)?.bot_id) {
+      throw new ApiError(0, { code: "unavailable", message: "技能草稿回执不符，请在「写入待确认」核对。" });
+    }
+    return;
+  }
   if (write.path === api + "/skill-imports") {
     if (!matchesSkillImport(write.body as SkillImportInput, result as SkillImportResult)) {
       throw new ApiError(0, { code: "unavailable", message: "导入的技能与预览不符，请在「写入待确认」核对。" });

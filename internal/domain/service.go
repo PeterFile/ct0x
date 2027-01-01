@@ -268,6 +268,7 @@ type Service interface {
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
 	DecisionReceipts(context.Context, Scope, PageQuery) (Page[Decision], error)
 	AnswerDecision(context.Context, ID, AnswerInput, Mutation) (Decision, error)
+	DraftSkill(context.Context, SkillDraftRequest, Mutation) (SkillDraftJob, error)
 	InstalledSkills(context.Context, string, PageQuery) (Page[SkillSnapshot], error)
 	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(context.Context, Scope, ID) (SkillSnapshot, error)

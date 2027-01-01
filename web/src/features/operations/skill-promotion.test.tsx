@@ -133,7 +133,7 @@ it("直接提交不能越过全局授权，归档再恢复必须重新核对", a
   await waitFor(() => expect(request.mock.calls.filter(([, op]) => op?.method === "POST")).toHaveLength(0));
 });
 
-it("全局无技能时隐藏搜索栏与问答说明并展示导入入口，有技能时可按关键词筛选", async () => {
+it("全局无技能时显示搜索和添加入口，有技能时可按关键词筛选", async () => {
   let empty = true;
   const item: SkillSnapshot = {
     id: "global-1", name: "review", description: "核查技能", source: "user", source_uri: "user/review",
@@ -145,10 +145,10 @@ it("全局无技能时隐藏搜索栏与问答说明并展示导入入口，有�
   const view = render(<OperationsPanel section="skills" revision={0} members={[]} request={read as ApiRequest} />);
   const list = within(screen.getByRole("region", { name: "技能列表" }));
   expect(await list.findByText("暂无技能")).toBeVisible();
-  expect(list.queryByRole("searchbox")).toBeNull();
+  expect(list.getByRole("searchbox")).toBeVisible();
   expect(list.queryByText("在哪里新建草稿")).toBeNull();
   expect(list.queryByRole("button", { name: "新建技能草稿" })).toBeNull();
-  expect(list.getByRole("button", { name: "导入技能" })).toBeVisible();
+  expect(list.getByRole("button", { name: "添加技能" })).toBeVisible();
   empty = false;
   view.rerender(<OperationsPanel section="skills" revision={1} members={[]} request={read as ApiRequest} />);
   const search = await list.findByRole("searchbox", { name: "搜索技能" });
@@ -194,7 +194,7 @@ it("同名技能切换时核实范围，正文为空与未提供分开，切换�
   expect(read).toHaveBeenCalledTimes(5);
 });
 
-it("在技能列表和详情区分归档版本，并显示可用于加载的版本 ID", async () => {
+it("在技能列表和详情区分归档版本，并隐藏版本 ID 和来源路径", async () => {
   const archived = {
     id: "archived-csv", name: "csv-check", description: "CSV checks", source: "project_draft",
     source_uri: "export/project-draft/csv-check/SKILL.md", content_sha256: "content-sha",
@@ -210,12 +210,13 @@ it("在技能列表和详情区分归档版本，并显示可用于加载的版�
   const row = await screen.findByRole("button", { name: "csv-check 项目草稿 来源缺失" });
   expect(row).not.toHaveTextContent("已保留当前版本");
   fireEvent.click(row);
-  expect(await screen.findByText("此版本需按版本 ID 加载。")).toBeVisible();
+  expect(await screen.findByText("原有绑定保持不变。请检查来源后再更新。")).toBeVisible();
   expect(screen.getByText("来源缺失，已保留当前版本")).toBeVisible();
-  expect(screen.getByText(archived.id)).not.toBeVisible();
-  fireEvent.click(screen.getByText("查看技术标识"));
-  expect(screen.getByText(archived.id)).toBeVisible();
-  expect(screen.getByText(archived.content_sha256)).toBeVisible();
+  expect(screen.queryByText(archived.id)).toBeNull();
+  expect(screen.queryByText(archived.source_uri)).toBeNull();
+  expect(screen.queryByText(archived.content_sha256)).toBeNull();
+  expect(screen.getByText(archived.content)).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看工作方式"));
   expect(screen.getByText(archived.content)).toBeVisible();
 });
 
@@ -249,8 +250,7 @@ it("将所选频道草稿的范围和版本 ID 发给全局技能提升入口", 
   fireEvent.click(screen.getByRole("switch", { name: "确认允许在全局技能库复用此正文" }));
   fireEvent.click(screen.getByRole("button", { name: "确认提升" }));
   expect(await screen.findByText("已保存为全局复用技能。")).toBeVisible();
-  const source = await screen.findByText(promoted.source_uri);
-  expect(source).not.toBeVisible();
-  fireEvent.click(screen.getByText("查看技术标识"));
-  expect(source).toBeVisible();
+  expect(await screen.findByText("用户安装")).toBeVisible();
+  expect(screen.queryByText(promoted.source_uri)).toBeNull();
+  expect(screen.queryByText("查看技术标识")).toBeNull();
 });

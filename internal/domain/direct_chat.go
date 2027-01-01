@@ -123,7 +123,8 @@ type DirectActivity struct {
 const DirectQueued RunState = "queued"
 
 type DirectTurn struct {
-	BrowserRead *BrowserRead `json:"-"`
+	SkillDraftVersion *time.Time   `json:"-"`
+	BrowserRead       *BrowserRead `json:"-"`
 	Turn
 	Origin     DirectInputOrigin
 	ChatID     ID
@@ -197,6 +198,7 @@ type DirectChatTransaction interface {
 	ConsumeBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
 	InsertDirectLookup(ID, DirectLookup) error
 	RecordDirectInput(ID, DirectInputOrigin, string) error
+	RecordSkillDraft(ID, time.Time) error
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error
 	LinkDirectTeamGroup(ID, Scope) error

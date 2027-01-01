@@ -73,6 +73,7 @@ it("归档后仍可核对经验和技能原文，停用、分享和提升均不�
   }
   rerender(panel("skills", load as ApiRequest, "channel"));
   fireEvent.click(await screen.findByRole("button", { name: /校对.*项目草稿/ }));
+  fireEvent.click(await screen.findByText("查看工作方式"));
   expect(await screen.findByText(draft.content)).toBeVisible();
   fireEvent.click(screen.getByText("提升为全局技能"));
   const promote = await screen.findByRole("button", { name: "确认提升" });

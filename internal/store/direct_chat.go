@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -71,6 +72,10 @@ CREATE TABLE IF NOT EXISTS direct_turns (
 	updated_at TEXT NOT NULL,
 	FOREIGN KEY(chat_id,input_sequence) REFERENCES direct_messages(chat_id,sequence) ON DELETE CASCADE,
 	FOREIGN KEY(chat_id,reply_message_id) REFERENCES direct_messages(chat_id,id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS direct_skill_drafts (
+	turn_id TEXT PRIMARY KEY REFERENCES direct_turns(id) ON DELETE CASCADE,
+	bot_version TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS direct_browser_reads (
  turn_id TEXT PRIMARY KEY REFERENCES direct_turns(id) ON DELETE CASCADE,
@@ -299,18 +304,23 @@ func (r repository) DirectQueue() ([]domain.ID, error) {
 		ORDER BY t.input_sequence LIMIT 100`)
 }
 
+func (r repository) RecordSkillDraft(turn domain.ID, version time.Time) error {
+	return r.exec(`INSERT INTO direct_skill_drafts(turn_id,bot_version) VALUES(?,?)`, turn, stamp(version))
+}
+
 const directTurnSelect = `SELECT t.id,t.chat_id,m.id,t.input_sequence,COALESCE(c.project_id,''),t.state,t.claim_token,
 	t.session_id,t.generation,t.route_json,t.process_json,t.accepted_at,t.accepted_native_id,t.exited_at,
-	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,''),COALESCE(b.request_json,'null')
+	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,''),COALESCE(b.request_json,'null'),d.bot_version
 	FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
 	JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence
 	LEFT JOIN direct_input_origins o ON o.turn_id=t.id
-	LEFT JOIN direct_browser_reads b ON b.turn_id=t.id`
+	LEFT JOIN direct_browser_reads b ON b.turn_id=t.id
+	LEFT JOIN direct_skill_drafts d ON d.turn_id=t.id`
 
 func scanDirectTurn(row scanner) (t domain.DirectTurn, err error) {
 	err = row.Scan(&t.ID, &t.ChatID, &t.MessageID, &t.ContextThrough, &t.ProjectID, &t.State, &t.ClaimToken, &t.SessionID, &t.Generation,
 		jsonInto(&t.Route), jsonInto(&t.Process), maybeWhen(&t.AcceptedAt), &t.AcceptedNativeID, maybeWhen(&t.ProcessExitedAt),
-		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin, jsonInto(&t.BrowserRead))
+		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin, jsonInto(&t.BrowserRead), maybeWhen(&t.SkillDraftVersion))
 	return
 }
 

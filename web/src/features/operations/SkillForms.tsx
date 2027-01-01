@@ -15,7 +15,7 @@ type Props = { context: PanelContext; write: Write; onSaved: (id: string) => voi
 
 export function SkillEditor({ context, write, onSaved, editor }: Props & { editor: ReturnType<typeof useSkillDraft> }) {
   const { draft, save, clear } = editor;
-  const channel = context.taskChannelName ? "#" + context.taskChannelName : t("频道 {0}", context.scope?.channel_id);
+  const channel = context.taskChannelName ? "#" + context.taskChannelName : t("当前频道");
   const target = [context.projectName, channel].filter(Boolean).join(" ");
   const composing = useRef(false);
   const busy = write.busy || !!draft.pending;

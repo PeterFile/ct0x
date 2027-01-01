@@ -10,7 +10,6 @@
 .skill-search-form input::-webkit-search-cancel-button { display: none; }
 .skill-empty { margin-inline: auto; padding-block: var(--space-6); }
 .skill-subview { gap: var(--space-3); }
-.skill-subview > .ops-return { display: inline-flex; align-items: center; gap: var(--space-1); justify-self: start; }
 .ops[data-section="skills"] .ops-pick button {
   min-height: 40px;
   padding: 7px 9px;
@@ -57,8 +56,8 @@
 .ops[data-section="skills"] pre.skill-body {
   min-height: 40px;
   padding: 12px 14px;
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   overflow: auto;
   overscroll-behavior: contain;
   user-select: text;
@@ -172,3 +171,40 @@
   top: 0;
   z-index: var(--layer-heading);
 }
+.skill-count {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-variant-numeric: tabular-nums;
+}
+.skill-list { padding: 0; margin: 0; list-style: none; }
+.skill-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 68px;
+  padding-block: var(--space-2);
+}
+.skill-row + .skill-row { border-block-start: var(--border-rule); }
+.skill-row .skill-link {
+  flex: 1 1 7rem;
+  justify-content: flex-start;
+  min-width: 0;
+  height: auto;
+  padding: var(--space-2);
+  gap: var(--space-3);
+  text-align: start;
+}
+.skill-link > span { min-width: 0; }
+.skill-link > span:last-child > span { display: grid; min-width: 0; gap: var(--space-1); }
+.skill-link strong, .skill-link small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.skill-link strong { color: var(--color-heading); font-weight: var(--weight-medium); }
+.skill-link small { color: var(--color-secondary); font-size: var(--text-compact); font-weight: var(--weight-normal); }
+.skill-row .skill-notice { font-size: var(--text-compact); padding-inline: 0; }
+.skill-subview { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.skill-subview > div:empty { display: none; }
+.skill-scope { border-block-start: var(--border-rule); padding-block-start: var(--space-3); }

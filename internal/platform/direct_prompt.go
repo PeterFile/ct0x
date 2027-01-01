@@ -449,7 +449,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 		if err != nil {
 			return err
 		}
-		if action.kind == planRoutine {
+		if action.kind == planRoutine || action.kind == planSkill {
 			work, key, err := s.directWork(j.turn.ID, true)
 			if err != nil {
 				return err
@@ -479,6 +479,8 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			role := "dr eggbot"
 			if action.kind == planRoutine {
 				role = "schedule reviewer"
+			} else if action.kind == planSkill {
+				role = "skill author"
 			}
 			p.req.Prompt, err = (directPacket{Role: role, Messages: []domain.Message{msg}}).encode()
 			return err
@@ -520,7 +522,9 @@ func (s *Service) checkDirectWork(r domain.Reader, j directJob, p directPlan) er
 		}
 	} else {
 		directory := j.chat.ID
-		if p.action.kind == planRoutine {
+		if p.action.kind == planSkill {
+			directory = j.turn.ID
+		} else if p.action.kind == planRoutine {
 			directory = j.turn.ID
 			in, err := r.DirectRoutineInput(j.turn.ID)
 			if err != nil || in != p.action.routine || len(j.files) != 0 || j.chat.Branch != nil {
