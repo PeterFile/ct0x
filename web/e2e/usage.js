@@ -33,7 +33,7 @@ async page => {
   await checkRank("channel");
   const shared = page.url();
   if (!new URL(shared).hash.includes("rank=channel")) throw Error("排行维度没有写入链接");
-  const other = await page.context().browser().newPage();
+  const other = await page.context().browser().newPage({ hasTouch: true });
   const requests = [];
   other.on("request", request => {
     const url = new URL(request.url());
@@ -55,6 +55,10 @@ async page => {
     await other.reload();
     await restored.waitFor();
     if (await restored.inputValue() !== "channel") throw Error("刷新后排行维度有误");
+    await other.setViewportSize({ width: 390, height: 844 });
+    await other.getByRole("group", { name: "累计用量" }).getByText("14.57K").tap();
+    await other.getByRole("tooltip").filter({ hasText: "14,566 Token" }).waitFor();
+    await other.screenshot({ path: "token-touch.png" });
     checkReads(2);
   } finally {
     await other.close();
@@ -65,10 +69,11 @@ async page => {
   if (report.items.length !== 5 || report.days.length !== 7 || report.totals.calls !== 4 ||
     report.totals.aggregates !== 1 || report.totals.actual_usd !== 0.023 || report.totals.subscription_usd !== 0.00063 ||
     report.totals.estimated_usd !== 0.00451 || report.totals.unknown_costs !== 2) throw Error("工作区回执金额不一致");
-  for (const text of ["14,566", "6,233", "1,527", "6,460", "346", "$0.023", "$0.00451", "$0.00063", "2 条"]) {
+  for (const text of ["14.57K", "6.23K", "1.53K", "6.46K", "≥ 346", "$0.023", "$0.00451", "$0.00063", "2 条"]) {
     await usage.getByText(text, { exact: true }).first().waitFor();
   }
   const totals = usage.getByRole("group", { name: "累计用量" });
+  if (await totals.getByText("14.57K").getAttribute("aria-description") !== "14,566 Token") throw Error("累计用量没有保留完整精度");
   const costs = totals.locator(".usage-costs");
   for (const [label, amount] of [["实际费用", "$0.023"], ["估算费用", "$0.00451"], ["订阅等价", "$0.00063"], ["费用未知", "2 条"]]) {
     const value = await costs.getByText(label, { exact: true }).evaluate(el => el.nextElementSibling.textContent);
@@ -149,7 +154,7 @@ async page => {
   await option(ranking, /测试/).click();
   const channel = await (await channelRead).json();
   if (channel.totals.calls !== 4 || channel.totals.aggregates !== 0) throw Error("同名频道被错误合并");
-  await usage.getByText("11,043", { exact: true }).first().waitFor();
+  await usage.getByText("11.04K", { exact: true }).first().waitFor();
   await usage.getByLabel("排行维度").selectOption("account");
   const accountRead = read(params => params.get("account_id") === "host:test" && params.get("channel_id") === target.channel_id);
   await option(ranking, /本机配置/).click();
@@ -157,7 +162,7 @@ async page => {
   if (account.totals.actual_usd !== 0.023 || account.items.some(row => row.account_name !== "本机配置")) throw Error("按账号筛选后金额或归属错误");
   await usage.getByLabel("排行维度").selectOption("model");
   await option(ranking, /atlas\/large/).click();
-  await usage.getByText("6,570", { exact: true }).first().waitFor();
+  await usage.getByText("6.57K", { exact: true }).first().waitFor();
   const filteredParams = new URLSearchParams(new URL(page.url()).hash.slice(4));
   if (filteredParams.get("account") !== "host:test" || filteredParams.get("model") !== "atlas/large") {
     throw Error("账号或模型筛选没有写入链接");
@@ -174,7 +179,7 @@ async page => {
   await usage.evaluate(region => { region.scrollTop = 0; });
   await page.screenshot({ path: "usage-mobile-summary.png" });
   await ledger.getByText("小雨 atlas/large").first().click();
-  await ledger.getByText("2,410", { exact: true }).waitFor();
+  await ledger.getByText("2.41K", { exact: true }).waitFor();
   const timestamp = ledger.locator("details[open] time").first();
   await timestamp.evaluate(async node => {
     await Promise.allSettled(node.closest("details").getAnimations({ subtree: true }).map(animation => animation.finished));

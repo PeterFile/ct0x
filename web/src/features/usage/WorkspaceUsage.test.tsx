@@ -45,7 +45,7 @@ const pickTile = (name: string | RegExp) => {
 it("工作区用量以无框摘要带展示实报费用、隐藏缺报项，展开明细可定位原话与查看技术标识", async () => {
   const { jump } = openUsage(async () => ({ ...report, totals: { ...totals, estimated_costs: 0, estimated_usd: 0 } }));
   const summary = within(await screen.findByRole("group", { name: "累计用量" }));
-  expect(summary.getByText("2,000")).toBeVisible();
+  expect(summary.getByText("2K")).toHaveAccessibleDescription("2,000 Token");
   expect(screen.getByText("8 次调用 2 条汇总")).toBeVisible();
   expect(summary.getByText("实际费用").nextElementSibling).toHaveTextContent(/^\$0\.00$/);
   expect(summary.getByText("订阅等价").nextElementSibling).toHaveTextContent(/^\$0\.0011$/);
@@ -213,7 +213,7 @@ it("正数小于显示精度时写上界，费用未知为零时不展示噪音�
   const summary = within(group);
   expect(summary.getByText("实际费用").nextElementSibling).toHaveTextContent("< $0.00000001");
   expect(summary.queryByText("费用未知")).toBeNull();
-  expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
+  expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("≥ 76");
   expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
   fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
   const time = screen.getByRole("region", { name: "用量明细" }).querySelector("time[datetime]")!;
@@ -354,7 +354,7 @@ it("用量明细默认显示前 10 条并提供显示更多，翻页保留旧行
   expect(await screen.findByText("会话压缩")).toBeVisible();
   expect(queries.at(-1)?.get("before")).toBe("page+2?");
   fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
-  expect(screen.getByText("未知")).toBeVisible();
+  expect(screen.getByText("暂不可用")).toBeVisible();
   expect(screen.queryByRole("button", { name: "定位消息" })).toBeNull();
   press("近 30 天");
   expect(await screen.findByText("成员1 local/模型 A+B")).toBeVisible();
@@ -417,10 +417,11 @@ it("下滚时保留生效日期与成员路径且不使用斜杠，点击返回�
   }
 });
 
-it("宽数字按原精度和字段保留并标记 data-long", async () => {
+it("大额 Token 保留精确提示，宽金额按原精度和字段标记 data-long", async () => {
   openUsage(async () => ({ ...report, totals: { ...totals, input: 16537433203783, actual_usd: 30579840644.00306 } }));
   const group = within(await screen.findByRole("group", { name: "累计用量" }));
-  expect(group.getByText("16,537,433,203,783").parentElement).toHaveAttribute("data-long", "true");
+  expect(group.getByText("输入").nextElementSibling).toHaveTextContent("16537.43B");
+  expect(group.getByText("输入").nextElementSibling).toHaveAccessibleDescription("16,537,433,203,783 Token");
   expect(group.getByText("实际费用").parentElement).toHaveAttribute("data-long", "true");
   expect(group.getByText("输出").parentElement).not.toHaveAttribute("data-long");
 });

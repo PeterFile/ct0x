@@ -4,6 +4,45 @@ import { createElement, type ReactNode } from "react";
 
 export type StatusTone = "neutral" | "brand" | "success" | "warning" | "danger";
 
+type TokenCount = number | null | undefined;
+
+const tokenInteger = byLocale(locale => new Intl.NumberFormat(locale));
+const tokenUnits = ["", "K", "M", "B"] as const;
+
+function validTokens(value: TokenCount): value is number {
+  return value != null && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function exactTokens(value: TokenCount): string {
+  return validTokens(value) ? tokenInteger().format(value) : t("暂不可用");
+}
+
+export function formatTokens(value: TokenCount, decimals: 1 | 2 = 2): string {
+  if (!validTokens(value)) return t("暂不可用");
+  if (value < 1_000) return String(value);
+  const precision = 10 ** decimals;
+  const unit = value >= 1e9 ? 3 : value >= 1e6 ? 2 : 1;
+  const scaled = Math.round(value / (1_000 ** unit / precision)) / precision;
+  if (scaled === 1_000 && unit < 3) return "1" + tokenUnits[unit + 1];
+  return scaled + tokenUnits[unit];
+}
+
+export function tokenHint(value: TokenCount | TokenCount[], description?: string) {
+  const counts = Array.isArray(value) ? value : [value];
+  if (!counts.some(count => validTokens(count) && count >= 1_000)) return;
+  const text = description ?? counts.map(exactTokens).join(" / ") + " Token";
+  return { tabIndex: 0, "aria-description": text, "data-tip": text, "data-tip-on-click": "also" };
+}
+
+export function tokenReading(value: TokenCount, lowerBound = false, format: (value: number) => string = formatTokens) {
+  if (!validTokens(value) || lowerBound && !value) return { text: t("暂不可用") };
+  const description = lowerBound ? t("至少 {0} {1}", exactTokens(value), "Token") : undefined;
+  return {
+    text: (lowerBound ? "≥ " : "") + format(value),
+    hint: { ...tokenHint(value, description), "aria-label": description },
+  };
+}
+
 const dateTimeFormatter = byLocale(locale => new Intl.DateTimeFormat(locale, {
   year: "numeric",
   month: "2-digit",

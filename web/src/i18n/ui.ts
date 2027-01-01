@@ -148,6 +148,7 @@ export const t = translator({
   "{0} 项达预警，{1} 项超额": "At warning threshold: {0}. Over limit: {1}.",
   "Token 构成": "Token breakdown",
   "未知": "Unknown",
+  "暂不可用": "Unavailable",
   "超额": "Over limit",
   "预警阈值": "Warning threshold",
   "数值": "Value",

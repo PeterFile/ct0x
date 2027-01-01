@@ -20,10 +20,10 @@ it("单表按口径对照，两列共用指标，每列只读取自身回执", (
   expect(compare).toHaveAttribute("aria-expanded", "true");
   expect(table.getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["指标", "累计", "首次调用"]);
   expect(table.getAllByRole("rowheader").map(cell => cell.textContent)).toEqual(["输入 Token", "缓存读取 Token", "缓存命中率", "输出 Token"]);
-  expect(table.getAllByRole("cell").map(cell => cell.textContent)).toEqual(["12,000", "0", "9,500", "0", "79.2%", "无输入 Token", "230", "23"]);
+  expect(table.getAllByRole("cell").map(cell => cell.textContent)).toEqual(["12K", "0", "9.5K", "0", "79.2%", "无输入 Token", "230", "23"]);
   fireEvent.click(compare);
   expect(table.queryByText("23")).toBeNull();
-  expect(table.getByText("12,000")).toBeVisible();
+  expect(table.getByText("12K")).toHaveAccessibleDescription("12,000 Token");
 });
 
 it("只有首次调用时直接显示，未提供累计用量", () => {
@@ -75,6 +75,7 @@ it("切换语言保留展开的首次调用对照和用量数据", async () => {
     view.rerender(<RunUsage run={run} />);
     expect(screen.getByRole("button", { name: "First call" })).toHaveAttribute("aria-expanded", "true");
     const table = within(screen.getByRole("table", { name: "Usage for this run" }));
+    expect(table.getByText("9.5K")).toHaveAccessibleDescription("9,500 Token");
     expect(table.getByRole("row", { name: "Cache hit rate 79.2% No input tokens" })).toBeVisible();
   } finally {
     await setLocale("zh-CN");

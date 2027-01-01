@@ -424,7 +424,8 @@ it("不从阶段、更新时间或不可信回执推算调用次数、时长和�
   await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const usage = within(trace.getByLabelText("本轮用量"));
-  for (const label of ["模型调用", "费用", "Token", "缓存读取", "本轮耗时"]) expect(usage.getByText(label).nextElementSibling).toHaveTextContent("未知");
+  for (const label of ["Token", "缓存读取"]) expect(usage.getByText(label).nextElementSibling).toHaveTextContent("暂不可用");
+  for (const label of ["模型调用", "费用", "本轮耗时"]) expect(usage.getByText(label).nextElementSibling).toHaveTextContent("未知");
   expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("0");
   expect(usage.getByText("失败").nextElementSibling).not.toHaveAttribute("data-tone");

@@ -84,8 +84,8 @@ export type TraceReplaySource = {
 export type TraceReplayMetrics = {
   elapsed: number;
   costs?: string[];
-  total?: string;
-  read?: string;
+  total?: number;
+  read?: number;
   calls?: string;
   tools?: string;
   errors: number;
@@ -201,8 +201,8 @@ export function projectReplayMetrics(
   const doneTimed = timedRows.reduce((sum, row) => sum + Math.min(row.interval ?? 0, Math.max(0, replayNow - (row.start ?? replayNow))), 0);
   const progress = replaySpan > 0 ? (totalTimed > 0 ? doneTimed / totalTimed : Math.min(1, Math.max(0, activeReplay / replaySpan))) : 0;
 
-  let total: string | undefined;
-  let read: string | undefined;
+  let total: number | undefined;
+  let read: number | undefined;
   let calls: string | undefined;
   let costs: string[] | undefined;
 
@@ -233,8 +233,8 @@ export function projectReplayMetrics(
       }
       prevTime = event.at;
     }
-    if (source.totalTokens !== undefined) total = Math.round(tokenSum).toLocaleString(getLocale());
-    if (source.cacheRead !== undefined) read = Math.round(readSum).toLocaleString(getLocale());
+    if (source.totalTokens !== undefined) total = Math.round(tokenSum);
+    if (source.cacheRead !== undefined) read = Math.round(readSum);
     if (source.calls !== undefined) calls = callCount.toLocaleString(getLocale());
     if (source.costs?.length || source.unknownCosts) {
       const nextCosts: string[] = [];
@@ -247,8 +247,8 @@ export function projectReplayMetrics(
       if (nextCosts.length) costs = nextCosts;
     }
   } else {
-    if (source.totalTokens !== undefined) total = Math.round(source.totalTokens * progress).toLocaleString(getLocale());
-    if (source.cacheRead !== undefined) read = Math.round(source.cacheRead * progress).toLocaleString(getLocale());
+    if (source.totalTokens !== undefined) total = Math.round(source.totalTokens * progress);
+    if (source.cacheRead !== undefined) read = Math.round(source.cacheRead * progress);
     if (source.calls !== undefined) {
       const countNow = activeReplay <= 0 ? 0 : Math.min(source.calls, Math.max(progress > 0 ? 1 : 0, Math.round(source.calls * progress)));
       calls = source.callsLowerBound && countNow > 0 ? "≥ " + countNow.toLocaleString(getLocale()) : countNow.toLocaleString(getLocale());
@@ -418,22 +418,11 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
   const trace = timeline(steps, created, finished);
   const accounting = receipt?.accounting;
-  const usage = accounting?.usage ?? receipt?.usage;
   const truncated = receipt?.tools_cropped || run.active_tools_cropped;
-  const tokens = usage && usage.input_tokens + usage.output_tokens;
-  const write = accounting?.cache_write_tokens;
-  const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
-    usage.cache_read_tokens <= usage.input_tokens && count(tokens);
   const time = count(total) ? duration(total) : t("未知");
-  const separate = valid && count(write) && write <= usage.input_tokens - usage.cache_read_tokens;
   const executed = tools.filter(tool => tool.state !== "pending").length;
   const counts = measurement ? modelMetrics(measurement.stats) : {
     stats: undefined,
-    total: valid ? number().format(tokens) : t("未知"),
-    input: valid ? number().format(usage.input_tokens - usage.cache_read_tokens - (separate ? write : 0)) : t("未知"),
-    output: valid ? number().format(usage.output_tokens) : t("未知"),
-    read: valid ? number().format(usage.cache_read_tokens) : t("未知"),
-    write: separate ? number().format(write) : t("未知"),
     calls: receipt?.first_call_usage ? "≥ 1" : t("未知"),
     tools: truncated ? executed ? "≥ " + number().format(executed) : t("未知") : number().format(executed),
     costs: [costLabel(accounting?.cost)], notes: [],

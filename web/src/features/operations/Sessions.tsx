@@ -1,5 +1,5 @@
 import { t } from "../../i18n/ops";
-import { byLocale, getLocale } from "../../i18n";
+import { byLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { AlertBanner } from "../../ui/Alert";
@@ -9,7 +9,7 @@ import { memberLabels } from "../../memberLabels";
 import { Disclosure } from "../../ui/Accordion";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { exactTokens, formatDateTime, formatShortDateTime, formatTokens, statusTone, tokenHint } from "../../ui/format";
 import { Progress } from "../../ui/Progress";
 import { TokenBudget, TokenDistribution } from "../../ui/TokenBudget";
 import { Data } from "../../ui/ReadState";
@@ -33,10 +33,6 @@ const modes = { get native() { return t("原生压缩"); }, get structured() { r
 const basis = { get sampled() { return t("实测"); }, get estimated() { return t("估算"); } };
 const ratio = byLocale(locale => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }));
 
-function amount(tokens?: number) {
-  return tokens?.toLocaleString(getLocale()) ?? t("未知");
-}
-
 function reading(value?: number) {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
@@ -47,17 +43,18 @@ function WindowMeter({ data, loading, error, retry }: {
   const sample = data?.window;
   const used = reading(sample?.latest_tokens);
   const limit = reading(sample?.window_tokens) || undefined;
+  const peak = reading(sample?.peak_tokens);
   const percentage = used !== undefined && limit !== undefined ? ratio().format(used / limit) : undefined;
   const over = used !== undefined && limit !== undefined && used > limit;
   return <section className="session-window" aria-label={t("上下文占用")} aria-busy={loading}>
     <TokenBudget title={<h4>{t("上下文占用")}</h4>} subtitle={sample && <span data-basis={sample.basis}>{basis[sample.basis] ?? t("依据未知")}</span>}
-      summary={sample ? { value: amount(used), suffix: t("/ {0} Token", amount(limit)), percent: percentage } : null}>
+      summary={sample ? { value: formatTokens(used), suffix: t("/ {0} Token", formatTokens(limit)), tokens: [used, limit], percent: percentage } : null}>
       <Data label={t("会话上下文")} data={data} loading={loading} error={error} retry={retry}>
         {sample ? <>
           {percentage && <Progress role="meter" aria-label={t("上下文占用")} value={used} max={limit} size="lg" tone={over ? "danger" : "default"}
-            showValue={false} valueText={t("{0} / {1} Token，{2}", amount(used), amount(limit), percentage)} />}
-          {over && <span className="session-over">{t("超出窗口 {0} Token", amount(used - limit))}</span>}
-          <div className="session-capacity">{t("本轮峰值 {0}", amount(reading(sample.peak_tokens)))}</div>
+            showValue={false} valueText={t("{0} / {1} Token，{2}", exactTokens(used), exactTokens(limit), percentage)} />}
+          {over && <span className="session-over" {...tokenHint(used - limit)}>{t("超出窗口 {0} Token", formatTokens(used - limit))}</span>}
+          <div className="session-capacity" {...tokenHint(peak)}>{t("本轮峰值 {0}", formatTokens(peak))}</div>
           <div className="session-sample">
             <span>{sample.model || t("模型未知")}</span>
             <TimeHint at={sample.observed_at} short className="session-time" empty={t("时间未检测")} fallbackAsText />
@@ -77,7 +74,7 @@ function SampleTime({ sample, shared }: { sample: SessionWindow; shared?: boolea
 function Measurement({ label, sample }: { label: string; sample?: SessionWindow }) {
   return <div>
     <dt>{t("{0} Token", label)}</dt>
-    <dd>{amount(reading(sample?.latest_tokens))}</dd>
+    <dd {...tokenHint(sample?.latest_tokens)}>{formatTokens(sample?.latest_tokens)}</dd>
     {sample && <dd><SampleTime sample={sample} /></dd>}
   </div>;
 }
@@ -155,7 +152,7 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
   const parts = verified ? tokenParts(data.totals, data.totals.unknown_cache_writes) : [];
   return <section className="session-usage" aria-label={t("累计消耗")} hidden={!ready}>
     <TokenBudget title={<h4>{t("本代累计消耗")}</h4>} subtitle={verified && t("含运行与压缩用量")}
-      summary={verified ? { value: count(tokens), suffix: t("Token") } : null}>
+      summary={verified ? { value: formatTokens(tokens), suffix: t("Token"), tokens: [tokens] } : null}>
       {verified && <TokenDistribution parts={parts} total={tokens} />}
     </TokenBudget>
     {loading ? <p role="status" className="session-note">{t("正在读取本代用量…")}</p> :
@@ -166,7 +163,7 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
     {verified && <>
       <Disclosure label={<>{t("用量构成与费用")}<CostLimits totals={data.totals} /></>}>
         <UsageSummary totals={data.totals} showTotal={false}
-          breakdown={<TokenDistribution parts={parts} total={tokens} formatValue={count} rows />} />
+          breakdown={<TokenDistribution parts={parts} total={tokens} rows />} />
       </Disclosure>
     </>}
     {data && total > 0 && <Disclosure variant="plain" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}

@@ -13,7 +13,7 @@ import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
-import { timestamp } from "../../ui/format";
+import { exactTokens, formatTokens, timestamp, tokenHint } from "../../ui/format";
 import { usePage, useRead, type useWrite } from "../operations/shared";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { scopes } from "../usage/BudgetEditors";
@@ -134,7 +134,10 @@ export function InspectionSummary({ run, bot }: { run: Inspection; bot: string }
     {run.error && <p role="alert">{run.error}</p>}
     <p className="suggestion-line suggestion-cost">
       <span>{run.provider_id}</span><span>{run.model}</span><span><Charge run={run} /></span>
-      {run.usage && <span>{t("输入 {0}、输出 {1} Token", run.usage.input_tokens, run.usage.output_tokens)}</span>}
+      {run.usage && <span {...tokenHint([run.usage.input_tokens, run.usage.output_tokens],
+        t("输入 {0}、输出 {1} Token", exactTokens(run.usage.input_tokens), exactTokens(run.usage.output_tokens)))}>
+        {t("输入 {0}、输出 {1} Token", formatTokens(run.usage.input_tokens), formatTokens(run.usage.output_tokens))}
+      </span>}
     </p>
   </article>;
 }

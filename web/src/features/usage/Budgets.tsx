@@ -5,7 +5,7 @@ import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
-import { formatDateTime } from "../../ui/format";
+import { exactTokens, formatDateTime, formatTokens, tokenHint } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
@@ -161,7 +161,10 @@ function BudgetList({ report, onEdit, readOnly }: {
         <div>
           <strong>{rateName(row)}</strong>
           <p>{t("每百万 Token 输入 {0}，输出 {1}", money(row.input_usd_per_million), money(row.output_usd_per_million))}</p>
-          <p>{t("每轮预计输入 {0}、输出 {1} Token", row.input_tokens, row.output_tokens)}</p>
+          <p {...tokenHint([row.input_tokens, row.output_tokens],
+            t("每轮预计输入 {0}、输出 {1} Token", exactTokens(row.input_tokens), exactTokens(row.output_tokens)))}>
+            {t("每轮预计输入 {0}、输出 {1} Token", formatTokens(row.input_tokens), formatTokens(row.output_tokens))}
+          </p>
         </div>
         {!readOnly && <div className="button-row">
           <Button type="button" variant="secondary" size="xs" aria-label={t("编辑价格 {0}", rateName(row))} {...action({ kind: "rate", initial: row })}>{t("编辑")}</Button>

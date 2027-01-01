@@ -1,6 +1,6 @@
 import { t } from "../../i18n/ops";
 import { byLocale } from "../../i18n";
-import { useId, useState, type Ref } from "react";
+import { useId, useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
@@ -8,14 +8,14 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { DataTable, type DataTableColumn } from "../../ui/DataTable";
+import { formatTokens, tokenHint } from "../../ui/format";
 import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
 
 const percent = byLocale(locale => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }));
-const counts = byLocale(locale => new Intl.NumberFormat(locale));
 
 function value(count: number) {
-  return Number.isSafeInteger(count) && count >= 0 ? counts().format(count) : t("未知");
+  return <span {...tokenHint(count)}>{formatTokens(count)}</span>;
 }
 
 function rate({ input_tokens: input, cache_read_tokens: read }: Usage) {
@@ -24,7 +24,7 @@ function rate({ input_tokens: input, cache_read_tokens: read }: Usage) {
   return Number.isSafeInteger(read) && read >= 0 && read <= input ? percent().format(read / input) : t("未知");
 }
 
-type Metric = [Parameters<typeof t>[0], (usage: Usage) => string];
+type Metric = [Parameters<typeof t>[0], (usage: Usage) => ReactNode];
 
 const metrics: Metric[] = [
   ["输入 Token", usage => value(usage.input_tokens)],

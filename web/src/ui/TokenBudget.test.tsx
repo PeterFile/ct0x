@@ -58,7 +58,7 @@ it("使用量摘要只呈现已知的构成和比率，零总数与未知项没�
   </TokenBudget>);
   expect(screen.getByText("90%")).toBeVisible();
   expect(screen.getByText("10%")).toBeVisible();
-  expect(screen.getByText("缓存写入").nextElementSibling).toHaveTextContent(/^未知$/);
+  expect(screen.getByText("缓存写入").nextElementSibling).toHaveTextContent(/^暂不可用$/);
   expect(screen.queryByRole("slider")).toBeNull();
   expect(screen.queryByRole("tab")).toBeNull();
   rerender(<TokenBudget title="累计消耗" summary={{ value: "0", suffix: "Token" }}>
@@ -66,6 +66,15 @@ it("使用量摘要只呈现已知的构成和比率，零总数与未知项没�
   </TokenBudget>);
   expect(screen.getByText("输入").nextElementSibling).toHaveTextContent(/^0$/);
   expect(screen.queryByText(/%|NaN|Infinity/)).toBeNull();
+});
+
+it("未拆分缓存写入只展示下限，未知时不画出零占比", () => {
+  render(<TokenDistribution parts={[
+    { name: "已知写入", value: 1_250, lowerBound: true }, { name: "未拆分", value: 0, lowerBound: true },
+  ]} total={2_000} rows />);
+  expect(screen.getByText("≥ 1.25K")).toHaveAccessibleDescription("至少 1,250 Token");
+  expect(screen.getByText("未拆分").nextElementSibling).toHaveTextContent(/^暂不可用$/);
+  expect(screen.queryByText(/%/)).toBeNull();
 });
 
 it("渲染总配额、分段总条、预测文案、条目列表，并按 80% 阈值统计达预警与超额数", () => {
@@ -82,7 +91,7 @@ it("渲染总配额、分段总条、预测文案、条目列表，并按 80% �
 
   expect(screen.getByText("Token 配额")).toBeInTheDocument();
   expect(screen.getByText("本月 · 第 19 / 30 天")).toBeInTheDocument();
-  expect(screen.getByText("37.8M")).toBeInTheDocument();
+  expect(screen.getByText("37.8M").parentElement).toHaveAccessibleDescription("37,800,000 / 50,000,000 Token");
   expect(screen.getByText("/ 50M tokens")).toBeInTheDocument();
   expect(screen.getByText("已用 76%")).toBeInTheDocument();
 
@@ -303,7 +312,7 @@ it("安全处理零上限、空分组与不同量级紧凑格式化，不产生 
   expect(rows[0]).toHaveAttribute("data-status", "normal");
   expect(within(rows[0]).getByText("500 / 0")).toBeInTheDocument();
   expect(within(rows[0]).getByText("0%")).toBeInTheDocument();
-  expect(within(rows[1]).getByText("2.5K / 4K")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("2.5K / 4K")).toHaveAccessibleDescription("2,500 / 4,000 Token");
   expect(within(rows[2]).getByText("1.5B / 2B")).toBeInTheDocument();
   expect(container.querySelectorAll(".ui-token-budget-segment")).toHaveLength(0);
 
