@@ -2,7 +2,7 @@ import { t } from "../i18n/ui";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronRight, MoreHorizontal } from "kubai-icons-react/line";
 import { fastSpring as spring, useReduce } from "./useReduce";
 import { useOnePress } from "./useOnePress";
 
@@ -29,7 +29,7 @@ const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--s
 function Separator({ kind }: { kind: "chevron" | "slash" }) {
   return (
     <span aria-hidden className="flex shrink-0 items-center text-fg-subtle/70">
-      {kind === "chevron" ? <ChevronRight size={16} strokeWidth={1.5} /> : <span className="px-0.5 text-[14px] leading-5">/</span>}
+      {kind === "chevron" ? <ChevronRight size={16} strokeWidth={1.5} trigger="none" /> : <span className="px-0.5 text-[14px] leading-5">/</span>}
     </span>
   );
 }
@@ -213,7 +213,7 @@ function FoldMenu({
         }}
         className={`grid h-7 w-8 place-items-center rounded-full text-fg-muted transition-colors hover:bg-fg/[0.06] hover:text-fg ${open ? "bg-fg/[0.06] text-fg" : ""} ${focusRing}`}
       >
-        <Ellipsis size={16} strokeWidth={1.5} />
+        <MoreHorizontal size={16} strokeWidth={1.5} trigger="none" />
       </motion.button>
       {dialog ? createPortal(menu, dialog) : menu}
     </div>

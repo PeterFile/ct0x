@@ -1,6 +1,6 @@
 import { t } from "../i18n/ui";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Pencil, Search, Trash2 } from "lucide-react";
+import { Pencil, Search, Trash } from "kubai-icons-react/line";
 import { Badge } from "./Badge";
 import { Button } from "./Button";
 import { Input } from "./Input";
@@ -66,7 +66,7 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
     <div className="flex flex-wrap items-center gap-2">
       <Input className="ui-memory-list-search flex-[1_1_12rem]" role="searchbox" ref={input} variant="filled" clearable
         autoComplete="off" spellCheck={false} aria-label={search.label ?? t("搜索记忆")} placeholder={search.label ?? t("搜索记忆")}
-        leadingIcon={<Search size={16} strokeWidth={1.5} />} value={search.value} onValueChange={search.onChange}
+        leadingIcon={<Search size={16} strokeWidth={1.5} trigger="none" />} value={search.value} onValueChange={search.onChange}
         disabled={active} onKeyDown={event => {
           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !search.value) return;
           event.preventDefault();
@@ -106,11 +106,11 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
                 {edit && <Button variant="icon" aria-label={t("编辑记忆")} disabled={active} onClick={event => {
                   trigger.current = event.currentTarget;
                   setDraft({ id: item.id, text: item.text });
-                }}><Pencil size={15} strokeWidth={1.5} /></Button>}
+                }}><Pencil size={15} strokeWidth={1.5} trigger="none" /></Button>}
                 {onRemove && <Button variant="icon" aria-label={t("删除记忆")} disabled={active} onClick={() => {
                   input.current?.focus();
                   onRemove(item.id);
-                }}><Trash2 size={15} strokeWidth={1.5} /></Button>}
+                }}><Trash size={15} strokeWidth={1.5} trigger="none" /></Button>}
               </div>}
             </div>
             {item.actions}
@@ -119,7 +119,7 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
       })}
     </div>
     {undo && <div className="ui-memory-list-undo">
-      <Trash2 size={16} aria-hidden /><p role="status">{undo.message}</p>
+      <Trash size={16} trigger="none" aria-hidden /><p role="status">{undo.message}</p>
       <Button variant="secondary" size="sm" disabled={active} onClick={() => {
         input.current?.focus();
         undo.onClick();

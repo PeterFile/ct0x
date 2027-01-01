@@ -118,7 +118,7 @@ it("顶栏子区入口只显示图标，不渲染状态标记或计数角标", (
     const el = button("子区");
     expect(el).toHaveTextContent(/^$/);
     expect(el.children).toHaveLength(1);
-    expect(el.querySelector(".lucide-message-square-text")).toBeInTheDocument();
+    expect(el.querySelector(".kubai-icon-message-square-text")).toBeInTheDocument();
     expect(el.querySelector(".status-mark")).toBeNull();
     expect(el.querySelector(".subarea-count")).toBeNull();
     expect(el.querySelector(".notification-count")).toBeNull();
@@ -585,8 +585,8 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   };
   const running = { ...task, status: "running" as const };
   const bar = render(<SubareaBar task={running} context={context} channelName="编辑" onDetails={onDetails} />);
-  expect(button("详情").querySelector(".lucide-list-checks")).toBeInTheDocument();
-  expect(button("切换为右侧分栏").querySelector(".lucide-panel-right")).toBeInTheDocument();
+  expect(button("详情").querySelector(".kubai-icon-list-checks")).toBeInTheDocument();
+  expect(button("切换为右侧分栏").querySelector(".kubai-icon-panel-right")).toBeInTheDocument();
   expect(screen.getByText(running.title)).toBeVisible();
   const barStatus = screen.getByRole("img", { name: "进行中" });
   expect(barStatus).toHaveAccessibleDescription("负责人 小林");
@@ -616,7 +616,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   fireEvent.click(more);
   expect(more).toHaveAttribute("aria-expanded", "true");
   const menu = within(screen.getByRole("menu", { name: "子区操作" }));
-  expect(menu.getByRole("menuitem", { name: "请求暂停" }).querySelector(".lucide-pause")).toBeInTheDocument();
+  expect(menu.getByRole("menuitem", { name: "请求暂停" }).querySelector(".kubai-icon-pause")).toBeInTheDocument();
   fireEvent.click(menu.getByRole("menuitem", { name: "查看任务详情" }));
   expect(onDetails).toHaveBeenCalledWith(running.id);
   expect(screen.queryByRole("menu", { name: "子区操作" })).toBeNull();
@@ -639,7 +639,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   header.rerender(<SubareaSplitHeader task={{ ...running, status: "blocked", pause_state: "paused" }}
     context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   fireEvent.click(more);
-  expect(screen.getByRole("menuitem", { name: "继续工作" }).querySelector(".lucide-play")).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "继续工作" }).querySelector(".kubai-icon-play")).toBeInTheDocument();
   fireEvent.click(within(screen.getByRole("menu", { name: "子区操作" })).getByRole("menuitem", { name: "继续工作" }));
   await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
   expect(writes[1]).toEqual({ url: path + "/tasks/a/resume", body: {} });
@@ -655,12 +655,12 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   expect(toggle).toHaveTextContent(/^$/);
   expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect(toggle).toHaveAttribute("data-tip", "分栏");
-  expect(toggle.querySelector(".lucide-panel-right")).toBeInTheDocument();
+  expect(toggle.querySelector(".kubai-icon-panel-right")).toBeInTheDocument();
   const create = dialog.getByRole("button", { name: "创建" });
   expect(create).toHaveClass("icon-button", "subarea-create-trigger");
   expect(create).toHaveTextContent(/^$/);
   expect(create).toHaveAttribute("data-tip", "创建");
-  expect(create.querySelector(".lucide-plus")).toBeInTheDocument();
+  expect(create.querySelector(".kubai-icon-plus")).toBeInTheDocument();
   fireEvent.click(toggle);
   expect(onViewChange).toHaveBeenLastCalledWith("split");
   trigger.rerender(<Subareas context={{ ...context, view: "split" }} onBrowse={vi.fn()} />);
@@ -668,7 +668,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   expect(splitToggle).toHaveTextContent(/^$/);
   expect(splitToggle).toHaveAttribute("aria-pressed", "true");
   expect(splitToggle).toHaveAttribute("data-tip", "整页");
-  expect(splitToggle.querySelector(".lucide-maximize-2")).toBeInTheDocument();
+  expect(splitToggle.querySelector(".kubai-icon-maximize")).toBeInTheDocument();
 });
 
 it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消息负责人回退，且点击整行打开子区", () => {
