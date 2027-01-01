@@ -38,7 +38,7 @@ func usageRoute(s domain.Service) Route {
 		}
 		for field, target := range map[string]*time.Time{"from": &filter.From, "to": &filter.To} {
 			if q.query.Has(field) {
-				value, err := time.ParseInLocation(time.DateOnly, q.query.Get(field), filter.Location)
+				value, err := time.Parse(time.DateOnly, q.query.Get(field))
 				if err != nil || value.IsZero() {
 					return nil, domain.Invalid
 				}

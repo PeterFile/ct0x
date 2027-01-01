@@ -100,7 +100,7 @@ func (l *Ledger) count(r domain.UsageRow, groups receiptGroups) {
 }
 
 func (l *Ledger) sum() {
-	first, last := l.query.From, l.query.To
+	first, last := l.period.FirstDay, l.period.LastDay
 	if l.query.Summary != "" && first.IsZero() && last.IsZero() && len(l.days) > 0 {
 		var start, end string
 		for date := range l.days {

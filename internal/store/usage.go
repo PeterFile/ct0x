@@ -5,6 +5,7 @@ import (
 	"unicode"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/usage"
 )
 
 const usageSources = `
@@ -158,13 +159,14 @@ func (r repository) UsageSummarySources(q domain.UsageQuery) (domain.UsageSummar
 		JOIN projects p ON p.id=t.project_id
 		WHERE t.status='completed' AND p.workspace_id=?`
 	query, args := optionalFilter(query, "t.assignee_member_id", q.MemberID, []any{defaultWorkspaceID})
-	if !q.From.IsZero() {
+	period := usage.CalendarPeriod(q)
+	if !period.Start.IsZero() {
 		query += " AND t.completed_at>=?"
-		args = append(args, stamp(q.From))
+		args = append(args, stamp(period.Start))
 	}
-	if !q.To.IsZero() {
+	if !period.End.IsZero() {
 		query += " AND t.completed_at<?"
-		args = append(args, stamp(q.To.AddDate(0, 0, 1)))
+		args = append(args, stamp(period.End))
 	}
 	completions, err := readList(r, func(row scanner) (task domain.UsageCompletion, err error) {
 		err = row.Scan(&task.MemberID, &task.TurnID)

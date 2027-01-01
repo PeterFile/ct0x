@@ -269,3 +269,42 @@ func TestUsageSummaryCompletedTasks(t *testing.T) {
 	check("&account_id=host:test", 1)
 	check("&account_id=another-account", 0)
 }
+
+func TestUsageSummaryTaskAndTokensShareMidnightBoundary(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	expectCompletion(t, f, owner.identity.AttemptID)
+	db, err := f.openFixtureWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE tasks SET completed_at='2026-09-07T02:30:00.000000000Z' WHERE id=?", f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := `[
+        {"time":"2026-09-06T03:59:59.999999999Z","input":1},
+        {"time":"2026-09-06T04:00:00Z","input":2},
+        {"time":"2026-09-07T02:30:00Z","input":4},
+        {"time":"2026-09-07T03:00:00Z","input":8}
+    ]`
+	if _, err := db.Exec(`UPDATE turns SET receipt_json=json_set(receipt_json,'$.usage_calls',json(?)) WHERE id=?`, calls, owner.identity.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		date      string
+		input     int64
+		completed int
+	}{
+		{"2026-09-05", 1, 0}, {"2026-09-06", 6, 1}, {"2026-09-07", 8, 0},
+	} {
+		path := "/api/v1/me/usage?summary=model&timezone=America%2FSantiago&from=" + tc.date + "&to=" + tc.date
+		got := libraryResponse[domain.UsageSummaryReport](t, f.request("GET", path, "", "", ""), http.StatusOK)
+		if got.Totals.CompletedTasks == nil || *got.Totals.CompletedTasks != tc.completed || got.Totals.Input != tc.input ||
+			len(got.Days) != 1 || got.Days[0].Date != tc.date || got.Days[0].Input != tc.input {
+			t.Errorf("%s 日期范围与完成任务不符 %+v", tc.date, got)
+		}
+	}
+}

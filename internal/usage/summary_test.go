@@ -171,3 +171,48 @@ func TestSummaryAllDatesFillsGaps(t *testing.T) {
 		t.Fatalf("missing calendar day %+v", report.Days)
 	}
 }
+
+func TestSummaryAtMidnightTransition(t *testing.T) {
+	for _, test := range []struct{ zone, date, start, end string }{
+		{"America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z"},
+		{"America/Havana", "2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"},
+		{"America/Havana", "2024-11-03", "2024-11-03T04:00:00Z", "2024-11-04T05:00:00Z"},
+		{"Asia/Shanghai", "2026-09-06", "2026-09-05T16:00:00Z", "2026-09-06T16:00:00Z"},
+	} {
+		t.Run(test.zone+"/"+test.date, func(t *testing.T) {
+			zone, err := time.LoadLocation(test.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, _ := time.Parse(time.RFC3339, test.start)
+			end, _ := time.Parse(time.RFC3339, test.end)
+			var r domain.UsageReceipt
+			for i, at := range []time.Time{first.Add(-time.Nanosecond), first, end.Add(-30 * time.Minute), end} {
+				r.Calls = append(r.Calls, domain.UsageCall{Time: at, UsageTokens: domain.UsageTokens{Input: 1 << i}})
+			}
+			for _, location := range []*time.Location{zone, time.UTC} {
+				day, err := time.ParseInLocation(time.DateOnly, test.date, location)
+				if err != nil {
+					t.Fatal(err)
+				}
+				q := domain.UsageQuery{Summary: domain.UsageByModel, From: day, To: day, Location: zone}
+				report := summaryReport(t, q, domain.UsageSummarySources{}, r)
+				if len(report.Days) != 1 || report.Days[0].Date != test.date || report.Days[0].Input != 6 || report.Totals.Input != 6 {
+					t.Errorf("%v returned %+v", day, report.Days)
+				}
+			}
+		})
+	}
+}
+
+func TestSummaryFillsCalendarDaysAroundMidnightGap(t *testing.T) {
+	zone, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC)
+	report := summaryReport(t, domain.UsageQuery{Summary: domain.UsageByModel, Location: zone, From: first, To: first.AddDate(0, 0, 2)}, domain.UsageSummarySources{})
+	if !slices.Equal(report.Days, []domain.UsageDay{{Date: "2026-09-05"}, {Date: "2026-09-06"}, {Date: "2026-09-07"}}) {
+		t.Fatalf("daily axis %+v", report.Days)
+	}
+}

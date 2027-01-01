@@ -15,6 +15,7 @@ import (
 
 type Ledger struct {
 	query   domain.UsageQuery
+	period  Period
 	cursor  domain.UsageRow
 	report  domain.UsageReport
 	days    map[string]*domain.UsageDay
@@ -24,13 +25,14 @@ type Ledger struct {
 }
 
 func NewLedger(q domain.UsageQuery) (*Ledger, error) {
-	if q.To.Before(q.From) && !q.To.IsZero() {
+	period := CalendarPeriod(q)
+	if period.LastDay.Before(period.FirstDay) && !period.LastDay.IsZero() {
 		return nil, domain.Invalid
 	}
 	if q.Location == nil {
 		q.Location = time.Local
 	}
-	l := &Ledger{query: q, days: make(map[string]*domain.UsageDay), shares: make(map[string]map[string]*domain.UsageShare)}
+	l := &Ledger{query: q, period: period, days: make(map[string]*domain.UsageDay), shares: make(map[string]map[string]*domain.UsageShare)}
 	if q.Summary != "" {
 		if q.Before != "" || q.Scope != (domain.Scope{}) || q.TaskID != "" || q.RunID != "" || q.SessionID != "" {
 			return nil, domain.Invalid
@@ -153,7 +155,7 @@ func compareRows(a, b domain.UsageRow) int {
 }
 
 func (l *Ledger) inPeriod(at time.Time) bool {
-	return !at.Before(l.query.From) && (l.query.To.IsZero() || at.Before(l.query.To.AddDate(0, 0, 1)))
+	return !at.Before(l.period.Start) && (l.period.End.IsZero() || at.Before(l.period.End))
 }
 
 func (l *Ledger) add(r domain.UsageRow, groups receiptGroups) {
