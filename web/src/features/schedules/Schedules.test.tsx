@@ -564,23 +564,23 @@ it("失败记录页签仅在存在未处理记录时显示数量徽章，归档�
 });
 
 it("定时工作页签、失败筛选、新建态与选中计划持久化到 URL", async () => {
-  history.replaceState(null, "", "/#aw?page=schedules&tab=failures&state=archived");
+  history.replaceState(null, "", "/#aw?page=automation&tab=failures&state=archived");
   mount(path => path === base ? page([plan]) : page([]));
   await screen.findByText("暂无已归档的失败记录");
   expect(button("已归档")).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(tab("计划"));
-  expect(location.hash).toBe("#aw?page=schedules");
+  expect(location.hash).toBe("#aw?page=automation");
   fireEvent.click(await findButton(plan.title));
-  expect(location.hash).toBe("#aw?page=schedules&schedule=" + plan.id);
+  expect(location.hash).toBe("#aw?page=automation&schedule=" + plan.id);
   click("新建计划");
-  expect(location.hash).toBe("#aw?page=schedules&schedule=new");
+  expect(location.hash).toBe("#aw?page=automation&schedule=new");
   click("返回计划");
-  expect(location.hash).toBe("#aw?page=schedules&schedule=" + plan.id);
+  expect(location.hash).toBe("#aw?page=automation&schedule=" + plan.id);
 });
 
-it("外部跳转只选中一次目标计划，返回设置时按历史恢复筛选和详情", async () => {
-  const archived = "#aw?page=schedules&tab=failures&state=archived";
-  const direct = "#aw?page=schedules&schedule=" + plan.id;
+it("外部跳转只选中一次目标计划，返回自动化时按历史恢复筛选和详情", async () => {
+  const archived = "#aw?page=automation&tab=failures&state=archived";
+  const direct = "#aw?page=automation&schedule=" + plan.id;
   history.replaceState(null, "", "/" + archived);
   const { show, attempts } = mount(path => path === base ? page([plan]) : page([]), undefined, plan.id);
   expect(await findButton(plan.title)).toHaveAttribute("aria-expanded", "true");
@@ -607,7 +607,7 @@ it("外部跳转只选中一次目标计划，返回设置时按历史恢复筛�
 
 it("带私聊进入计划后切换失败记录筛选不丢失原会话，后退时保护未保存的草稿", async () => {
   const direct = "a".repeat(32);
-  history.replaceState(null, "", "/#aw?page=schedules&direct=" + direct);
+  history.replaceState(null, "", "/#aw?page=automation&direct=" + direct);
   mount(path => path === base ? page([plan]) : page([]));
   fireEvent.click(await findButton(plan.title));
   fireEvent.click(tab("失败记录"));
@@ -634,13 +634,13 @@ it("死信中心切换工作区定时工作与频道消息，保留同一个弹�
   await screen.findByText("暂无待处理的死信");
   const node = screen.getByRole("dialog", { name: "死信中心" });
   field("搜索死信", "汇总");
-  click("定时工作");
+  click("自动化");
   await within(node).findByText(plan.title);
   expect(document.querySelectorAll("dialog")).toHaveLength(1);
   click("频道消息");
   expect(screen.getByLabelText("搜索死信")).toHaveValue("汇总");
   expect(screen.getByRole("dialog", { name: "死信中心" })).toBe(node);
-  click("定时工作");
+  click("自动化");
   fireEvent.click(await findButton("查看计划"));
   expect(onPlan).toHaveBeenCalledWith(plan.id);
 });
@@ -699,10 +699,14 @@ it("原执行目标读取失败保留执行历史，重新读取后仅恢复原�
   const details = within(screen.getByRole("region", { name: "计划详情" }));
   await details.findByText("暂无执行记录");
   expect(await details.findByRole("alert")).toHaveTextContent("读取原执行目标失败。名单不可用");
+  expect(button("立即执行")).toBeDisabled();
+  click("立即执行");
+  expect(screen.queryByText(/先暂停原计划/)).toBeNull();
   offline = false;
   fireEvent.click(details.getByRole("button", { name: "重新读取" }));
   await details.findByText("#汇总");
   expect(details.getByText("收件人「白露」")).toBeVisible();
+  await waitFor(() => expect(button("立即执行")).toBeEnabled());
   expect(details.queryByRole("alert")).toBeNull();
   expect(button(plan.title)).toHaveAttribute("aria-expanded", "true");
   expect(attempts).toEqual([]);
@@ -944,4 +948,137 @@ it("绑定 Bot 的频道收件人适用同一间隔，修改只提交消息和�
   expect(attempts.find(item => item.path === base + "/" + plan.id)?.body).toEqual({
     title: plan.title, version: 1, content: "复核本月汇总", rule: { kind: "interval", interval_minutes: 5 },
   });
+});
+
+it("自动化只从列表显示最近结果，找不到原计划时可重读，不自动展开其他计划", async () => {
+  const reads: string[] = [];
+  let item = false;
+  const { attempts } = mount(path => {
+    reads.push(path);
+    return page(item && path === base ? [{ ...plan, last_run_state: "failed" }] : []);
+  }, undefined, "absent");
+  expect(screen.getByRole("heading", { name: "自动化" })).toBeVisible();
+  expect(await screen.findByText("原计划暂不可用。")).toBeVisible();
+  item = true;
+  click("重新读取");
+  const row = await findButton(plan.title);
+  expect(row).toHaveAccessibleDescription(/上次执行失败/);
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(within(row).getByText("上次执行失败")).toBeVisible();
+  expect(reads.some(path => path.endsWith("/runs"))).toBe(false);
+  expect(attempts).toEqual([]);
+});
+
+it.each(["retired", "handoff", "missing", "other"])("原私聊 %s 不可写，仍可查历史，另选目标须重新新建", async direct_chat_id => {
+  const target = { kind: "direct_chat", direct_chat_id, bot_id: "lin", content: "原私聊正文" };
+  const { attempts } = mount(path => {
+    if (path === base) return page([{ ...plan, target, state: "paused" }]);
+    if (path.endsWith("/runs")) return page([{ ...run, direct_chat_id, state: "failed", reason: "历史原因" }]);
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await screen.findByText("历史原因");
+  expect(button("立即执行")).toBeDisabled();
+  expect(button("恢复")).toBeDisabled();
+  click("立即执行");
+  click("恢复");
+  click("重新选择目标");
+  expect(screen.getByLabelText("执行 Bot")).toHaveValue("");
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("");
+  expect(button("创建计划")).toBeDisabled();
+  expect(attempts.filter(item => !item.path.endsWith("/preview"))).toEqual([]);
+});
+
+it.each(["archived", "left", "reassigned", "missing"])("执行目标 %s 阻止立即执行，仍可暂停、停用和查看原消息", async reason => {
+  const target = reason === "reassigned" ?
+    { ...channelPlan.target, kind: "subarea", task_id: area.id, assignment_id: "previous" } : channelPlan.target;
+  const { attempts } = mount(path => {
+    if (path === base) return page([{ ...channelPlan, target }]);
+    if (reason === "missing" && path.endsWith("/channels/c")) return Response.json({ error: { code: "not_found", message: "频道不可用" } }, { status: 404 });
+    if (reason === "archived" && path.endsWith("/channels/c")) return Response.json({ ...channel, archived_at: stamp });
+    if (reason === "left" && path.endsWith("/members")) return page([{ ...reviewer, status: "left" }]);
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await screen.findByText(/先暂停原计划/);
+  expect(button("立即执行")).toBeDisabled();
+  expect(button("暂停")).toBeEnabled();
+  expect(button("停用")).toBeEnabled();
+  click("立即执行");
+  fireEvent.click(screen.getByText("查看计划消息"));
+  expect(screen.getByText("核查总数")).toBeVisible();
+  expect(attempts).toEqual([]);
+});
+
+it("同名同角色的收件人可区分，详情不显示内部标识", async () => {
+  const { attempts } = mount(path => {
+    if (path === base) return page([channelPlan]);
+    if (path.endsWith("/members")) return page([{ ...reviewer, id: "otherInternalId" }, reviewer]);
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await screen.findByText("收件人「白露 协作（第 2 位）」");
+  expect(screen.queryByText(/reviewer|otherInternalId/)).toBeNull();
+  expect(attempts).toEqual([]);
+});
+
+it("自动化刷新确认失权后移除旧计划和历史内容，恢复权限后仍能查看", async () => {
+  let denied = false;
+  const { attempts } = mount(path => {
+    if (denied) return Response.json({ error: { code: "forbidden", message: "计划需要访问权限" } }, { status: 403 });
+    if (path === base) return page([plan]);
+    if (path.endsWith("/runs")) return page([run]);
+    return page([]);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await findButton("查看回复");
+  fireEvent.click(screen.getByText("查看计划消息"));
+  expect(screen.getByText("核对星河项目的每列总数")).toBeVisible();
+  denied = true;
+  fireEvent(window, new Event("focus"));
+  await findButton("重新读取计划");
+  expect(screen.queryByText(plan.title)).toBeNull();
+  expect(screen.queryByRole("button", { name: "新建计划" })).toBeNull();
+  expect(screen.queryByText("核对星河项目的每列总数")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看回复" })).toBeNull();
+  expect(screen.queryByText("暂无定时工作")).toBeNull();
+  denied = false;
+  click("重新读取计划");
+  expect(await findButton("查看回复")).toBeVisible();
+  expect(attempts).toEqual([]);
+});
+
+it("历史查询失权不显示缓存结果，执行状态未知时不宣称正在执行", async () => {
+  let denied = false;
+  const { attempts } = mount(path => {
+    if (path === base) return page([{ ...plan, active_run_id: run.id, last_run_state: "unknown" }]);
+    if (path.endsWith("/runs")) return denied ?
+      Response.json({ error: { code: "forbidden", message: "记录需要访问权限" } }, { status: 403 }) :
+      page([{ ...run, state: "unknown" }]);
+    return page([]);
+  });
+  const row = await findButton(plan.title);
+  expect(row).toHaveTextContent("结果待核对");
+  expect(row).not.toHaveTextContent("执行中");
+  fireEvent.click(row);
+  await findButton("查看私聊");
+  denied = true;
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("记录需要访问权限");
+  expect(screen.queryByRole("button", { name: "查看私聊" })).toBeNull();
+  expect(button("立即执行")).toBeDisabled();
+  expect(attempts).toEqual([]);
+});
+
+it("执行历史先读到进行中，列表随后确认已完成时复查同一记录，不重新执行", async () => {
+  let reads = 0;
+  const { attempts } = mount(path => {
+    if (path === base) return page([{ ...plan, last_run_state: "succeeded" }]);
+    if (path.endsWith("/runs")) return ++reads === 1 ? page([{ ...run, state: "running", message_id: undefined }]) : page([run]);
+    return page([]);
+  });
+  fireEvent.click(await findButton(plan.title));
+  expect(await findButton("查看回复")).toBeVisible();
+  expect(button("立即执行")).toBeEnabled();
+  expect(attempts).toEqual([]);
 });

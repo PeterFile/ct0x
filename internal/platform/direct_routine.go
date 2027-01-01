@@ -206,7 +206,8 @@ func (s *Service) DirectRoutine(ctx context.Context, chat, message domain.ID) (d
 		if err != nil {
 			return p, err
 		}
-		if c.Branch != nil || p.Target != routineTarget(c, p.Target.Content) {
+		if c.Branch != nil || p.Target != routineTarget(c, p.Target.Content) || p.ChatID != c.ID ||
+			p.MessageID != message && (p.NoticeID != message || p.Saved == nil || p.Saved.Target != p.Target) {
 			return domain.DirectRoutine{}, domain.Forbidden
 		}
 		if p.State == "pending" && !now().Before(p.ExpiresAt) {

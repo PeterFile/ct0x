@@ -38,7 +38,6 @@ export const t = translator({
   "搜索历史": "Search history",
   "本频道待决": "Pending decisions in this channel",
   "远程访问": "Remote access",
-  "定时工作": "Schedules",
   "预设模板": "Presets",
   "写入待确认": "Writes pending confirmation",
   "{0} 项可答": "Ready to answer: {0}",

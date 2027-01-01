@@ -1529,7 +1529,7 @@ export function Chat({
                     </span>}
                     {timestamp}
                   </header>}
-                  {direct && !inherited && message.source_kind === "platform" && message.routine_notice ? <RoutineNotice content={message.content} /> :
+                  {direct && !inherited && message.source_kind === "platform" && message.routine_notice ? <RoutineNotice content={message.content} chat={readOnly ? undefined : direct} message={message.id} /> :
                     direct && !inherited && message.source_kind === "platform" && message.has_routine && !readOnly ? null :
                     questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :

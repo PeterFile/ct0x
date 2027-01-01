@@ -120,7 +120,7 @@ function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, on
       <Button type="button" variant="icon" aria-label={t("关闭死信中心")} data-tip={t("关闭")} onClick={onClose}><Icon name="close" size={16} /></Button>
     </header>
     {onPlan && <SegmentedControl compact className="dead-letter-sources" label={t("死信来源")} value={source}
-      items={[{ value: "channel", label: t("频道消息"), disabled: busy }, { value: "schedules", label: t("定时工作"), disabled: busy }]}
+      items={[{ value: "channel", label: t("频道消息"), disabled: busy }, { value: "schedules", label: t("自动化"), disabled: busy }]}
       onChange={setSource} />}
     {schedules ? <ScheduleFailures inline={false} onPlan={id => { onClose(); schedules(id); }} /> : children}
   </DialogSurface>;

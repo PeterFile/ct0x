@@ -5,13 +5,13 @@ async page => {
     'dialog[open], dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible, [aria-modal="true"]:visible',
   );
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
-  const settings = client => by(client, "region", "工作区设置");
+  const automation = client => by(client, "region", "自动化");
   const center = client => by(client, "dialog", "死信中心");
-  const button = (name, root = settings(page)) => by(root, "button", name);
-  const tab = (name, root = settings(page)) => by(root, "tab", name);
-  const field = name => settings(page).getByLabel(name, { exact: true });
-  const select = name => by(settings(page), "combobox", name);
-  const row = name => by(settings(page), "article", name);
+  const button = (name, root = automation(page)) => by(root, "button", name);
+  const tab = (name, root = automation(page)) => by(root, "tab", name);
+  const field = name => automation(page).getByLabel(name, { exact: true });
+  const select = name => by(automation(page), "combobox", name);
+  const row = name => by(automation(page), "article", name);
   const original = "周报初稿";
   const existing = "核对每周报表";
   const fresh = "每月读书清单";
@@ -67,7 +67,7 @@ async page => {
     await select("执行 Bot").selectOption({ label: "林星" });
   };
   const create = async title => {
-    await settings(page).getByText(/预计执行时间/).waitFor();
+    await automation(page).getByText(/预计执行时间/).waitFor();
     const plan = await send(base, button("创建计划"));
     await button("立即执行", row(title)).waitFor();
     if (plan.title !== title || !plan.next_at || plan.state !== "active") throw Error("计划创建回执不符");
@@ -77,7 +77,13 @@ async page => {
     const saved = await send(path + "/runs", button("立即执行", row(title)));
     if (saved.trigger !== "manual") throw Error("手动执行回执错误");
     const link = title === memory ? "管理记忆" : "查看回复";
-    await row(title).getByRole("button", { name: link, exact: true }).nth(count - 1).waitFor();
+    try {
+      await row(title).getByRole("button", { name: link, exact: true }).nth(count - 1).waitFor();
+    } catch (error) {
+      await page.screenshot({ path: "missing-result.png", animations: "disabled" });
+      const history = await page.evaluate(async url => (await (await fetch(url)).json()).items.map(run => run.state), path + "/runs");
+      throw Error("未找到计划结果，服务端状态 " + JSON.stringify(history) + " " + error);
+    }
     return saved;
   };
   const checkReply = async (title, path, run, text) => {
@@ -110,11 +116,12 @@ async page => {
   await button("关闭详情", panel).click();
   await button("会话", tree).click();
   await button("私聊 周报讨论", page).click();
-  await button("工作区设置", page).click();
-  await button("定时工作").click();
+  await button("自动化", page).click();
+  await by(automation(page), "heading", "自动化").waitFor();
+  if (new URLSearchParams(new URL(page.url()).hash.slice(4)).get("page") !== "automation") throw Error("未使用工作区自动化地址");
   await row(unavailable).filter({ hasText: "已自动暂停" }).waitFor();
   await tab("失败记录").click();
-  const failuresPanel = by(settings(page), "region", "失败记录");
+  const failuresPanel = by(automation(page), "region", "失败记录");
   await by(failuresPanel, "article", unavailable).getByText(/记忆版本|文档冲突/).waitFor();
   if (await openDialogs(page).count()) throw Error("失败记录不应打开弹窗");
   if (!await tab("失败记录").evaluate(node => node === document.activeElement && node.getAttribute("aria-selected") === "true")) {
@@ -135,11 +142,11 @@ async page => {
     await field("周一").uncheck();
     await field("周" + "日一二三四五六"[weekday]).check();
   }
-  await settings(page).getByText(/预计执行时间/).waitFor();
+  await automation(page).getByText(/预计执行时间/).waitFor();
   for (const width of [1440, 1200, 900, 390, 1440]) await capture(page, "weekly", button("创建计划"), width);
-  const triggers = settings(page).getByText("事件触发器", { exact: true });
+  const triggers = automation(page).getByText("事件触发器", { exact: true });
   await triggers.click();
-  const preview = by(settings(page), "region", "事件触发器");
+  const preview = by(automation(page), "region", "事件触发器");
   await preview.getByText(/尚未接入/).waitFor();
   const unavailableServices = preview.getByText(/X Chat.*暂不支持.*团队 Bot.*Slack.*求助/);
   await unavailableServices.waitFor();
@@ -191,9 +198,9 @@ async page => {
   await field("每月几日").fill("31");
   await field("每月几日").blur();
   await field("时区").fill("Asia/Shanghai");
-  await settings(page).getByText(/预计执行时间/).waitFor();
+  await automation(page).getByText(/预计执行时间/).waitFor();
   if (!await button("创建计划").isDisabled()) throw Error("未取得记忆整理授权");
-  const consent = settings(page).getByRole("switch", { name: /授权.*林星.*完全重复/ });
+  const consent = automation(page).getByRole("switch", { name: /授权.*林星.*完全重复/ });
   await capture(page, "monthly", consent, 900);
   await select("重复方式").selectOption("once");
   await field("执行时间").fill("2045-11-10T09:00");
@@ -225,24 +232,24 @@ async page => {
     await button("汇总", project).tap();
     await touch.setViewportSize({ width: 390, height: 844 });
     await button("死信中心", by(touch, "navigation", "频道工具")).tap();
-    await button("定时工作", center(touch)).tap();
+    await button("自动化", center(touch)).tap();
     await by(center(touch), "article", unavailable).waitFor();
     await button("频道消息", center(touch)).tap();
     await center(touch).getByLabel("搜索死信", { exact: true }).waitFor();
-    await button("定时工作", center(touch)).tap();
+    await button("自动化", center(touch)).tap();
     if (await openDialogs(touch).count() !== 1 || !await touch.locator("dialog.dead-letters[open]").isVisible()) throw Error("切换死信来源时叠加了弹窗");
     await capture(touch, "touch-failure", button("归档", center(touch)), 390);
     await button("归档", center(touch)).tap();
     await center(touch).getByText("暂无待处理的失败记录").waitFor();
     await button("已归档", center(touch)).tap();
     await button("查看计划", center(touch)).tap();
-    await by(settings(touch), "article", unavailable).getByText("已自动暂停", { exact: true }).waitFor();
-    await button(existing, settings(touch)).tap();
-    await capture(touch, "touch-history", button("查看回复", settings(touch)), 390);
-    await button("新建计划", settings(touch)).tap();
-    await capture(touch, "touch-create", settings(touch).getByLabel("计划名称", { exact: true }), 390);
-    await button("返回计划", settings(touch)).tap();
-    await button("新建计划", settings(touch)).waitFor();
+    await by(automation(touch), "article", unavailable).getByText("已自动暂停", { exact: true }).waitFor();
+    await button(existing, automation(touch)).tap();
+    await capture(touch, "touch-history", button("查看回复", automation(touch)), 390);
+    await button("新建计划", automation(touch)).tap();
+    await capture(touch, "touch-create", automation(touch).getByLabel("计划名称", { exact: true }), 390);
+    await button("返回计划", automation(touch)).tap();
+    await button("新建计划", automation(touch)).waitFor();
   } finally {
     await touch.close();
   }

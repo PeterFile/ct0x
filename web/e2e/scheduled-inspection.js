@@ -12,11 +12,11 @@ async page => {
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
   const button = (root, name) => by(root, "button", name);
   const suggestions = by(page, "dialog", "主动建议");
-  const settings = client => by(client, "region", "工作区设置");
-  const result = client => by(settings(client), "region", "巡检结果");
-  const row = (client, title) => by(settings(client), "article", title);
-  const field = (client, label) => settings(client).getByLabel(label, { exact: true });
-  const select = (client, name) => by(settings(client), "combobox", name);
+  const automation = client => by(client, "region", "自动化");
+  const result = client => by(automation(client), "region", "巡检结果");
+  const row = (client, title) => by(automation(client), "article", title);
+  const field = (client, label) => automation(client).getByLabel(label, { exact: true });
+  const select = (client, name) => by(automation(client), "combobox", name);
   const focus = async (control, name) => {
     if (!await control.evaluate(node => node === document.activeElement)) throw Error(name + "未获得焦点");
   };
@@ -73,7 +73,7 @@ async page => {
     return grant;
   };
   const create = async (client, title, grant) => {
-    const dialog = settings(client);
+    const dialog = automation(client);
     await dialog.getByText("test", { exact: true }).waitFor();
     await dialog.getByText("inspection-model", { exact: true }).waitFor();
     await dialog.getByText(/工作区月预算.*10.00/).waitFor();
@@ -148,9 +148,8 @@ async page => {
     const draft = by(page, "textbox", "消息");
     await draft.fill("待确认的库存草稿");
     const before = await snapshot();
-    await button(page, "工作区设置").click();
-    await button(settings(page), "定时工作").click();
-    await button(settings(page), "主动建议").press("Enter");
+    await button(page, "自动化").click();
+    await button(automation(page), "主动建议").press("Enter");
     await button(suggestions, "巡检与授权").click();
     const first = await authorize("主动巡检");
     await suggestions.getByText("授权其他 Bot", { exact: true }).click();
@@ -164,20 +163,19 @@ async page => {
     await page.keyboard.press("Escape");
     await result(page).waitFor({ state: "hidden" });
     await focus(firstResult.link, "查看巡检结果");
-    await button(settings(page), "返回工作区").click();
+    await button(automation(page), "返回工作区").click();
     if (await draft.inputValue() !== "待确认的库存草稿") throw Error("安排巡检丢失了频道草稿");
 
     await touch.goto(new URL("/", page.url()).href);
-    await button(touch, "工作区设置").tap();
-    await button(settings(touch), "定时工作").tap();
+    await button(touch, "自动化").tap();
     await row(touch, firstTitle).waitFor();
     await touch.setViewportSize({ width: 390, height: 844 });
-    await button(settings(touch), "新建计划").tap();
+    await button(automation(touch), "新建计划").tap();
     await select(touch, "执行内容").selectOption("inspection");
     await field(touch, "计划名称").fill(secondTitle);
     const selector = select(touch, "巡检授权");
     await selector.locator("option").filter({ hasText: "测试（库存复核员）" }).waitFor({ state: "attached" });
-    if (await selector.inputValue() || !await button(settings(touch), "创建计划").isDisabled()) throw Error("未经选择就使用了已有授权");
+    if (await selector.inputValue() || !await button(automation(touch), "创建计划").isDisabled()) throw Error("未经选择就使用了已有授权");
     await selector.selectOption(second.id);
     const other = await create(touch, secondTitle, second);
     const duplicate = await execute(touch, other, 0);
@@ -198,9 +196,8 @@ async page => {
     await button(result(touch), "返回计划").tap();
     await focus(duplicate.link, "触屏历史入口");
 
-    await button(page, "工作区设置").click();
-    await button(settings(page), "定时工作").click();
-    await button(settings(page), "主动建议").click();
+    await button(page, "自动化").click();
+    await button(automation(page), "主动建议").click();
     await button(suggestions, "巡检与授权").click();
     const author = by(suggestions, "article", "主动巡检");
     await request(page, "DELETE", grants + "/" + first.id, button(author, "撤销授权"));

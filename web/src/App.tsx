@@ -915,7 +915,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     { id: "general", label: t("通用设置") },
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label: t(label) })) : []),
     { id: "remote", label: t("远程访问") },
-    { id: "schedules", label: t("定时工作") },
     { id: "profiles", label: t("预设模板") },
     ...(queued || page === "journal" ? [{ id: "journal" as const, label: t("写入待确认"), reminder: queued ? String(queued) : undefined }] : []),
   ];
@@ -1181,6 +1180,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => leaveBot(() => openInbox())}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
+    <Button variant="link" className="notification-button" data-route="schedules" aria-controls="workspace-page"
+      onClick={() => { setFocusedRun(undefined); setPage("schedules"); }}>
+      <Icon name="schedules" size={15} />{t("自动化")}
+    </Button>
     {checkins.notice}
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={t("{0}，{1} 项", t(journalHint), journalItem.reminder)}

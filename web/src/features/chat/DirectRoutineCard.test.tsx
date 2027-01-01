@@ -22,6 +22,7 @@ const card = (revision = 1) => <DirectRoutineCard chat={chat} message="preview" 
 afterEach(async () => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  history.replaceState(null, "", "/");
   await setLocale("zh-CN", false);
 });
 
@@ -236,3 +237,62 @@ it("核对提交结果时查看目标 Bot 不会再发起写入或解除锁定",
   expect(open.mock.calls).toEqual([[chat.bot_id], [chat.bot_id]]);
   expect(writes).toHaveBeenCalledOnce();
 });
+
+it("原方案与通知都定位确认过的计划，通知读取失败或错配不跳转，不重写", async () => {
+  const reads: [string, string | undefined][] = [];
+  let notice = 0;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    reads.push([path, init.method]);
+    if (path.endsWith("/notice")) {
+      if (++notice === 1) throw Error("连接失败");
+      if (notice === 2) return Response.json({ ...created, notice_id: "other" });
+    }
+    return Response.json(created);
+  });
+  const view = render(card());
+  fireEvent.click(await screen.findByRole("button", { name: "查看计划" }));
+  const locationAfter = location.hash;
+  expect(new URLSearchParams(locationAfter.slice(4)).get("page")).toBe("automation");
+  expect(new URLSearchParams(locationAfter.slice(4)).get("schedule")).toBe(saved.id);
+  expect(new URLSearchParams(locationAfter.slice(4)).get("direct")).toBe(chat.id);
+  view.unmount();
+  history.replaceState(null, "", "/");
+  render(<RoutineNotice content="已创建定时工作「销售日报」" chat={chat} message="notice" />);
+  const button = screen.getByRole("button", { name: "查看计划「销售日报」" });
+  expect(reads).toHaveLength(1);
+  fireEvent.click(button);
+  await screen.findByText("暂时无法读取计划，请重试。");
+  expect(location.hash).toBe("");
+  fireEvent.click(button);
+  await screen.findByText("定时方案与当前私聊不符。");
+  expect(location.hash).toBe("");
+  fireEvent.click(button);
+  await waitFor(() => expect(location.hash).toBe(locationAfter));
+  expect(reads).toEqual([
+    ["/api/v1/direct-chats/market/routines/preview", "GET"],
+    ...Array(3).fill(["/api/v1/direct-chats/market/routines/notice", "GET"]),
+  ]);
+});
+
+it("通知读取期间已离开对话，后到的结果不改变当前位置", async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal("fetch", () => new Promise<Response>(resolve => { finish = resolve; }));
+  const view = render(<RoutineNotice content="已更新定时工作「销售日报」" chat={chat} message="notice" />);
+  fireEvent.click(screen.getByRole("button", { name: "查看计划「销售日报」" }));
+  view.unmount();
+  history.replaceState(null, "", "/#aw?page=skills");
+  finish(Response.json(created));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(location.hash).toBe("#aw?page=skills");
+});
+
+it.each([[403, "你没有查看此计划的权限。"], [404, "找不到原计划，请到「自动化」查看现有计划。"]] as const)(
+  "通知查询返回 %i 时说明原因且不显示内部标识", async (status, description) => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: { code: "unavailable", message: "technical-reference" } }, { status }));
+    render(<RoutineNotice content="已创建定时工作「销售日报」" chat={chat} message="notice" />);
+    fireEvent.click(screen.getByRole("button", { name: "查看计划「销售日报」" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(description);
+    expect(screen.queryByText(/technical-reference/)).toBeNull();
+    expect(location.hash).toBe("");
+  },
+);

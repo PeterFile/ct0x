@@ -4,13 +4,11 @@ async page => {
   const center = client => client.getByRole("dialog", { name: "主动建议", exact: true });
   const finding = client => center(client).getByRole("article", { name: "补齐库存校验" });
   const accept = client => button(finding(client), "采纳并创建任务，指派「主动巡检」开工");
-  const settings = client => client.getByRole("dialog", { name: "工作区设置", exact: true });
-  const entry = client => button(settings(client), "主动建议");
+  const automation = client => client.getByRole("region", { name: "自动化", exact: true });
+  const entry = client => button(automation(client), "主动建议");
   const schedules = async client => {
     const activate = item => client === touch ? item.tap() : item.click();
-    await activate(button(client, "工作区设置"));
-    if (client === touch) await settings(client).locator('[aria-controls="settings-navigation"]').tap();
-    await activate(button(settings(client), "定时工作"));
+    await activate(button(client, "自动化"));
   };
   const read = async path => page.evaluate(async path => {
     const response = await fetch("/api/v1" + path);
@@ -60,7 +58,7 @@ async page => {
     await page.keyboard.press("Escape");
     await center(page).waitFor({ state: "hidden" });
     if (!await entry(page).evaluate(node => node === document.activeElement)) throw Error("关闭主动建议未回到原入口");
-    await button(settings(page), "关闭设置，返回聊天").click();
+    await button(automation(page), "返回工作区").click();
     if (await chat.inputValue() !== "原频道尚未发送的检查清单") throw Error("查看主动建议丢失了频道草稿");
     await schedules(page);
     await entry(page).click();

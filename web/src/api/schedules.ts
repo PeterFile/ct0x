@@ -55,6 +55,7 @@ export type Schedule = ScheduleInput & {
   next_at?: string;
   consecutive_failures: number;
   active_run_id?: string;
+  last_run_state?: ScheduleRun["state"];
 };
 
 export type ScheduleRun = {

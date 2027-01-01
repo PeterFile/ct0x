@@ -123,6 +123,19 @@ async page => {
   await checkNotice(0, "已创建定时工作");
   await button("销售日报", panel).waitFor();
   await capture("saved-1440", notices.first());
+  for (const entry of [button("查看计划「销售日报」", notices.first()), button("查看计划", cards.first())]) {
+    const before = decisions;
+    await entry.click();
+    const automation = role(page, "region", "自动化");
+    await role(automation, "region", "计划详情").waitFor();
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(4));
+    if (params.get("page") !== "automation" || params.get("schedule") !== added.saved.id || params.get("direct") !== first.direct_chat_id) {
+      throw Error("未定位原私聊确认的计划");
+    }
+    await page.goBack();
+    await entry.waitFor();
+    if (decisions !== before || !await panel.isVisible()) throw Error("查看计划产生写入或丢失原私聊侧栏");
+  }
   await send("把销售日报改到北京时间每周一下午三点");
   const edit = cards.nth(1);
   const changed = await preview(edit, "每周一 15:00", "Asia/Shanghai");

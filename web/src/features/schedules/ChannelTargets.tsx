@@ -32,12 +32,26 @@ export const channelTargets = [
 
 const attachment = /\/api\/v1\/(?:direct-chats\/[^/\s]+|projects\/[^/\s]+\/channels\/[^/\s]+)\/attachments\/[^/\s]+\/content/;
 
+export function scheduleRecipients(members: Member[]) {
+  const names = new Map(recipientNames(members));
+  const counts = new Map<string, number>();
+  for (const member of members) {
+    const entry = names.get(member.id);
+    if (!entry?.shared || !entry.recipient.endsWith(" " + member.id)) continue;
+    const label = [entry.name, member.role].filter(Boolean).join(" ");
+    const order = (counts.get(label) ?? 0) + 1;
+    counts.set(label, order);
+    names.set(member.id, { ...entry, recipient: t("{0}（第 {1} 位）", label, order) });
+  }
+  return names;
+}
+
 function openTask(task: Task) {
   return Object.hasOwn(taskStates, task.status) && task.status !== "completed" && task.status !== "stopped" &&
     !task.pause_state && !task.cancelled_at && !task.completed_at && !!task.assignee_member_id;
 }
 
-function sameAssignment(detail: TaskDetails, task: Task, memberId: string) {
+export function sameAssignment(detail: TaskDetails, memberId: string, task: Task = detail) {
   const { assignment, mandate } = detail;
   return openTask(detail) && !detail.handover_pending && !detail.retry_executor_switch &&
     detail.id === task.id && detail.revision === task.revision &&
@@ -83,7 +97,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   const task = tasks?.find(item => item.id === taskId && item.assignee_member_id === memberId);
   const member = members?.find(item => item.id === memberId && (!item.task_id || item.task_id === taskId));
   const detail = useQuery<TaskDetails>(task && path ? path + "/tasks/" + encodeURIComponent(task.id) : "", revision);
-  const currentAssignment = task && detail.data && sameAssignment(detail.data, task, memberId) ? detail.data.assignment?.id : undefined;
+  const currentAssignment = task && detail.data && sameAssignment(detail.data, memberId, task) ? detail.data.assignment?.id : undefined;
   const loading = !projects || (fresh ? !choices.bots : !!project && channelList.revision !== revision) ||
     !!channel && (memberList.revision !== revision || existingTask && taskList.revision !== revision) ||
     !!task && (!("revision" in detail) || detail.revision !== revision);
@@ -120,7 +134,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   const hasAttachment = attachment.test(content);
   const assigned = currentAssignment && (!original && !assignmentId || assignmentId === currentAssignment) ? currentAssignment : undefined;
   const ready = fresh ? !!bot : !!member && !!channel && (!existingTask || !!assigned);
-  const names = recipientNames(members ?? []);
+  const names = scheduleRecipients(members ?? []);
   const recipient = member && names.get(member.id)?.recipient;
   let target: ChannelScheduleTarget | undefined;
   if (project && !loading && !error && ready && content && !hasAttachment) {
@@ -159,7 +173,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
     ...(memberId && !member ? [{ value: memberId, label: t("原成员暂不可用"), disabled: true }] : []),
     ...(members?.map(item => {
       const display = names.get(item.id);
-      return { value: item.id, label: display?.recipient ?? item.id, description: display?.shared ? undefined : item.role };
+      return { value: item.id, label: display?.recipient ?? t("原成员暂不可用"), description: display?.shared ? undefined : item.role };
     }) ?? []),
   ];
 

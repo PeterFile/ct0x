@@ -40,9 +40,9 @@
 .direct-routine dd .chat-bot-link { display: inline-block; color: var(--color-link); font-weight: var(--weight-semibold); }
 .direct-routine small { display: block; }
 .direct-routine-actions { flex-wrap: wrap; }
-.direct-routine-notice { justify-content: center; }
+.direct-routine-notice { justify-content: center; flex-wrap: wrap; }
 .direct-routine-notice svg { flex: none; }
-.direct-routine-notice span { overflow-wrap: anywhere; }
+.direct-routine-notice :is(span, button) { overflow-wrap: anywhere; white-space: normal; }
 .discussion-feed[data-direct] .message[data-system]:has(.direct-routine) > .message-body {
   width: min(100%, 420px);
   max-width: 100%;
@@ -50,6 +50,6 @@
 @media (max-width: 44rem) {
   .direct-routine { padding: 12px; }
   .direct-routine dl { gap: 8px; }
-  .direct-routine-actions button { min-height: 44px; }
+  .direct-routine-actions button, .direct-routine-notice button { min-height: 44px; }
   .direct-routine .chat-bot-link { min-width: 44px; min-height: 44px; }
 }

@@ -55,6 +55,10 @@ export function readView(params = viewParams()) {
 }
 
 export function viewLink(params: URLSearchParams) {
+  if (params.get("page") === "schedules") {
+    params = new URLSearchParams(params);
+    params.set("page", "automation");
+  }
   if (params.get("page") === "profiles") {
     params = new URLSearchParams(params);
     params.set("page", "bots");

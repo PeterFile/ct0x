@@ -103,7 +103,7 @@ afterEach(() => {
 });
 
 it.each(["plans", "failures"])("定时工作 %s 页签从主动建议安排巡检，沿用选定授权且不自动执行", async tab => {
-  history.replaceState(null, "", "/#aw?page=schedules&tab=" + tab);
+  history.replaceState(null, "", "/#aw?page=automation&tab=" + tab);
   const { writes } = mount();
   await screen.findByText(tab === "plans" ? plan.title : "暂无待处理的失败记录");
   click("主动建议");
@@ -111,7 +111,7 @@ it.each(["plans", "failures"])("定时工作 %s 页签从主动建议安排巡�
   await waitFor(() => expect(button("安排巡检")).toBeEnabled());
   click("安排巡检");
   expect(screen.queryByRole("dialog", { name: "主动建议" })).toBeNull();
-  expect(location.hash).toBe("#aw?page=schedules&schedule=new");
+  expect(location.hash).toBe("#aw?page=automation&schedule=new");
   expect(screen.getByLabelText("计划名称")).toHaveFocus();
   expect(screen.getByLabelText("执行内容")).toHaveValue("inspection");
   await waitFor(() => expect(screen.getByLabelText("巡检授权")).toHaveValue(grant.id));

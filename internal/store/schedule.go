@@ -80,19 +80,23 @@ END;
 
 const scheduleExecutor = `COALESCE(NULLIF(s.target_json->>'$.bot_id',''),(SELECT bot_id FROM bot_members WHERE member_id=s.target_json->>'$.member_id'),'')`
 
-const scheduleSelect = `SELECT s.id,s.title,s.rule_json,s.target_json,s.version,s.state,s.next_at,s.last_slot,s.consecutive_failures,s.created_at,s.updated_at,` + scheduleExecutor + `,
-	COALESCE((SELECT id FROM schedule_runs WHERE schedule_id=s.id AND state IN ('running','unknown')),'')
-	FROM schedules s WHERE s.workspace_id=? AND s.owner_id=?`
+const scheduleColumns = `SELECT s.id,s.title,s.rule_json,s.target_json,s.version,s.state,s.next_at,s.last_slot,s.consecutive_failures,s.created_at,s.updated_at,` + scheduleExecutor + `,
+	COALESCE((SELECT id FROM schedule_runs WHERE schedule_id=s.id AND state IN ('running','unknown')),''),`
+
+const scheduleFrom = ` FROM schedules s WHERE s.workspace_id=? AND s.owner_id=?`
+const scheduleSelect = scheduleColumns + `''` + scheduleFrom
+const scheduleListSelect = scheduleColumns + `COALESCE((SELECT state FROM schedule_runs WHERE schedule_id=s.id
+    ORDER BY started_at DESC,id DESC LIMIT 1),'')` + scheduleFrom
 
 func scanSchedule(row scanner) (s domain.Schedule, err error) {
 	err = row.Scan(&s.ID, &s.Title, jsonInto(&s.Rule), jsonInto(&s.Target),
-		&s.Version, &s.State, maybeWhen(&s.NextAt), maybeWhen(&s.LastSlot), &s.ConsecutiveFailures, when(&s.CreatedAt), when(&s.UpdatedAt), &s.ExecutorBotID, &s.ActiveRunID)
+		&s.Version, &s.State, maybeWhen(&s.NextAt), maybeWhen(&s.LastSlot), &s.ConsecutiveFailures, when(&s.CreatedAt), when(&s.UpdatedAt), &s.ExecutorBotID, &s.ActiveRunID, &s.LastRunState)
 	return
 }
 
 func (r repository) Schedules(q domain.PageQuery) (domain.Page[domain.Schedule], error) {
 	return readPage(r, scanSchedule, q, func(s domain.Schedule) []string { return timeKey(s.CreatedAt, s.ID) },
-		scheduleSelect, "s.created_at, s.id", defaultWorkspaceID, domain.LocalUser)
+		scheduleListSelect, "s.created_at, s.id", defaultWorkspaceID, domain.LocalUser)
 }
 
 const botScheduleFilter = ` AND ` + scheduleExecutor + `=? AND (s.state IN ('active','paused','auto_paused')

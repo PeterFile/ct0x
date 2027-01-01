@@ -56,15 +56,16 @@ const (
 type Schedule struct {
 	LastSlot *time.Time `json:"-"`
 	ScheduleInput
-	ID                  ID            `json:"id"`
-	ExecutorBotID       ID            `json:"executor_bot_id,omitempty"`
-	Version             int64         `json:"version"`
-	State               ScheduleState `json:"state"`
-	NextAt              *time.Time    `json:"next_at,omitempty"`
-	ConsecutiveFailures int           `json:"consecutive_failures"`
-	CreatedAt           time.Time     `json:"created_at"`
-	UpdatedAt           time.Time     `json:"updated_at"`
-	ActiveRunID         ID            `json:"active_run_id,omitempty"`
+	ID                  ID               `json:"id"`
+	ExecutorBotID       ID               `json:"executor_bot_id,omitempty"`
+	Version             int64            `json:"version"`
+	State               ScheduleState    `json:"state"`
+	NextAt              *time.Time       `json:"next_at,omitempty"`
+	ConsecutiveFailures int              `json:"consecutive_failures"`
+	CreatedAt           time.Time        `json:"created_at"`
+	UpdatedAt           time.Time        `json:"updated_at"`
+	ActiveRunID         ID               `json:"active_run_id,omitempty"`
+	LastRunState        ScheduleRunState `json:"last_run_state,omitempty"`
 }
 
 type SchedulePreviewInput struct {

@@ -348,7 +348,7 @@ export const t = translator({
   "关闭": "Close",
   "死信来源": "Dead letter source",
   "频道消息": "Channel messages",
-  "定时工作": "Schedules",
+  "自动化": "Automation",
   "收到其他位置的记录，请重新读取。": "Received records from another location. Reload to try again.",
   "有处理结果尚未确认。请先到「写入待确认」核对原请求。": "Some results are still unconfirmed. Check the original request in Writes pending confirmation first.",
   "归档": "Archive",

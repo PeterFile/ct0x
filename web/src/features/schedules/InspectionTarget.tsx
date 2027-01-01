@@ -86,7 +86,7 @@ export function useInspectionTarget(active: boolean, choices: ScheduleChoices, i
   return { dirty, target, fields };
 }
 
-export function usePlannedInspection(target: ScheduleTarget, revision: number) {
+export function usePlannedInspection(target: ScheduleTarget, revision: number, retry: () => void) {
   const { grants, budget, loading, error } = useInspectionAccess(target.kind === "inspection", revision);
   if (target.kind !== "inspection") return { blocked: false };
   const grant = grants?.find(item => item.id === target.grant_id && item.project_id === target.project_id &&
@@ -94,7 +94,7 @@ export function usePlannedInspection(target: ScheduleTarget, revision: number) {
   const blocked = loading || !!error || !budget || !grant || !!grant.unavailable;
   const details = <>
     {grant && <Scope grant={grant} budget={budget} />}
-    {error ? <AlertBanner size="sm" variant="danger" title={error} /> :
+    {error ? <AlertBanner size="sm" variant="danger" title={error} action={{ label: t("重新读取"), onClick: retry }} /> :
       loading && !grant ? <p role="status">{t("正在核对巡检授权…")}</p> :
       !grant ? <AlertBanner size="sm" variant="warning" title={t("原巡检授权已失效。若要继续巡检，请在「主动建议」中确认授权后新建计划。")} /> :
       grant.unavailable && <AlertBanner size="sm" variant="warning" title={grant.unavailable} />}

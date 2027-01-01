@@ -1,7 +1,6 @@
 import { t } from "../../i18n/schedules";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { query, request } from "../../api/client";
-import { useQuery } from "../../api/queries";
 import { failuresPath, type ScheduleFailure } from "../../api/schedules";
 import type { Page } from "../../api/types";
 import { Button } from "../../ui/Button";
@@ -10,7 +9,7 @@ import { formatDateTime } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { Data } from "../../ui/ReadState";
 import { SegmentedControl } from "../../ui/SegmentedControl";
-import { useWrite } from "../operations/shared";
+import { useRead, useWrite } from "../operations/shared";
 import { formatPlanTime, localZone } from "./RuleFields";
 import "./schedules.css";
 
@@ -37,8 +36,9 @@ export function ScheduleFailures({
   const [localRevision, refresh] = useReducer(n => n + 1, 0);
   const revision = externalRevision + localRevision;
   const [cursors, setCursors] = useState<string[]>([]);
-  const page = useQuery<Page<ScheduleFailure>>(query(failuresPath, { state, limit: 25, before: cursors.at(-1) }), revision);
-  const loading = !("revision" in page) || page.revision !== revision;
+  const page = useRead<Page<ScheduleFailure>>({ request, revision },
+    query(failuresPath, { state, limit: 25, before: cursors.at(-1) }), "retain");
+  const loading = page.loading;
   const items = page.data?.items ?? [];
   const wrong = items.some(item => item.run.schedule_id !== item.schedule.id || !!item.archived_at !== (state === "archived"));
   const error = wrong ? t("记录与当前计划或筛选条件不符。") : page.error;
