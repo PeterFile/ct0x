@@ -385,7 +385,7 @@ function captureMessage(policy = {}) {
   const writes: { body: unknown; key: string | null }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("/policy")) return Response.json(policy);
-    if (path.includes("/tasks")) return Response.json({ items: [] });
+    if (path.includes("/tasks") || path.includes("/skills")) return Response.json({ items: [] });
     if (init.method !== "POST") return page({ ...message, sender_id: whale.id });
     const body = JSON.parse(String(init.body));
     writes.push({ body, key: new Headers(init.headers).get("Idempotency-Key") });
@@ -393,6 +393,32 @@ function captureMessage(policy = {}) {
   }));
   return writes;
 }
+
+it("提及后直接输入正文，不重新打开候选，返回草稿仍可连续提及", async () => {
+  const writes = captureMessage();
+  const view = render(chat([whale, member]));
+  await screen.findByText(message.content);
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(field(), { target: { value: "@蓝" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(field()).toHaveValue("@蓝鲸 ");
+  expect(field().selectionStart).toBe(4);
+  fireEvent.change(field(), { target: { value: field().value + "da" } });
+  expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
+  view.unmount();
+  render(chat([whale, member]));
+  await screen.findByText(message.content);
+  expect(field()).toHaveValue("@蓝鲸 da");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
+  fireEvent.change(field(), { target: { value: "@蓝鲸 da @" } });
+  fireEvent.click(screen.getByRole("button", { name: "林青" }));
+  expect(field()).toHaveValue("@蓝鲸 da @林青 ");
+  await readyToSend();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(writes.map(write => write.body)).toEqual([
+    { content: "@蓝鲸 da @林青", recipient_member_ids: [whale.id, member.id] },
+  ]));
+});
 
 it("输入法组词结束再显示候选，补全句中姓名，重复指定不会改变正文或收件人数", async () => {
   const writes = captureMessage();
@@ -2112,8 +2138,11 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(row).not.toHaveAttribute("data-menu-open");
 
   fireEvent.click(within(avatarMenus[0]).getByRole("menuitem", { name: "提及" }));
-  expect(screen.getByRole("button", { name: "移除收件人 林青" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "移除收件人 林青" }));
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  expect(input).toHaveValue("@林青 ");
+  expect(input).toHaveFocus();
+  expect(input.selectionStart).toBe(4);
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
 
   fireEvent.click(name);
   expect(screen.getByRole("menu", { name: "林青" })).toBeVisible();
@@ -2123,6 +2152,8 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(menus).toHaveLength(1);
   expect(menus[0]).toHaveAccessibleName("林青 快捷操作");
   expect(row).not.toHaveAttribute("data-menu-open");
+  fireEvent.click(within(menus[0]).getByRole("menuitem", { name: "提及" }));
+  expect(input).toHaveValue("@林青 ");
 });
 
 it("开关侧栏不重复渲染未变的消息按钮，操作仍使用最新草稿、回调和权限", async () => {
@@ -2635,23 +2666,22 @@ it("## 标题、HTML 实体与 URL 片段不触发任务选择，输入法组词
   expect(screen.queryByRole("button", { name: /核对清单/ })).toBeNull();
 });
 
-it("收件人与任务没有匹配时，回车不写入，一次关闭回到原文字", async () => {
+it("命令没有匹配时不显示关闭按钮，回车不写入，Esc 保留原文", async () => {
   const writes = captureMessage();
   openChat();
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
-  for (const [value, status, close] of [
-    ["保留 @不存在的成员", "没有其他匹配的成员", "关闭成员选择"],
-    ["保留 #不存在的任务", "没有匹配的可引用任务", "关闭任务选择"],
+  for (const [value, status] of [
+    ["保留 @不存在的成员", "没有其他匹配的成员"],
+    ["保留 #不存在的任务", "没有匹配的可引用任务"],
+    ["保留 /不存在的技能", "没有匹配的技能"],
   ]) {
     fireEvent.change(input, { target: { value } });
     const empty = await screen.findByText(status);
-    const button = screen.getByRole("button", { name: "关闭并保留文字" });
-    expect(button).toHaveAccessibleDescription(close);
-    expect(button.parentNode).toBe(empty.parentNode);
+    expect(screen.queryByText("关闭并保留文字")).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(button).toBeVisible();
-    fireEvent.click(button);
+    expect(empty).toBeVisible();
+    fireEvent.keyDown(input, { key: "Escape" });
     expect(input).toHaveFocus();
     expect(input).toHaveValue(value);
     expect(screen.queryByText(status)).toBeNull();
