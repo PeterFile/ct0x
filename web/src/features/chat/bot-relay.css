@@ -1,15 +1,3 @@
-.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) {
-  width: min(100%, 548px);
-  max-width: 100%;
-}
-
-.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) > .chat-markdown {
-  padding-inline: var(--action-space);
-  min-height: 36px;
-  display: grid;
-  align-items: center;
-}
-
 .bot-relay {
   display: grid;
   gap: 12px;
