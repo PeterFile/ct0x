@@ -135,6 +135,8 @@
 }
 .tree-primary-star {
   color: var(--color-warning);
+}
+.tree-primary-star path {
   fill: currentColor;
 }
 .tree-bot-copy .tree-primary-star {

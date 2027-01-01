@@ -2,7 +2,7 @@ import { getLocale } from "../i18n";
 import { t } from "../i18n/ui";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, ChevronFirst, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronFirst, ChevronLeft, ChevronRight } from "kubai-icons-react/line";
 import { fastSpring as spring, useReduce } from "./useReduce";
 import { useOnePress } from "./useOnePress";
 
@@ -47,9 +47,9 @@ function PageButton({ direction, onClick, disabled, label }: PageAction & { dire
   return (
     <button type="button" onClick={onClick} disabled={disabled}
       className={`inline-flex h-8 pointer-coarse:h-11 items-center gap-1 rounded-full bg-raised px-3 text-[13px] font-medium text-fg shadow-ui-hairline enabled:hover:bg-track disabled:opacity-40 ${focusRing}`}>
-      {direction !== "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
+      {direction !== "next" && <Icon aria-hidden size={16} strokeWidth={1.5} trigger="none" />}
       {label ?? t(fallback)}
-      {direction === "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
+      {direction === "next" && <Icon aria-hidden size={16} strokeWidth={1.5} trigger="none" />}
     </button>
   );
 }
@@ -173,7 +173,7 @@ function PageSizeSelect({ value, options, onChange, disabled, reduce, nf }: { va
           {nf.format(value)}
         </span>
         <motion.span aria-hidden initial={false} animate={{ rotate: open ? 180 : 0 }} transition={reduce ? { duration: 0 } : spring} className="flex text-fg-subtle">
-          <ChevronDown size={16} strokeWidth={1.5} />
+          <ChevronDown size={16} strokeWidth={1.5} trigger="none" />
         </motion.span>
       </button>
       <AnimatePresence>
@@ -294,7 +294,7 @@ export function Pagination({
         onClick={() => !off && go(page + dir)}
         className={`grid size-8 shrink-0 place-items-center rounded-full bg-surface text-fg shadow-[var(--shadow-btn-secondary)] relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 dark:bg-raised transition-[scale,opacity] ${off ? "cursor-default opacity-40" : "active:scale-[0.94]"} ${focusRing}`}
       >
-        <Icon size={16} strokeWidth={1.5} />
+        <Icon size={16} strokeWidth={1.5} trigger="none" />
       </button>
     );
   };
