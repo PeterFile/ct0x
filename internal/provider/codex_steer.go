@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"runtime"
 	"strings"
@@ -29,23 +28,12 @@ func probeCodexSteer(c *codexProtocol) bool {
 		failure.Code == -32600 && failure.Message == "Invalid request: missing field `expectedTurnId`"
 }
 
-func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *turnSteering {
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	run := p.codexRuns[id]
-	if p.closed || run == nil || run.retired || cancelRequested(run.interrupt) ||
-		run.claim != sha256.Sum256([]byte(claimToken)) {
-		return nil
-	}
-	return run.steering
-}
-
 func (p *codexDriver) ActiveSteerTarget(sessionID domain.ID, claimToken string) (domain.SteerTarget, bool) {
-	return p.codexSteerRun(sessionID, claimToken).active()
+	return p.steerRun(sessionID, claimToken).active()
 }
 
 func (p *codexDriver) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	return p.codexSteerRun(req.SessionID, req.ClaimToken).submit(ctx, req, false)
+	return p.steerRun(req.SessionID, req.ClaimToken).submit(ctx, req, false)
 }
 
 func (p *codexDriver) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
@@ -57,7 +45,7 @@ func (p *codexDriver) ReconcileSteer(ctx context.Context, req domain.SteerReques
 		if active != req.Target {
 			return domain.SteerReceipt{Outcome: domain.SteerUnknown}
 		}
-		if receipt := p.codexSteerRun(req.SessionID, req.ClaimToken).submit(ctx, req, true); receipt.Outcome == domain.SteerAccepted {
+		if receipt := p.steerRun(req.SessionID, req.ClaimToken).submit(ctx, req, true); receipt.Outcome == domain.SteerAccepted {
 			return receipt
 		}
 	}

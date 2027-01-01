@@ -388,3 +388,48 @@ func TestDirectChatRebootKeepsUnknownUntilExplicitReview(t *testing.T) {
 		})
 	}
 }
+
+type parkedDirectDriver struct {
+	*delayedDirectExit
+}
+
+func (d *parkedDirectDriver) ParkedSession(req domain.RunRequest, r domain.ExecutionReceipt) func() {
+	if req.ClaimToken == "" || req.SingleUse || r.NativeSessionID != "native-"+string(req.SessionID) {
+		return nil
+	}
+	return func() { d.mode.Store(3) }
+}
+
+func TestDirectDeliveryDiscardsOnlyUnconfirmedSession(t *testing.T) {
+	f := newDirectFixture(t, true, func(_ context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+		if req.NativeSessionID != "" {
+			return " "
+		}
+		return "已确认"
+	})
+	driver := &parkedDirectDriver{&delayedDirectExit{directTestDriver: f.executor.(*directTestDriver)}}
+	driver.mode.Store(1)
+	f.executor = driver
+	f = restartDirectFixture(t, f)
+	chat := f.directChat(t, f.documentBot(t, "校对员"), "", "确认执行")
+	f.directSend(t, chat.ID, "第一轮")
+	first := f.directState(t, chat.ID, domain.RunSucceeded)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		turn, err := r.DirectTurn(first.TurnID)
+		if err != nil {
+			return err
+		}
+		if turn.ProcessExitedAt != nil || turn.AcceptedAt == nil || turn.ReplyMessageID == "" || driver.mode.Load() != 1 {
+			t.Fatal("成功停放应保留进程身份和回执，不可记录进程退出")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.directSend(t, chat.ID, "下一轮")
+	next := f.directState(t, chat.ID, domain.RunUnknown)
+	waitFor(t, func() bool { return driver.mode.Load() == 3 })
+	if _, err := f.s.ReconcileDirectChat(f.ctx, chat.ID, domain.DirectReconcileInput{TurnID: next.TurnID}, key("review")); err != nil {
+		t.Fatal("无效回复仍占用暂停进程，无法核对", err)
+	}
+}

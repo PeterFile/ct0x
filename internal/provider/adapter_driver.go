@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -55,10 +53,7 @@ type adapterDriver struct {
 	file               executableFile
 	executableIdentity string
 	production         *productionAdapter
-
-	mu     sync.Mutex
-	active map[domain.ProcessIdentity]*adapterExecution
-	closed bool
+	managedProcesses
 }
 
 func (d *adapterDriver) boundSelection() domain.ProviderSelection {
@@ -131,11 +126,6 @@ func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error
 		s.Account = domain.AccountNotRequired
 	}
 	return s, ctx.Err()
-}
-
-type adapterExecution struct {
-	claim  [32]byte
-	cancel chan struct{}
 }
 
 type adapterResult struct {
@@ -220,7 +210,7 @@ func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (Agent
 	d.Models = models
 	driver := &adapterDriver{
 		AdapterDescriptor: d, production: production,
-		active: make(map[domain.ProcessIdentity]*adapterExecution),
+		managedProcesses: newManagedProcesses(),
 	}
 	if file, err := executableStat(d.Path); err == nil && file.mode&unix.S_IFMT == unix.S_IFREG && file.mode&0111 != 0 {
 		driver.file = file
@@ -247,65 +237,21 @@ func newAdapterDriver(d AdapterDescriptor, production *productionAdapter) (Agent
 }
 
 func (d *adapterDriver) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
+	d.runMu.Lock()
+	run := d.managedRuns[id]
+	d.runMu.Unlock()
 	state, err := inspectProcess(ctx, id)
 	if err == nil && state == domain.ProcessAbsent && d.production != nil {
 		state, err = inspectSandboxMarkers(ctx, d.production.root, id)
 	}
-	if err == nil && state == domain.ProcessAbsent {
-		d.forget(id)
+	if run != nil && err == nil && state == domain.ProcessAbsent {
+		d.forget(id, run)
 	}
 	return state, err
 }
 
 func (d *adapterDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	run := d.active[id]
-	if run == nil {
-		d.mu.Unlock()
-		state, err := d.Inspect(ctx, id)
-		if err != nil || state == domain.ProcessAbsent {
-			return err
-		}
-		return domain.PreconditionFailed
-	}
-	defer d.mu.Unlock()
-	if claimToken == "" || run.claim != sha256.Sum256([]byte(claimToken)) {
-		return domain.PreconditionFailed
-	}
-	if !cancelRequested(run.cancel) {
-		close(run.cancel)
-	}
-	return nil
-}
-
-func (d *adapterDriver) Close() error {
-	d.mu.Lock()
-	d.closed = true
-	for _, run := range d.active {
-		if !cancelRequested(run.cancel) {
-			close(run.cancel)
-		}
-	}
-	d.mu.Unlock()
-	return nil
-}
-
-func (d *adapterDriver) forget(id domain.ProcessIdentity) {
-	d.mu.Lock()
-	delete(d.active, id)
-	d.mu.Unlock()
-}
-
-func cancelRequested(cancel <-chan struct{}) bool {
-	select {
-	case <-cancel:
-		return true
-	default:
-		return false
-	}
+	return d.cancel(ctx, id, claimToken, d.Inspect)
 }
 
 type compactAdapterDriver struct {
@@ -326,6 +272,38 @@ func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event fu
 
 func (d *adapterDriver) runAdapter(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	return d.execute(ctx, req, event, false)
+}
+
+func (d *adapterDriver) permitSandbox(ctx context.Context, id domain.ProcessIdentity, run *processClaim, launch *openCodeLaunch, fence *sandboxFence) error {
+	var unlock func()
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+	check := func() error {
+		d.runMu.Lock()
+		unlock = d.runMu.Unlock
+		switch {
+		case cancelRequested(run.cancel):
+			return errAdapterCancelRequested
+		case d.closed:
+			return domain.Unavailable
+		case d.managedRuns[id] != run:
+			return domain.PreconditionFailed
+		}
+		return ctx.Err()
+	}
+	if fence != nil {
+		return fence.armAndPermit(ctx, check)
+	}
+	if err := launch.arm(ctx, id); err != nil {
+		return err
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	return launch.fence.Permit()
 }
 
 func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
@@ -440,7 +418,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return receipt, err
 		}
 	}
-	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
+	run := newProcessClaim(req.ClaimToken)
 	w, err := startWorkerWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
 		if launch != nil && launch.fence != nil {
@@ -448,23 +426,13 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 				return err
 			}
 		}
-		d.mu.Lock()
-		if d.closed {
-			d.mu.Unlock()
-			return domain.Unavailable
-		}
-		receipt.Process, d.active[id] = id, run
-		d.mu.Unlock()
-		if err := event(domain.ProviderEvent{Process: &id, Selection: selection}); err != nil {
+		if err := d.bindProcess(id, run, selection, event, &receipt); err != nil {
 			return err
-		}
-		if cancelRequested(run.cancel) {
-			return errAdapterCancelRequested
 		}
 		return checkExecutable()
 	}, gate, scanWireFrames)
 	if err != nil {
-		d.forget(receipt.Process)
+		d.forget(receipt.Process, run)
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			receipt.State, receipt.FinishedAt = domain.RunAborted, &now
@@ -476,66 +444,29 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		return receipt, err
 	}
 	released = true
-	if launch != nil && launch.fence != nil {
-		err := launch.arm(ctx, receipt.Process)
-		if err == nil {
-			d.mu.Lock()
-			switch {
-			case cancelRequested(run.cancel):
-				err = errAdapterCancelRequested
-			case d.closed:
-				err = domain.Unavailable
-			default:
-				err = ctx.Err()
-				if err == nil {
-					err = launch.fence.Permit()
-				}
+	if fence != nil || launch != nil && launch.fence != nil {
+		if err := d.permitSandbox(ctx, receipt.Process, run, launch, fence); err != nil {
+			var drained bool
+			if fence != nil {
+				drained = fence.drained()
+				fence.close()
+				receipt.Reason = "适配器沙箱启动身份需要对账"
+			} else {
+				drained = launch.drained()
+				_ = launch.fence.Close()
+				receipt.Reason = "OpenCode 沙箱启动身份需要对账"
 			}
-			d.mu.Unlock()
-		}
-		if err != nil {
-			drained := launch.drained()
-			_ = launch.fence.Close()
 			_, absent, _ := w.finish(nil)
 			if drained && absent {
-				d.forget(receipt.Process)
+				d.forget(receipt.Process, run)
 				cleanup()
 				if errors.Is(err, errAdapterCancelRequested) {
 					now := time.Now().UTC()
-					receipt.State, receipt.FinishedAt = domain.RunAborted, &now
+					receipt.State, receipt.FinishedAt, receipt.Reason = domain.RunAborted, &now, ""
 					return receipt, nil
 				}
 			}
-			receipt.State, receipt.Reason = domain.RunUnknown, "OpenCode 沙箱启动身份需要对账"
-			return receipt, err
-		}
-	} else if fence != nil {
-		err := fence.armAndPermit(ctx, func() error {
-			d.mu.Lock()
-			defer d.mu.Unlock()
-			switch {
-			case cancelRequested(run.cancel):
-				return errAdapterCancelRequested
-			case d.closed:
-				return domain.Unavailable
-			default:
-				return ctx.Err()
-			}
-		})
-		if err != nil {
-			drained := fence.drained()
-			fence.close()
-			_, absent, _ := w.finish(nil)
-			if drained && absent {
-				d.forget(receipt.Process)
-				cleanup()
-				if errors.Is(err, errAdapterCancelRequested) {
-					now := time.Now().UTC()
-					receipt.State, receipt.FinishedAt = domain.RunAborted, &now
-					return receipt, nil
-				}
-			}
-			receipt.State, receipt.Reason = domain.RunUnknown, "适配器沙箱启动身份需要对账"
+			receipt.State = domain.RunUnknown
 			return receipt, err
 		}
 	}
@@ -565,7 +496,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		absent = absent && drained
 	}
 	if absent {
-		d.forget(receipt.Process)
+		d.forget(receipt.Process, run)
 		cleanup()
 	}
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"

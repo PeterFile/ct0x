@@ -60,10 +60,15 @@ func TestDirectInstalledPiLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	browser := os.Getenv("AW_RUN_DIRECT_LATENCY") == "1"
 	var calls atomic.Int32
 	const turns = 3
 	requests := make(chan time.Time, turns)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect || r.URL.IsAbs() {
+			http.Error(w, "proxy disabled", http.StatusForbidden)
+			return
+		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"object":"list","data":[{"id":"test-model","object":"model"}]}`)
@@ -81,16 +86,21 @@ func TestDirectInstalledPiLatency(t *testing.T) {
 		}
 		n := calls.Add(1)
 		if n > turns || strings.Count(string(body.Messages), fmt.Sprintf("direct-input-%d", n)) != 1 ||
-			n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d", n-1)) {
+			n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d。", n-1)) {
 			t.Errorf("model input %d missing, stale or duplicated", n)
 			http.Error(w, "bad input", 400)
 			return
 		}
 		requests <- time.Now()
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"direct-reply-%[1]d"},"finish_reason":null}]}
+		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"direct-reply-%[1]d。"},"finish_reason":null}]}
 
-data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+`, n)
+		if browser {
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Second)
+		}
+		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 
 data: [DONE]
 
@@ -149,10 +159,15 @@ data: [DONE]
 	}
 	f := fixture{ctx: ctx, s: s}
 	chat := f.directChat(t, bot.ID, "", "私聊响应时间")
+	if browser {
+		runChatBrowser(t, s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-latency")
+	}
 	var native string
 	for i := int32(1); i <= turns; i++ {
 		start := time.Now()
-		f.directSend(t, chat.ID, fmt.Sprintf("direct-input-%d", i))
+		if !browser {
+			f.directSend(t, chat.ID, fmt.Sprintf("direct-input-%d", i))
+		}
 		var sample directSample
 		select {
 		case sample = <-timed.samples:
@@ -160,21 +175,32 @@ data: [DONE]
 			t.Fatal(ctx.Err())
 		}
 		r := sample.receipt
-		want := fmt.Sprintf("direct-reply-%d", i)
+		want := fmt.Sprintf("direct-reply-%d。", i)
 		if sample.err != nil || r.State != domain.RunSucceeded || r.BoundaryEnforcement != domain.BoundaryEnforced ||
 			r.Process.PID <= 1 || r.Process != sample.process || r.AcceptedAt == nil || r.FinishedAt == nil ||
-			sample.text != want || r.Text != want || r.NativeSessionID == "" || sample.resume != native || native != "" && r.NativeSessionID != native || calls.Load() != i {
+			sample.text != want || r.Text != want || r.NativeSessionID == "" || sample.resume != native || native != "" && r.NativeSessionID != native {
 			t.Fatalf("turn %d state=%s err=%v reason=%q text=%q first=%q calls=%d resume=%q native=%q", i, r.State, sample.err, r.Reason, r.Text, sample.text, calls.Load(), sample.resume, r.NativeSessionID)
 		}
 		native = r.NativeSessionID
 		request := <-requests
-		f.directState(t, chat.ID, domain.RunSucceeded)
-		h, err := s.DirectHistory(ctx, chat.ID, domain.HistoryQuery{})
-		if err != nil || len(h.Items) != int(i)*2 || h.Items[0].Content != want || h.Items[0].SenderID != bot.ID {
-			t.Fatal("missing persisted reply", err)
+		if browser {
+			start = sample.started
+		} else {
+			f.directState(t, chat.ID, domain.RunSucceeded)
 		}
-		t.Logf("turn=%d pid=%d resumed=%t run=%s bound=%s accepted=%s model=%s first=%s receipt=%s",
-			i, r.Process.PID, sample.resume != "", sample.started.Sub(start), sample.bound.Sub(start),
+		t.Logf("turn=%d pid=%d resumed=%t start_us=%d run=%s bound=%s accepted=%s model=%s first=%s receipt=%s",
+			i, r.Process.PID, sample.resume != "", start.UnixMicro(), sample.started.Sub(start), sample.bound.Sub(start),
 			r.AcceptedAt.Sub(start), request.Sub(start), sample.first.Sub(start), sample.finished.Sub(start))
+	}
+	h, err := s.DirectHistory(ctx, chat.ID, domain.HistoryQuery{})
+	if err != nil || len(h.Items) != turns*2 || calls.Load() != turns {
+		t.Fatalf("history=%d calls=%d err=%v", len(h.Items), calls.Load(), err)
+	}
+	for i := 1; i <= turns; i++ {
+		reply, input := h.Items[(turns-i)*2], h.Items[(turns-i)*2+1]
+		if reply.Content != fmt.Sprintf("direct-reply-%d。", i) || reply.SenderID != bot.ID ||
+			input.Content != fmt.Sprintf("direct-input-%d", i) || input.SenderID != domain.LocalUser {
+			t.Fatalf("missing persisted messages for turn %d", i)
+		}
 	}
 }

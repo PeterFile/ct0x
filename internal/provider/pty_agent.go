@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -96,12 +95,12 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 		data = append(encoded, '\n')
 		return nil
 	}
-	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
+	run := newProcessClaim(req.ClaimToken)
 	selection := d.boundSelection()
 	stream := ptyAgentStream{update: make(chan struct{}, 1)}
 	marker := ""
 	forget := func() {
-		d.forget(receipt.Process)
+		d.forget(receipt.Process, run)
 		if marker != "" {
 			_ = os.Remove(marker)
 		}
@@ -135,21 +134,11 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 			}
 			marker = sandboxProcessMarker(d.production.root, "pty", process)
 		}
-		d.mu.Lock()
-		if d.closed {
-			d.mu.Unlock()
+		err := d.bindProcess(process, run, selection, event, &receipt)
+		if err != nil && receipt.Process.PID == 0 {
 			forget()
-			return domain.Unavailable
 		}
-		receipt.Process, d.active[process] = process, run
-		d.mu.Unlock()
-		if err := event(domain.ProviderEvent{Process: &process, Selection: selection}); err != nil {
-			return err
-		}
-		if cancelRequested(run.cancel) {
-			return errAdapterCancelRequested
-		}
-		return nil
+		return err
 	}
 	process, err := launch.start(ctx)
 	if err != nil {

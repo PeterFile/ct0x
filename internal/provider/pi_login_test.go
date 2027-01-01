@@ -70,7 +70,8 @@ if (echo replace > "$LOGIN_ROOT/settings.json") 2>/dev/null; then exit 19; fi
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("登录锁或只读保护失效 %v %s", err, output)
 	}
-	driver.closePi(req.SessionID, run)
+	bindingDir := run.bindingDir
+	(*sessionWorker[struct{}])(run).dispose()
 	after, err := os.Stat(filepath.Join(source, "auth.json"))
 	if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
 		t.Fatal("登录文件被更改")
@@ -78,8 +79,8 @@ if (echo replace > "$LOGIN_ROOT/settings.json") 2>/dev/null; then exit 19; fi
 	if _, err := os.Lstat(filepath.Join(source, "auth.json.lock")); !os.IsNotExist(err) {
 		t.Fatal("登录锁仍在")
 	}
-	if run.bindingDir != "" {
-		if _, err := os.Lstat(run.bindingDir); !os.IsNotExist(err) {
+	if bindingDir != "" {
+		if _, err := os.Lstat(bindingDir); !os.IsNotExist(err) {
 			t.Fatal("运行结束后仍保留绑定目录")
 		}
 	}

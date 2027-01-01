@@ -2,17 +2,14 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +31,7 @@ func (p *cliBinary) compact(ctx context.Context, req domain.RunRequest, driver c
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
+	req.SingleUse = true
 	receipt, err := p.run(ctx, req, req.BindCompaction, driver, true)
 	return compactionReceipt(req.NativeSessionID, receipt), err
 }
@@ -181,7 +179,7 @@ func identify(pid int) (domain.ProcessIdentity, error) {
 	return domain.ProcessIdentity{PID: pid, PGID: pgid, BootID: boot, StartedAt: start}, err
 }
 
-func (*cliBinary) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
+func (*managedProcesses) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
 	return inspectProcess(ctx, want)
 }
 
@@ -252,81 +250,4 @@ func confirmProcessAbsent(ctx context.Context, id domain.ProcessIdentity) error 
 		return nil
 	}
 	return domain.PreconditionFailed
-}
-
-type managedProcesses struct {
-	runMu       sync.Mutex
-	managedRuns map[domain.ProcessIdentity]*adapterExecution
-	closed      bool
-}
-
-func newManagedProcesses() managedProcesses {
-	return managedProcesses{managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
-}
-
-func (p *managedProcesses) startManaged(ctx context.Context, cmd *exec.Cmd, gate *workerGate, binding *executableBinding, claimToken string, event func(domain.ProviderEvent) error, receipt *domain.ExecutionReceipt) (*wire, *adapterExecution, error) {
-	run := &adapterExecution{claim: sha256.Sum256([]byte(claimToken)), cancel: make(chan struct{})}
-	w, err := startWorkerWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
-		id := *e.Process
-		p.runMu.Lock()
-		if p.closed {
-			p.runMu.Unlock()
-			return domain.Unavailable
-		}
-		receipt.Process = id
-		p.managedRuns[id] = run
-		p.runMu.Unlock()
-		if event != nil {
-			if err := event(domain.ProviderEvent{Process: &id, Selection: binding.selection}); err != nil {
-				return err
-			}
-		}
-		if cancelRequested(run.cancel) {
-			return errAdapterCancelRequested
-		}
-		return nil
-	}), gate, scanWireFrames)
-	if err != nil {
-		p.forget(receipt.Process, run)
-	}
-	return w, run, err
-}
-
-func (p *managedProcesses) forget(id domain.ProcessIdentity, run *adapterExecution) {
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	if p.managedRuns[id] == run {
-		delete(p.managedRuns, id)
-	}
-}
-
-func (p *managedProcesses) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	run := p.managedRuns[id]
-	if run == nil {
-		return confirmProcessAbsent(ctx, id)
-	}
-	if run.claim != sha256.Sum256([]byte(claimToken)) {
-		return domain.PreconditionFailed
-	}
-	if !cancelRequested(run.cancel) {
-		close(run.cancel)
-	}
-	return nil
-}
-
-func (p *managedProcesses) Close() error {
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	p.closed = true
-	for _, run := range p.managedRuns {
-		if !cancelRequested(run.cancel) {
-			close(run.cancel)
-		}
-	}
-	return nil
 }

@@ -48,10 +48,7 @@ func (l *terminalLaunch) bind(pid int, lease domain.TerminalLease) error {
 	if err != nil {
 		return err
 	}
-	l.driver.mu.Lock()
-	closed := l.driver.closed
-	l.driver.mu.Unlock()
-	if closed || l.driver.install() != domain.InstallPresent {
+	if l.driver.isClosed() || l.driver.install() != domain.InstallPresent {
 		return domain.Unavailable
 	}
 	return nil
@@ -61,10 +58,7 @@ func (d *terminalAdapterDriver) OpenTerminal(ctx context.Context, start domain.T
 	if !start.TerminalSize.Valid() || callbacks.Bind == nil || callbacks.Output == nil || callbacks.Disconnected == nil {
 		return nil, domain.Invalid
 	}
-	d.mu.Lock()
-	closed := d.closed
-	d.mu.Unlock()
-	if closed || start.ProviderID != d.ID || d.install() != domain.InstallPresent {
+	if d.isClosed() || start.ProviderID != d.ID || d.install() != domain.InstallPresent {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: "所选人工终端不可用"}
 	}
 	launch := terminalLaunch{driver: d.adapterDriver, request: domain.RunRequest{ProviderID: start.ProviderID},

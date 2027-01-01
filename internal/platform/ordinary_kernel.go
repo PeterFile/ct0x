@@ -10,6 +10,7 @@ import (
 type ordinaryKernelExit struct {
 	process domain.ProcessIdentity
 	absent  bool
+	discard func()
 }
 
 func (s *Service) checkOrdinaryProcess(ctx context.Context, job run, e domain.ProviderEvent) error {

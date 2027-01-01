@@ -109,6 +109,7 @@ type claudeTurnResult struct {
 	adapterResult
 	calls               []domain.UsageCall
 	accounting          *domain.InferenceAccounting
+	initialized         bool
 	promptCacheRejected bool
 	cancelledBySignal   bool
 }
@@ -177,6 +178,7 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 
 func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, error) {
 	var out claudeTurnResult
+	continuation := c.sessionID != ""
 	var calls claudeCallStream
 	var limit claudeLimit
 	var assistantError string
@@ -238,6 +240,14 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 		if json.Unmarshal(raw, &frame) != nil {
 			return out, protocolError
 		}
+		if continuation {
+			if !out.initialized && (frame.Type != "system" || frame.Subtype != "init" || frame.SessionID != c.sessionID) {
+				return out, protocolError
+			}
+			if frame.ParentToolID == "" && frame.SessionID != "" && frame.SessionID != c.sessionID {
+				return out, protocolError
+			}
+		}
 		if frame.SessionID != "" && c.sessionID == "" && c.validSessionID(frame.SessionID) {
 			c.sessionID = frame.SessionID
 		}
@@ -249,6 +259,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			}
 		case "system":
 			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
+				out.initialized = true
 				if c.sessionID != frame.SessionID {
 					limit, assistantError = claudeLimit{}, ""
 				}
@@ -290,6 +301,10 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			}
 		case "result":
 			if !rootFrame {
+				if continuation {
+					return out, protocolError
+				}
+				out.initialized = false
 				limit, assistantError = claudeLimit{}, ""
 			}
 			if c.validSessionID(frame.SessionID) {

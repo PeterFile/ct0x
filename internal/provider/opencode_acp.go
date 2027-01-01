@@ -97,8 +97,84 @@ func openCodeMCPConfig(mcp *acpMCPServer) map[string]any {
 	return map[string]any{"servers": map[string]any{mcp.Name: server}}
 }
 
-func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
-	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
+type openCodeSession struct {
+	id    int
+	model string
+}
+
+func (p *openCodeDriver) prepareOpenCode(turn *sessionTurn[openCodeSession], req domain.RunRequest, configDir, source string) (*exec.Cmd, *acpMCPServer, error) {
+	workDir := req.CWD
+	cmd := openCodeCommand(turn.scope.binary.Path, workDir, "acp")
+	var mcp *acpMCPServer
+	var err error
+	configMCP := req.MCPURL != "" && supported(turn.scope.binary.Version, [3]int{2, 5, 1}) && os.Getenv("OPENCODE_CONFIG") == "" && os.Getenv("OPENCODE_CONFIG_CONTENT") == ""
+	if req.Boundary != nil || configMCP {
+		turn.dir, err = os.MkdirTemp(p.runtimeDir, "opencode-")
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	dir := turn.dir
+	if req.MCPURL != "" {
+		mcp, err = acpLoopbackMCP(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		if configMCP {
+			file := filepath.Join(dir, "members.json")
+			config, err := json.Marshal(map[string]any{"mcp": openCodeMCPConfig(mcp)})
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := os.WriteFile(file, config, 0400); err != nil {
+				return nil, nil, err
+			}
+			cmd.Env = append(cmd.Env, "OPENCODE_CONFIG="+file)
+			mcp = nil
+		}
+	}
+	if req.Boundary != nil {
+		var roRoots []string
+		if cfg := os.Getenv("OPENCODE_CONFIG"); cfg != "" {
+			roRoots = append(roRoots, cfg)
+		}
+		roRoots = append(roRoots,
+			configDir,
+			hostDir("OPENCODE_CONFIG_DIR", ".opencode"),
+		)
+		session, err := adapterSessionDirectory(p.runtimeDir, req.ProviderID, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		data := filepath.Join(dir, "opencode")
+		if err := os.Mkdir(data, 0700); err != nil {
+			return nil, nil, err
+		}
+		if err := linkProfileFiles(source, data, "auth.json"); err != nil {
+			return nil, nil, err
+		}
+		roRoots = append(roRoots, profileReadRoots(source, "auth.json")...)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_DATA_HOME", dir)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_STATE_HOME", session)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_CACHE_HOME", session)
+		cmd.Env = setEnvValue(cmd.Env, "OPENCODE_DB", filepath.Join(session, "opencode.db"))
+		rwRoots := []string{dir, workDir, session}
+		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			PolicyDir:       dir,
+			ExecutableFiles: turn.scope.binding.files,
+			ReadOnlyRoots:   roRoots,
+			WritableRoots:   rwRoots,
+		})
+		if wrapErr != nil {
+			return nil, nil, wrapErr
+		}
+		turn.boundary = res
+	}
+	return cmd, mcp, nil
+}
+
+func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (r domain.ExecutionReceipt, err error) {
+	r.State = domain.RunNotStarted
 	workDir := req.CWD
 	if probe != nil {
 		cmd := openCodeProbeCommand(selection.Path, workDir, "acp")
@@ -112,98 +188,25 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		probe.mcp = err == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && init.version == selection.Version && init.httpMCP
 		return r, err
 	}
-	cmd := openCodeCommand(selection.Path, workDir, "acp")
-	var rtDir string
-	ensureRuntimeDir := func() (string, error) {
-		if rtDir != "" {
-			return rtDir, nil
-		}
-		dir, err := os.MkdirTemp(p.runtimeDir, "opencode-")
-		if err != nil {
-			return "", err
-		}
-		rtDir = dir
-		return rtDir, nil
-	}
-	defer func() {
-		if rtDir != "" {
-			_ = os.RemoveAll(rtDir)
-		}
-	}()
-	var mcp *acpMCPServer
-	if req.MCPURL != "" {
-		var err error
-		mcp, err = acpLoopbackMCP(req)
-		if err != nil {
-			return r, err
-		}
-		if supported(selection.Version, [3]int{2, 5, 1}) && os.Getenv("OPENCODE_CONFIG") == "" && os.Getenv("OPENCODE_CONFIG_CONTENT") == "" {
-			dir, err := ensureRuntimeDir()
-			if err != nil {
-				return r, err
-			}
-			file := filepath.Join(dir, "members.json")
-			config, err := json.Marshal(map[string]any{"mcp": openCodeMCPConfig(mcp)})
-			if err != nil {
-				return r, err
-			}
-			if err := os.WriteFile(file, config, 0400); err != nil {
-				return r, err
-			}
-			cmd.Env = append(cmd.Env, "OPENCODE_CONFIG="+file)
-			mcp = nil
-		}
-	}
-	var gate *workerGate
-	if req.Boundary != nil {
-		dir, err := ensureRuntimeDir()
-		if err != nil {
-			return r, err
-		}
-		var files []executableFile
-		if binding != nil {
-			files = binding.files
-		}
-		var roRoots []string
-		if cfg := os.Getenv("OPENCODE_CONFIG"); cfg != "" {
-			roRoots = append(roRoots, cfg)
-		}
-		roRoots = append(roRoots,
-			filepath.Join(hostDir("XDG_CONFIG_HOME", ".config"), "opencode"),
-			hostDir("OPENCODE_CONFIG_DIR", ".opencode"),
-		)
-		session, err := adapterSessionDirectory(p.runtimeDir, req.ProviderID, req)
-		if err != nil {
-			return r, err
-		}
-		data := filepath.Join(dir, "opencode")
-		if err := os.Mkdir(data, 0700); err != nil {
-			return r, err
-		}
-		source := filepath.Join(hostDir("XDG_DATA_HOME", ".local", "share"), "opencode")
-		if err := linkProfileFiles(source, data, "auth.json"); err != nil {
-			return r, err
-		}
-		roRoots = append(roRoots, profileReadRoots(source, "auth.json")...)
-		cmd.Env = setEnvValue(cmd.Env, "XDG_DATA_HOME", dir)
-		cmd.Env = setEnvValue(cmd.Env, "XDG_STATE_HOME", session)
-		cmd.Env = setEnvValue(cmd.Env, "XDG_CACHE_HOME", session)
-		cmd.Env = setEnvValue(cmd.Env, "OPENCODE_DB", filepath.Join(session, "opencode.db"))
-		rwRoots := []string{dir, workDir, session}
-		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
-			PolicyDir:       dir,
-			ExecutableFiles: files,
-			ReadOnlyRoots:   roRoots,
-			WritableRoots:   rwRoots,
-		})
-		if wrapErr != nil {
-			return r, wrapErr
-		}
-		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
-		gate = res.gate
-	}
-	w, execRun, err := p.startManaged(ctx, cmd, gate, binding, req.ClaimToken, event, &r)
+	configDir := filepath.Join(hostDir("XDG_CONFIG_HOME", ".config"), "opencode")
+	source := filepath.Join(hostDir("XDG_DATA_HOME", ".local", "share"), "opencode")
+	turn, err := p.acquire(ctx, selection, binding, req, event, false,
+		os.Getenv("OPENCODE_CONFIG"), filepath.Join(configDir, "opencode.json"), filepath.Join(configDir, "opencode.jsonc"),
+		filepath.Join(source, "auth.json"), filepath.Join(workDir, "opencode.json"), filepath.Join(workDir, "opencode.jsonc"),
+		filepath.Join(hostDir("OPENCODE_CONFIG_DIR", ".opencode"), "opencode.json"), filepath.Join(hostDir("OPENCODE_CONFIG_DIR", ".opencode"), "opencode.jsonc"))
 	if err != nil {
+		return r, err
+	}
+	defer turn.finish(&r, &err)
+	var cmd *exec.Cmd
+	var mcp *acpMCPServer
+	if !turn.warm {
+		cmd, mcp, err = p.prepareOpenCode(turn, req, configDir, source)
+		if err != nil {
+			return r, err
+		}
+	}
+	if err = turn.open(cmd, scanWireFrames, &r); err != nil {
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			r.State, r.FinishedAt = domain.RunAborted, &now
@@ -214,41 +217,48 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		}
 		return r, err
 	}
-	activity := activitySink{token: req.MCPToken, cwd: workDir, event: func(e domain.ProviderEvent) error {
-		if event == nil {
-			return nil
+	activity := activitySink{token: req.MCPToken, cwd: workDir, event: event}
+	acp := newACPDriver(openCodeACPSpec("", selection.Version), turn.wire, turn.claim.cancel, req, &activity, &r, event)
+	var res adapterResult
+	var turnErr error
+	if turn.warm {
+		if acp.containsSecret(req.NativeSessionID) {
+			return r, domain.Invalid
 		}
-		e.Selection = selection
-		return event(e)
-	}}
-	acp := newACPDriver(openCodeACPSpec("", selection.Version), w, execRun.cancel, req, &activity, &r, event)
-	res, turnErr := acp.run(req, mcp)
-	var onFrame func(json.RawMessage) error
-	if res.accepted {
-		onFrame = acp.trailingFrame
+		acp.id, acp.model, acp.session = turn.state.id, turn.state.model, req.NativeSessionID
+		res, turnErr = acp.prompt(req)
+		acp.questions.close()
+	} else {
+		res, turnErr = acp.run(req, mcp)
 	}
-	exitCode, absent, frameErr := w.finish(onFrame)
-	if absent {
-		p.forget(r.Process, execRun)
-	}
-	if ctx.Err() != nil {
-		r.State, r.Reason = domain.RunUnknown, "OpenCode 执行超时或上下文取消，等待对账"
-		return r, ctx.Err()
-	}
-	if activity.err != nil {
-		r.State, r.Reason = domain.RunUnknown, "OpenCode 活动回执失败，需对账"
-		return r, activity.err
-	}
-	if !absent || res.state == "" || exitCode != res.exitCode {
-		r.State, r.Reason = domain.RunUnknown, "OpenCode 未返回可核验的终态，需对账"
-		if turnErr != nil {
-			return r, turnErr
+	keep := r.NativeSessionID != "" && r.NativeSessionID == acp.session && acp.text.Len() > 0 && turn.parkStream(res, &activity, turnErr)
+	if keep {
+		turn.state = openCodeSession{id: acp.id, model: acp.model}
+	} else {
+		var trailing func(json.RawMessage) error
+		if res.accepted {
+			trailing = acp.trailingFrame
 		}
-		return r, protocolError
-	}
-	if frameErr != nil {
-		r.State, r.Reason = domain.RunUnknown, "OpenCode 未返回可核验的终态，需对账"
-		return r, frameErr
+		exitCode, absent, frameErr := turn.drain(trailing)
+		if ctx.Err() != nil {
+			r.State, r.Reason = domain.RunUnknown, "OpenCode 执行超时或上下文取消，等待对账"
+			return r, ctx.Err()
+		}
+		if activity.err != nil {
+			r.State, r.Reason = domain.RunUnknown, "OpenCode 活动回执失败，需对账"
+			return r, activity.err
+		}
+		if !absent || res.state == "" || exitCode != res.exitCode {
+			r.State, r.Reason = domain.RunUnknown, "OpenCode 未返回可核验的终态，需对账"
+			if turnErr != nil {
+				return r, turnErr
+			}
+			return r, protocolError
+		}
+		if frameErr != nil {
+			r.State, r.Reason = domain.RunUnknown, "OpenCode 未返回可核验的终态，需对账"
+			return r, frameErr
+		}
 	}
 	if err := acp.complete(res); err != nil {
 		return r, err

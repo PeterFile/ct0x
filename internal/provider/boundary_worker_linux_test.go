@@ -27,7 +27,7 @@ func TestPiWorkerWaitsForItsOwnLaunchPermit(t *testing.T) {
 	driver := newPiDriver(nil, data)
 	run := &piRun{dir: dir, scope: nativeScope{binary: domain.ProviderSelection{Path: exe}}}
 	req := domain.RunRequest{SessionID: "declined", CWD: work, Boundary: &domain.RunBoundary{DataDir: data, ProjectWorkDir: work, ProtectedHomes: []string{source}}}
-	defer driver.closePi(req.SessionID, run)
+	defer (*sessionWorker[struct{}])(run).dispose()
 	cmd, err := driver.piCommand(run, req, piAccountBinding{source: source, model: domain.ConnectionModel{Provider: "local", Model: "fixture"}}, "")
 	if err != nil {
 		t.Fatal(err)

@@ -229,3 +229,20 @@ func (r *DriverRegistry) Cancel(ctx context.Context, id string, process domain.P
 	}
 	return d.driver.Cancel(ctx, process, claim)
 }
+
+type parkedSession interface {
+	parkedSession(domain.RunRequest, domain.ExecutionReceipt) func()
+}
+
+func (r *DriverRegistry) ParkedSession(req domain.RunRequest, receipt domain.ExecutionReceipt) func() {
+	d, err := r.active(req.ProviderID)
+	if err != nil || !d.spec.Capabilities.Resume || !d.spec.Capabilities.Direct || req.SingleUse || req.OrdinaryKernel || req.MCPURL != "" || req.MCPToken != "" ||
+		req.ClaimToken == "" || req.Boundary == nil || receipt.State != domain.RunSucceeded || receipt.BoundaryEnforcement != domain.BoundaryEnforced || receipt.Provider == nil {
+		return nil
+	}
+	p, ok := d.driver.(parkedSession)
+	if !ok {
+		return nil
+	}
+	return p.parkedSession(req, receipt)
+}

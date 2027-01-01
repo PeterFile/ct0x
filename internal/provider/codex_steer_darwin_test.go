@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -123,7 +122,7 @@ env_key="AW_SYNTHETIC_KEY"
 				t.Fatal("ordinary verified executable is not steerable")
 			}
 			owner := newCodexDriver(map[string]string{"codex": path}, root)
-			owner.codexRuns[req.SessionID] = &codexRun{steering: steering, claim: sha256.Sum256([]byte(req.ClaimToken))}
+			owner.sessions[req.SessionID] = &sessionWorker[codexProtocol]{active: &sessionTurn[codexProtocol]{steering: steering, claim: newProcessClaim(req.ClaimToken)}}
 			registry := NewDriverRegistry()
 			if err := registry.Register(owner); err != nil {
 				t.Fatal(err)

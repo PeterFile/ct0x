@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -15,8 +14,8 @@ import (
 )
 
 type directStream struct {
-	mu           sync.Mutex
-	closed       bool
+	turnEvents
+	notified     bool
 	process      domain.ProcessIdentity
 	accepted     time.Time
 	native       string
@@ -37,6 +36,11 @@ func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActiv
 		tool := stream.tool
 		a.Tool = &tool
 	}
+	a.Text = stream.visibleText()
+	return a
+}
+
+func (stream *directStream) visibleText() string {
 	text := strings.ReplaceAll(stream.text.String(), stream.token, "[已脱敏]")
 	for n := min(len(text), len(stream.token)-1); n > 0; n-- {
 		if strings.HasSuffix(text, stream.token[:n]) {
@@ -44,8 +48,7 @@ func (stream *directStream) snapshot(a domain.DirectActivity) domain.DirectActiv
 			break
 		}
 	}
-	a.Text = text
-	return a
+	return text
 }
 
 func directToolStep(tool *domain.ProviderToolActivity) domain.LiveToolActivity {
@@ -120,30 +123,14 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			defer s.directStreams.Delete(j.turn.ID)
 		}
 		runCtx, cancel := s.directRunContext(ctx, j)
-		defer cancel()
 		if !j.chat.Handoff && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
-				stream.mu.Lock()
-				defer stream.mu.Unlock()
-				if stream.closed || runCtx.Err() != nil || stream.accepted.IsZero() || stream.native == "" || stream.native != in.NativeSessionID {
+				if stream.accepted.IsZero() || stream.native == "" || stream.native != in.NativeSessionID {
 					return domain.NativePrompt{}, domain.PreconditionFailed
 				}
 				return s.openDirectQuestion(ctx, runCtx, j, p, stream, in)
 			}
-		}
-		onEvent := func(e domain.ProviderEvent) error {
-			stream.mu.Lock()
-			defer stream.mu.Unlock()
-			if stream.closed || runCtx.Err() != nil {
-				return domain.PreconditionFailed
-			}
-			if err := s.directEvent(runCtx, j, p, stream, e); err != nil {
-				stream.closed = true
-				cancel()
-				return err
-			}
-			return nil
 		}
 		if j.relay != nil {
 			err = s.read(runCtx, func(r domain.Reader) error {
@@ -153,22 +140,24 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		}
 		if err != nil {
 			cancel()
-		} else if j.turn.BrowserRead != nil {
-			receipt, err = s.runBrowser(runCtx, j, p, onEvent)
 		} else {
-			receipt, err = j.node.Transport.Run(runCtx, p.req, onEvent)
+			run := j.node.Transport.Run
+			if j.turn.BrowserRead != nil {
+				run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+					return s.runBrowser(ctx, j, p, emit)
+				}
+			}
+			receipt, err = stream.execute(runCtx, cancel, run, p.req, func(e domain.ProviderEvent) error {
+				if runCtx.Err() != nil {
+					return domain.PreconditionFailed
+				}
+				return s.directEvent(runCtx, j, p, stream, e)
+			})
 		}
-		stream.mu.Lock()
-		if stream.closed && err == nil {
-			err = domain.PreconditionFailed
-		}
-		stream.closed = true
 		if stream.planningTool != nil && len(receipt.Tools) == 0 {
 			receipt.Tools = []domain.LiveToolActivity{*stream.planningTool}
 			receipt.ToolsCropped = receipt.ToolsCropped || stream.toolsCropped
 		}
-		cancel()
-		stream.mu.Unlock()
 	}
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
@@ -176,6 +165,12 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 	if proof.process.PID > 1 {
 		state, inspectErr := j.node.Transport.Inspect(save, j.route.ProviderID, proof.process)
 		proof.absent = inspectErr == nil && state == domain.ProcessAbsent
+		if inspectErr == nil && state == domain.ProcessMatching && err == nil && receipt.State == domain.RunSucceeded &&
+			j.node.ID == s.defaultNode && !j.chat.Handoff && j.turn.BrowserRead == nil && !p.req.SingleUse && !p.req.OrdinaryKernel {
+			if inspector, ok := j.node.Transport.(domain.SessionProcessInspector); ok {
+				proof.discard = inspector.ParkedSession(p.req, receipt)
+			}
+		}
 	}
 	if j.relayFile() && receipt.State == domain.RunSucceeded {
 		p.file = s.collectRelayFile(save, j, p, proof, receipt, err)
@@ -273,6 +268,10 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
 		stream.observe(a, p.action.kind == "")
+		if !stream.notified && !j.chat.Handoff && (stream.toolKey != "" || strings.TrimSpace(stream.visibleText()) != "") {
+			stream.notified = true
+			s.events.Publish(domain.Event{Type: domain.EventDirectChat, EntityID: j.chat.ID, At: now()})
+		}
 	}
 	return nil
 }
@@ -293,7 +292,7 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 		}
 		return domain.RunNotStarted, "私聊未启动，请核对执行环境、账号和 Bot 设置"
 	}
-	if !proof.absent || proof.process != t.Process || t.Process != r.Process || r.BoundaryEnforcement != domain.BoundaryEnforced ||
+	if !proof.absent && !(proof.discard != nil && r.State == domain.RunSucceeded) || proof.process != t.Process || t.Process != r.Process || r.BoundaryEnforcement != domain.BoundaryEnforced ||
 		r.NativeWorker != nil || r.WorktreeVolumeLease != nil || r.WorktreeVolumeLaunchStopped != nil ||
 		r.Provider != nil && r.Provider.Selection != j.status.Selection() ||
 		(t.AcceptedAt == nil) != (r.AcceptedAt == nil) || t.AcceptedAt != nil && !t.AcceptedAt.Equal(*r.AcceptedAt) ||
@@ -339,6 +338,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		receipt = domain.ExecutionReceipt{State: domain.RunUnknown}
 	}
 	var created []domain.Bot
+	var delivered bool
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := j.current(tx)
 		if err != nil {
@@ -403,6 +403,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				}
 			}
 			t.ReplyMessageID = message.ID
+			delivered = true
 			if err := tx.RecordDirectMemory(t.ID, p.references); err != nil {
 				return err
 			}
@@ -417,7 +418,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			if err := tx.SaveDirectSession(t.ChatID, j.chat.Session, session); err != nil {
 				return err
 			}
-			if result := receipt.Provider; result != nil && result.Selection == j.status.Selection() && t.ProcessExitedAt != nil {
+			if result := receipt.Provider; result != nil && result.Selection == j.status.Selection() && (t.ProcessExitedAt != nil || proof.discard != nil && t.State == domain.RunSucceeded) {
 				result.Trust = ""
 				if t.AcceptedAt != nil && receipt.BoundaryEnforcement == domain.BoundaryEnforced {
 					result.Trust = domain.TrustedLocal
@@ -457,6 +458,9 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		t.Receipt = &receipt
 		return saveDirectOutcome(tx, events, t)
 	})
+	if proof.discard != nil && (err != nil || !delivered) {
+		proof.discard()
+	}
 	if err == nil && len(created) > 0 {
 		s.ensureBotDocuments(ctx, created, true)
 	}
