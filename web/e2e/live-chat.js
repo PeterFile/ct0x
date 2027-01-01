@@ -106,6 +106,7 @@ async (page, checkAvatarFrames) => {
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
   await page.screenshot({ path: "journal-mobile.png" });
   await page.getByRole("button", { name: "返回工作区", exact: true }).click();
+  await page.getByRole("button", { name: "折叠侧栏", exact: true }).click();
   if (await input.inputValue() !== "稍后补充的草稿") throw new Error("navigation lost the draft");
 
   await fixture("disconnect-events");
@@ -173,6 +174,9 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "chat-preview-unread.png" });
   const read = page.waitForResponse("**/me/inbox/read", { timeout: 5000 });
   await page.keyboard.press("Escape");
+  await imagePreview.waitFor({ state: "hidden" });
+  if (await latest.isVisible()) await latest.click();
+  await latest.waitFor({ state: "hidden" });
   const receipt = await read;
   if (!receipt.ok() || receipt.request().postDataJSON().channels[0].through_message_id !== await published.getAttribute("data-message")) {
     throw new Error("收到的已读回执没有对应到正式回复");

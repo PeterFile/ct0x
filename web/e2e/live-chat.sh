@@ -26,20 +26,20 @@ fi
 browser open "$address" "${options[@]}"
 if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
   browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json
-  rg -q '"samples"' inbox-timing.json
+  grep -Fq '"samples"' inbox-timing.json
 fi
 browser run-code "$script" > browser-receipt.txt
 if [[ "$flow" == activity-flow ]]; then
-  rg -q "$flow-e2e passed" browser-receipt.txt
+  grep -Fq "$flow-e2e passed" browser-receipt.txt
   browser run-code "$(cat "$scripts/member-work.js")" >> browser-receipt.txt
-  rg -q "member-work-e2e passed" browser-receipt.txt
+  grep -Fq "member-work-e2e passed" browser-receipt.txt
 fi
 browser console error > browser-console.log
-rg -q "$flow-e2e passed" browser-receipt.txt
-if [[ "$flow" == experience ]] && rg -q 'Errors: 1,' browser-console.log; then
+grep -Fq "$flow-e2e passed" browser-receipt.txt
+if [[ "$flow" == experience ]] && grep -Fq 'Errors: 1,' browser-console.log; then
   refused=$(sed -n 's|^"experience-e2e passed \(/api/v1/projects/[^/]*/project-experiences/[^/]*/retire\)"$|\1|p' browser-receipt.txt)
   [[ -n "$refused" ]]
-  rg -Fxq "[ERROR] Failed to load resource: the server responded with a status of 412 (Precondition Failed) @ $address$refused:1" browser-console.log
+  grep -Fxq "[ERROR] Failed to load resource: the server responded with a status of 412 (Precondition Failed) @ $address$refused:1" browser-console.log
 else
-  rg -q "Errors: 0" browser-console.log
+  grep -Fq "Errors: 0" browser-console.log
 fi

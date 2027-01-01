@@ -62,11 +62,11 @@ func testProductWorktreeCleanup(t *testing.T, discard bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executing, done := make(chan struct{}, 1), make(chan struct{})
+	executing, done := make(chan string, 1), make(chan struct{})
 	f.p.run = func(ctx context.Context, request domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		if strings.Contains(request.CWD, "/worktrees/") {
-			executing <- struct{}{}
+			executing <- request.CWD
 			select {
 			case <-done:
 			case <-ctx.Done():
@@ -83,8 +83,12 @@ func testProductWorktreeCleanup(t *testing.T, discard bool) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	registered := waitForAttemptWorktree(t, f, a.ID)
 	select {
-	case <-executing:
+	case path := <-executing:
+		if path != registered {
+			t.Fatal("执行目录与登记的工作树不符")
+		}
 	case <-time.After(4 * time.Second):
 		t.Fatal("worktree execution did not start")
 	}
