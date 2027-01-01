@@ -96,7 +96,14 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
   return items;
 }
 
+const localRelayPath = /^\/api\/v1\/direct-chats\/[a-zA-Z0-9_-]{1,160}\/relays\/[a-zA-Z0-9_-]{1,160}$/;
+
+function isRelayReceipt(path: string) {
+  return !isClient && path.endsWith("/receipt") && localRelayPath.test(path.slice(0, -"/receipt".length));
+}
+
 function isPrivateWrite(path: string, method?: string) {
+  if (!isClient && method === "POST" && localRelayPath.test(path)) return true;
   if (method === "PUT" && path === api + "/me/bot-messaging") return true;
   if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/handoffs\/[^/]+$/.test(path)) return true;
   if (method === "POST" && (path === api + "/me/browser-device" || /^\/api\/v1\/direct-chats\/[^/]+\/browser-messages$/.test(path))) return true;
@@ -113,6 +120,7 @@ const journalKey = "aw:v1:writes";
 const localImports = new Map<string, { summary: string; original: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
+  if (method === "POST" && isRelayReceipt(path)) return true;
   return method === "POST" && (/^\/api\/v1\/direct-chats\/[^/]+\/memory\/preview$/.test(path) ||
     path === schedulesPath + "/preview" || path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
     /^\/api\/v1\/bots\/[^/]+\/memory\/promotions\/preview$/.test(path));
@@ -184,7 +192,7 @@ export function dismissWrite(key: string) {
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
   const receipt = method === "POST" && path.split("?", 1)[0].endsWith("/receipt") &&
-    (isClient || terminalWrite.test(path.slice(0, -"/receipt".length)) || directReadPath.test(path.slice(0, -"/receipt".length)));
+    (isClient || isRelayReceipt(path) || terminalWrite.test(path.slice(0, -"/receipt".length)) || directReadPath.test(path.slice(0, -"/receipt".length)));
   const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
   const terminalAction = options.terminal && terminalWrite.exec(path)?.[2];
   if (terminalAction && signal?.aborted) {
@@ -197,6 +205,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   try {
     response = await fetch(path, {
       method, signal: terminalAction ? undefined : signal, mode: "same-origin", redirect: "error",
+      ...(method === "GET" && localRelayPath.test(path) || isRelayReceipt(path) ? { cache: "no-store" as const } : {}),
       referrerPolicy: method === "GET" ? undefined : "strict-origin",
       headers: {
         Accept: "application/json",
@@ -773,6 +782,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
   if (isReadOnlyPost(path, method)) {
+    if (isRelayReceipt(path) && !key) {
+      throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
+    }
     const needsKey = path === api + "/skill-imports/preview" || path === schedulesPath + "/preview";
     return fetchJSON<T>(path, needsKey ? { ...options, key: key || crypto.randomUUID() } : options);
   }

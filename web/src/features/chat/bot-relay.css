@@ -1,0 +1,123 @@
+.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) {
+  width: min(100%, 548px);
+  max-width: 100%;
+}
+
+.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) > .chat-markdown {
+  padding-inline: var(--action-space);
+  min-height: 36px;
+  display: grid;
+  align-items: center;
+}
+
+.bot-relay {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-card);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.bot-relay p,
+.bot-relay ol {
+  margin: 0;
+}
+
+.bot-relay ol {
+  padding: 0;
+  list-style: none;
+}
+
+.bot-relay li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.bot-relay li + li { margin-block-start: 10px; }
+
+.bot-relay-number {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-block-start: 6px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--color-secondary);
+  font-size: 12px;
+}
+
+.bot-relay li:not(:last-child)::after {
+  position: absolute;
+  inset: 30px auto -12px 10px;
+  width: 1px;
+  background: var(--color-rule-strong);
+  content: "";
+}
+
+.bot-relay-head,
+.bot-relay-person,
+.bot-relay-files,
+.bot-relay-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+
+.bot-relay-head { justify-content: space-between; }
+.bot-relay-actions { justify-content: flex-end; gap: 8px; }
+.bot-relay-files { margin-block-start: 4px; }
+.bot-relay-files code { color: var(--color-text); }
+
+.bot-relay-head span,
+.bot-relay-files,
+.bot-relay-person > span,
+.bot-relay-scope {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.bot-relay-scope {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--color-rule-strong);
+}
+
+.bot-relay-scope p + p {
+  margin-block-start: 4px;
+  color: var(--color-text);
+}
+
+.bot-relay button:not(.ui-layer-close) {
+  max-width: 100%;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bot-relay-words,
+.bot-relay-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 48px;
+}
+
+.bot-relay-text { margin: 0; text-align: start; font-size: 13px; }
+
+@media (max-width: 700px), (pointer: coarse) {
+  .bot-relay { padding: 12px; gap: 8px; }
+  .bot-relay button:not(.ui-layer-close) { min-height: 44px; min-width: 44px; }
+  .bot-relay-number { margin-block-start: 12px; }
+  .bot-relay li:not(:last-child)::after { inset-block: 36px -12px; }
+  .bot-relay li + li { margin-block-start: 6px; }
+}

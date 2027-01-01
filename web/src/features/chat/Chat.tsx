@@ -45,6 +45,7 @@ import { DirectRoutineCard, RoutineNotice } from "./DirectRoutineCard";
 import { localZone } from "../schedules/RuleFields";
 import { DirectTeamCard } from "./DirectTeamCard";
 import { DirectLookup } from "./DirectLookup";
+import { BotRelay, type RelayAccess } from "./BotRelay";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -257,6 +258,7 @@ type Props = {
   onRefreshQuestions?: () => void;
   onDirectChange?: () => void;
   checkin?: ReactNode;
+  relayAccess?: RelayAccess;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
   administratorId?: string;
@@ -310,7 +312,7 @@ export function Chat({
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
-  onDecision, onAnswer, checkin,
+  onDecision, onAnswer, checkin, relayAccess,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const readOnly = Boolean(archived || direct?.read_only || direct?.handoff || directCheck);
@@ -1422,7 +1424,7 @@ export function Chat({
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const directNotice = direct && message.source_kind === "platform";
-            const plainNames = direct && (direct.handoff || message.handoff_request);
+            const plainNames = direct && (direct.handoff || message.handoff_request || message.relay_request);
             const content = direct && message.has_bot_lookup ?
               message.source_kind === "platform" && message.sender_id === "platform" && message.direct_chat_id === direct.id &&
               activityFresh && !direct.branch && !inherited && !filesUnavailable ?
@@ -1576,6 +1578,9 @@ export function Chat({
                   {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
                     <p>{notice.counts}</p>
                   </Disclosure>}
+                  {direct && message.relay_id && <BotRelay direct={direct} proposal={message} list={branchList}
+                    access={relayAccess} visible={visible} revision={messageRevision}
+                    active={!inherited && activityFresh && !readOnly && feed.ready && !feed.failure && inChat(message, path)} />}
                   {direct && !inherited && !readOnly && message.has_routine && <DirectRoutineCard key={message.id}
                     chat={direct} message={message.id} revision={messageRevision} refresh={onDirectChange} />}
                   {direct && !inherited && message.has_team_plan && <DirectTeamCard key={message.id}

@@ -505,6 +505,7 @@ export interface Message extends Scope {
   has_bot_lookup?: boolean;
   has_team_plan?: boolean;
   handoff_request?: boolean;
+  relay_request?: boolean;
   direct_bot_parts?: { start: number; length: number; bot_id: string }[];
   direct_chat_id?: ID;
   inherited_author?: string;
@@ -525,6 +526,7 @@ export interface Message extends Scope {
   task_id?: ID;
   recipient_member_ids?: ID[];
   route?: MessageRoute;
+  relay_id?: ID;
   created_at: Timestamp;
 }
 
@@ -1559,6 +1561,10 @@ export type REST = {
   "GET /api/v1/me/bot-messaging": Response<BotMessagingSettings>;
   "PUT /api/v1/me/bot-messaging": Command<BotMessagingSettings, BotMessagingSettings>;
   "POST /api/v1/direct-chats/{chat}/handoffs/{handoff}": Command<{ action: "confirm" | "dismiss" }, HandoffReceipt>;
+  "GET /api/v1/direct-chats/{chat}/relays/{message}": Response<import("./botRelay").Relay>;
+  "POST /api/v1/direct-chats/{chat}/relays/{message}": Command<{ action: import("./botRelay").RelayDecision }, import("./botRelay").RelayReceipt>;
+  "POST /api/v1/direct-chats/{chat}/relays/{message}/receipt": Command<{ action: import("./botRelay").RelayDecision }, import("./botRelay").RelayReceipt>;
+  "GET /api/v1/direct-chats/{chat}/relays/{message}/files/{step}": Response<Blob>;
   "GET /api/v1/direct-chats": Paged<DirectChat>;
   "POST /api/v1/direct-chats": Command<DirectChatInput, DirectChat>;
   "POST /api/v1/direct-chats/branches": Command<BranchInput, DirectChat>;

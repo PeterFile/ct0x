@@ -171,6 +171,7 @@ func initializeWorkspaceExtensions(db *sql.DB) error {
 		{botDocumentSchema, "初始化 Bot 文档历史失败"},
 		{botMemorySchema, "初始化 Bot 记忆失败"},
 		{routingSchema, "初始化备用账号设置失败"},
+		{botRelaySchema, "初始化接力记录失败"},
 		{skillImportSchema, "初始化技能来源失败"},
 		{changesSchema + artifactSchema, "初始化文件变更记录失败"},
 		{artifactNoteSchema, "初始化产物批注失败"},

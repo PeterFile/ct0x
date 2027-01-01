@@ -1108,6 +1108,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       questionError={directHistory.error || directList.error || decisions.error}
       questionChecking={!directReady || !decisionsReady || directHistory.revision !== directQuestionRevision}
       onRefreshQuestions={refreshQuestions} checkin={checkins.card}
+      relayAccess={!isClient && workspace.data && !workspace.error && !workspace.data.team_host_id &&
+        conversations.data && !conversations.error && !conversations.data.team_host_id ? {
+          workspace: workspace.data.id, bots: conversations.data.bots,
+          revision: [workspace.revision, revision("bot"), revision("policy"), projectRevision, providerRevision, changes.reset].join(":"),
+        } : undefined}
       jump={jump?.path === location ? jump : undefined}
       uploads={chatUploads.uploads.filter(entry => entry.path === location)} onUpload={files => chatUploads.add(location, files)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}

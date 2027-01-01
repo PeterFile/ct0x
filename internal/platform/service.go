@@ -60,6 +60,7 @@ type Service struct {
 	accountDefaults    atomic.Pointer[accountAdmission]
 	providerRuns       sync.Map
 	directStreams      sync.Map
+	relayStops         sync.Map
 	directQuestions    sync.Map
 	setupCancels       sync.Map
 	inspectionCancels  sync.Map

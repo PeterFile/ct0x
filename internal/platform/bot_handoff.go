@@ -169,6 +169,9 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 		return true, setContactRule(tx, events, c, mode)
 	}
 	preview, err := parseHandoff(tx, c, source)
+	if errors.Is(err, handoffPlanRequired) || err == nil && preview.ID == "" && mayRequestRelay(text) && relaySource(c, source) {
+		return true, s.proposeRelay(ctx, tx, events, c, source)
+	}
 	if err != nil || preview.ID == "" {
 		return err != nil, err
 	}
@@ -449,6 +452,13 @@ func handoffGrant(r domain.Reader, source domain.DirectChat, h domain.BotHandoff
 }
 
 func enqueueHandoff(tx domain.Transaction, events *[]domain.Event, source, delivery domain.DirectChat, h domain.BotHandoff) error {
+	if err := queueHandoffTurn(tx, events, source, delivery, h); err != nil {
+		return err
+	}
+	return handoffNotice(tx, events, source, contactParts("已发消息给 ", h.RecipientID, h.RecipientName, "")...)
+}
+
+func queueHandoffTurn(tx domain.Transaction, events *[]domain.Event, source, delivery domain.DirectChat, h domain.BotHandoff) error {
 	if err := tx.InsertDirectChat(delivery); err != nil {
 		return err
 	}
@@ -468,5 +478,5 @@ func enqueueHandoff(tx domain.Transaction, events *[]domain.Event, source, deliv
 	if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
 		return err
 	}
-	return handoffNotice(tx, events, source, contactParts("已发消息给 ", h.RecipientID, h.RecipientName, "")...)
+	return nil
 }

@@ -109,6 +109,9 @@ func (stream *directStream) observe(a *domain.ProviderActivity, showText bool) {
 
 func (s *Service) executeDirect(ctx context.Context, j directJob) {
 	p, err := s.prepareDirect(ctx, &j)
+	if p.workspace != nil {
+		defer p.workspace.Close()
+	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	stream := &directStream{token: j.turn.ClaimToken}
 	if err == nil {
@@ -116,7 +119,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			s.directStreams.Store(j.turn.ID, stream)
 			defer s.directStreams.Delete(j.turn.ID)
 		}
-		runCtx, cancel := context.WithCancel(ctx)
+		runCtx, cancel := s.directRunContext(ctx, j)
 		defer cancel()
 		if !j.chat.Handoff && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
@@ -142,7 +145,15 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			}
 			return nil
 		}
-		if j.turn.BrowserRead != nil {
+		if j.relay != nil {
+			err = s.read(runCtx, func(r domain.Reader) error {
+				_, err := s.currentDirectAdmission(runCtx, r, j)
+				return err
+			})
+		}
+		if err != nil {
+			cancel()
+		} else if j.turn.BrowserRead != nil {
 			receipt, err = s.runBrowser(runCtx, j, p, onEvent)
 		} else {
 			receipt, err = j.node.Transport.Run(runCtx, p.req, onEvent)
@@ -166,6 +177,9 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		state, inspectErr := j.node.Transport.Inspect(save, j.route.ProviderID, proof.process)
 		proof.absent = inspectErr == nil && state == domain.ProcessAbsent
 	}
+	if j.relayFile() && receipt.State == domain.RunSucceeded {
+		p.file = s.collectRelayFile(save, j, p, proof, receipt, err)
+	}
 	if err := s.finishDirect(save, j, p, proof, receipt, err); err != nil {
 		freeze, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer done()
@@ -176,6 +190,9 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 }
 
 func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, stream *directStream, e domain.ProviderEvent) error {
+	if j.relayFile() && !allowRelayFileEvent(e) {
+		return domain.PreconditionFailed
+	}
 	if j.turn.BrowserRead != nil && (e.NativeSessionID != "" || e.Activity != nil) || e.NativeWorker != nil || e.WorktreeVolumeLease != nil || e.Selection != (domain.ProviderSelection{}) && e.Selection != j.status.Selection() ||
 		strings.Contains(e.NativeSessionID, j.turn.ClaimToken) {
 		return domain.PreconditionFailed
@@ -296,6 +313,9 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 			p.action.planning() && (len(r.Tools) != 0 || r.ToolsCropped)) {
 			return domain.RunUnknown, uncertain
 		}
+		if j.relayFile() && !relayFileResponse(r) {
+			return domain.RunUnknown, uncertain
+		}
 		return domain.RunSucceeded, ""
 	case domain.RunFailed, domain.RunTruncated:
 		if r.Interruption.Message() != "" {
@@ -336,6 +356,9 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			} else if j.checkout.Path != "" && s.admitBranchWorktree(ctx, tx, c, &j.directAdmission) != nil {
 				t.State, t.Reason = domain.RunUnknown, "仓库授权或分支工作树已变化，执行结果待核对"
 			}
+		}
+		if t.State == domain.RunSucceeded && j.relayFile() && p.file.Digest == "" {
+			t.State, t.Reason = domain.RunFailed, "未取得获批文件，接力已停止"
 		}
 		if t.State == domain.RunSucceeded && j.chat.Handoff {
 			if _, err := s.currentDirectAdmission(ctx, tx, j); err != nil {
@@ -424,6 +447,13 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			receipt = domain.ExecutionReceipt{State: t.State}
 		}
 		receipt.Text, receipt.Reason = "", t.Reason
+		if t.State == domain.RunSucceeded && j.relay != nil {
+			t.Receipt = &receipt
+			if err := commitDirectOutcome(tx, events, t); err != nil {
+				return err
+			}
+			return s.advanceRelay(ctx, tx, events, j, t, p.file)
+		}
 		t.Receipt = &receipt
 		return saveDirectOutcome(tx, events, t)
 	})
