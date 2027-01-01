@@ -222,7 +222,9 @@ it("人工决策卡片采用 brand 卡片样式，答复与交接决定引用前
   expect(within(reopenCard).getByText("继续工作")).toBeVisible();
 });
 
-it("严格按时间正序分组展示日期分割线，超过 30 条收敛活动时在顶部提供查看更早的活动", () => {
+it("严格按时间正序分组展示日期分割线，超过 30 条收敛活动时在顶部提供查看更早的活动", ({ onTestFinished }) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T12:00:00Z") });
+  onTestFinished(() => { vi.useRealTimers(); });
   const members = [
     { id: "a", name: "小林", status: "active" },
     { id: "b", name: "小陈", status: "active" },
