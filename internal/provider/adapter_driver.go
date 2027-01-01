@@ -330,6 +330,9 @@ func (d *adapterDriver) runAdapter(ctx context.Context, req domain.RunRequest, e
 
 func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
+	if err := d.validateRelayWorkspace(req); err != nil {
+		return receipt, err
+	}
 	if d.Transport == TransportPTY && !d.ptyAgent() {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
