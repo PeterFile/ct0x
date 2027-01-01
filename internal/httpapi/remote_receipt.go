@@ -18,13 +18,17 @@ func remoteReceiptFor[B, R, V any](s domain.Service, method, path string, target
 }
 
 func receiptWithInput[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, project func(request, B, R) (V, error)) Route {
+	return receiptRoute(s, method, path, target, remoteInputAllowed, project)
+}
+
+func receiptRoute[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, allowed func(request, any) bool, project func(request, B, R) (V, error)) Route {
 	const suffix = "/receipt"
 	lookup := func(q request, body B, m domain.Mutation) (V, error) {
 		var out V
 		if m.Key == "" {
 			return out, domain.Invalid
 		}
-		if !remoteInputAllowed(q, body) {
+		if !allowed(q, body) {
 			return out, domain.Forbidden
 		}
 		raw, err := s.ReadReceipt(q.ctx, target(q, body), m)

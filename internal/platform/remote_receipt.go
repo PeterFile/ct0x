@@ -14,6 +14,25 @@ func (s *Service) ReadReceipt(ctx context.Context, q domain.ReceiptQuery, m doma
 	}
 	op, id := q.Operation, q.TargetID
 	switch q.Operation {
+	case "create_project", "create_subarea", "apply_worktree", "configure_provider_connection":
+		if remote.DeviceID(ctx) != "" {
+			return nil, domain.Forbidden
+		}
+		switch q.Operation {
+		case "create_project":
+			if q.Scope != (domain.Scope{}) || q.TargetID != "" {
+				return nil, domain.Forbidden
+			}
+			id = "workspace"
+		case "create_subarea":
+			id = q.ChannelID
+		case "apply_worktree":
+			if q.TargetID == "" {
+				return nil, domain.Invalid
+			}
+			op += ":" + string(q.TargetID)
+			id = q.ProjectID
+		}
 	case messageRouteOperation, "create_task", "start_terminal", "add_team_member":
 		id = q.ChannelID
 	case "start_attempt", "pause_task", "resume_task", "cancel_task", "cancel_terminal", "reconcile_terminal":
@@ -57,6 +76,20 @@ func (s *Service) checkReceipt(r domain.Reader, q domain.ReceiptQuery, result js
 	switch q.Operation {
 	case "create_team_group", "add_team_member":
 		return s.checkTeamGroupReceipt(r, q.TeamHostID, q.Scope, result)
+	case "create_project":
+		var project domain.Project
+		if json.Unmarshal(result, &project) != nil || project.ID == "" {
+			return domain.PreconditionFailed
+		}
+		return requireActiveScope(r, domain.Scope{ProjectID: project.ID, ChannelID: project.DefaultChannelID})
+	case "apply_worktree":
+		attempt, err := r.WorktreeOwner(q.ProjectID, q.TargetID)
+		if err != nil {
+			return err
+		}
+		return requireActiveScope(r, domain.Scope{ProjectID: q.ProjectID, ChannelID: attempt.ChannelID})
+	case "configure_provider_connection":
+		return nil
 	case messageRouteOperation:
 		return s.remoteMessageScope(r, q.Scope, q.TeamHostID)
 	case "set_conversation_pin", "read_direct_chat":
