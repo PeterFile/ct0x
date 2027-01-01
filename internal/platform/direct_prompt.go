@@ -270,8 +270,17 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 	if err := prepared.restoreRoster(r, j.chat.BotID, j.chat.Session.BotRosterJSON); err != nil {
 		return prepared, sessionContinuation{}, err
 	}
-	revision := routeIdentity([]any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()})
-	next := prepared.continuation(revision)
+	rules, err := readContactRules(r, j.chat.BotID)
+	if err != nil {
+		return prepared, sessionContinuation{}, err
+	}
+	mode := rules.mode()
+	revision := []any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()}
+	if mode != domain.ContactAllow {
+		revision = append(revision, mode)
+	}
+	next := prepared.continuation(routeIdentity(revision))
+	next.contactMode = mode
 	if plan.action.kind == suggestTeam || plan.action.routine.Action == "suggest" {
 		next.revision = routeIdentity([]any{next.revision, prepared.botRevision})
 	}
@@ -442,17 +451,11 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 		if err != nil {
 			return err
 		}
-		if !j.chat.Handoff {
-			rules, err := readContactRules(r, j.chat.BotID)
-			if err != nil {
-				return err
-			}
-			switch rules.mode() {
-			case domain.ContactDeny:
-				p.req.SystemPrompt += " Private contact with other bots is disabled. Never attempt a private handoff."
-			case domain.ContactAsk:
-				p.req.SystemPrompt += " The user requires a separate confirmation before each private bot handoff. Never send without it."
-			}
+		switch next.contactMode {
+		case domain.ContactDeny:
+			p.req.SystemPrompt += " Private contact with other bots is disabled. Never attempt a private handoff."
+		case domain.ContactAsk:
+			p.req.SystemPrompt += " The user requires a separate confirmation before each private bot handoff. Never send without it."
 		}
 		p.next = next
 		if action.planning() {

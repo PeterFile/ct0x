@@ -98,6 +98,7 @@ type preparedBotSession struct {
 }
 
 type sessionContinuation struct {
+	contactMode   domain.BotContactMode
 	revision      string
 	nativeID      string
 	afterSequence int64

@@ -410,7 +410,10 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
-			if !j.chat.Handoff && t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
+			if t.State == domain.RunNotStarted && proof.process.PID == 0 && p.req.NativeSessionID != "" &&
+				t.SessionID == j.chat.Session.ID && t.Generation == j.chat.Session.Generation {
+				session = j.chat.Session
+			} else if !j.chat.Handoff && t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
 					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough, BotRosterJSON: p.roster.encode()}
 			}
