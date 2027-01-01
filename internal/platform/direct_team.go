@@ -97,7 +97,7 @@ func teamNames(bots []domain.PlannedBot) []string {
 }
 
 func teamCreatedText(bots []domain.PlannedBot) string {
-	return "已创建 Bot " + strings.Join(teamNames(bots), "、") + "。"
+	return botPartsText(teamCreatedParts(bots))
 }
 
 func embeddedTeamProposal(text string) bool {
@@ -295,6 +295,13 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 		note.DirectChatID = c.ID
 		if _, err := tx.InsertDirectMessage(note); err != nil {
 			return plan, err
+		}
+		if !alreadyCreated {
+			parts := teamCreatedParts(plan.Bots)
+			parts = append(parts, directBotPart{Text: strings.TrimPrefix(text, botPartsText(parts))})
+			if err := recordDirectBotParts(tx, note, parts...); err != nil {
+				return plan, err
+			}
 		}
 		emit(events, domain.EventDirectChat, domain.Scope{}, c.ID)
 		return plan, nil

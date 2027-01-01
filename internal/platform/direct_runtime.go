@@ -359,6 +359,11 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			if _, err := tx.InsertDirectMessage(message); err != nil {
 				return err
 			}
+			if plan != nil && len(created) > 0 {
+				if err := recordDirectBotParts(tx, message, teamCreatedParts(plan.Bots)...); err != nil {
+					return err
+				}
+			}
 			if plan != nil {
 				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
 					return err

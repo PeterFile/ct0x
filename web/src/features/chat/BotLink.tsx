@@ -58,6 +58,7 @@ type BotActions = {
 };
 
 type DirectoryValue = ReturnType<typeof directory> & BotActions & {
+  boundChat?: string;
   teamHostID?: string;
   outgoingTint: string;
 };
@@ -69,7 +70,8 @@ export function useBotDirectory() {
   return useContext(Directory);
 }
 
-export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", children, ...actions }: BotActions & {
+export function BotLinks({ bots, members, teamHostID, boundChat, outgoingTint = "blue", children, ...actions }: BotActions & {
+  boundChat?: string;
   teamHostID?: string;
   bots?: BotConversation[]; members?: Member[]; outgoingTint?: string; children: ReactNode;
 }) {
@@ -77,16 +79,26 @@ export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", chi
   useLayoutEffect(() => { latest.current = actions; });
   const canMessage = !teamHostID && !!actions.onMessage;
   const canMention = !teamHostID && !!actions.onMention;
-  const index = useMemo<DirectoryValue>(() => ({
-    ...directory(bots ?? [], members ?? []),
-    teamHostID,
-    outgoingTint,
-    onOpen: id => latest.current.onOpen(id),
-    onMessage: canMessage ? bot => latest.current.onMessage?.(bot) : undefined,
-    onMention: canMention ? member => latest.current.onMention?.(member) : undefined,
-  }), [bots, members, teamHostID, outgoingTint, canMessage, canMention]);
+  const index = useMemo<DirectoryValue>(() => {
+    const entries = directory(bots ?? [], members ?? []);
+    const local = boundChat && !teamHostID && !members?.length && bots && entries.byID.size === bots.length &&
+      bots.every(bot => !bot.team_host_id);
+    return {
+      ...entries, teamHostID, outgoingTint, boundChat: local ? boundChat : undefined,
+      onOpen: id => latest.current.onOpen(id),
+      onMessage: canMessage ? bot => latest.current.onMessage?.(bot) : undefined,
+      onMention: canMention ? member => latest.current.onMention?.(member) : undefined,
+    };
+  }, [bots, members, teamHostID, boundChat, outgoingTint, canMessage, canMention]);
   const matchName = useMemo(() => botNameMatcher(index.byName.keys()), [index.names]);
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
+}
+
+export function DirectBotName({ chat, id, children }: { chat: string; id: string; children?: ReactNode }) {
+  const index = useBotDirectory();
+  const bot = index?.byID.get(id);
+  if (!index || index.boundChat !== chat || !bot || bot.name !== children || index.byName.get(bot.name) !== bot) return <>{children}</>;
+  return <BotLink botId={id}>{children}</BotLink>;
 }
 
 export function DirectNoticeNames({ botId, name, text, children }: {

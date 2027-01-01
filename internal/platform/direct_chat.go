@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 type directTarget struct {
@@ -144,14 +145,19 @@ func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op strin
 
 func (s *Service) DirectHistory(ctx context.Context, id domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) {
-		if _, err := s.readableDirectChat(r, id); err != nil {
+		c, err := s.readableDirectChat(r, id)
+		if err != nil {
 			return domain.Page[domain.Message]{}, err
 		}
 		if q.AfterSequence < 0 || q.MessageID != "" && (q.AfterSequence > 0 || q.Before != "") ||
 			q.SubareaID != nil && *q.SubareaID != "" || q.Text != "" || q.Fuzzy || q.ThroughSequence != 0 || len(q.SourceKinds) > 0 {
 			return domain.Page[domain.Message]{}, domain.Invalid
 		}
-		return r.DirectHistory(id, q)
+		page, err := r.DirectHistory(id, q)
+		if err == nil && remote.DeviceID(ctx) == "" && !c.ReadOnly && c.Branch == nil {
+			err = r.DirectBotParts(id, page.Items)
+		}
+		return page, err
 	})
 }
 

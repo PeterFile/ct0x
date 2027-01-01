@@ -15,7 +15,8 @@ import { AlertBanner } from "../../ui/Alert";
 import type { FileContent, Member, MessageReference, Task } from "../../api/types";
 import { resolveAppearance, storedAppearance, useIdentity } from "../../Avatar";
 import { highlightBots, highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
-import { BotLink, BotMatcher, isCloseBubbleTint, useBotDirectory } from "./BotLink";
+import { BotLink, BotMatcher, DirectBotName, isCloseBubbleTint, useBotDirectory } from "./BotLink";
+import { highlightDirectBotParts, type DirectBotText } from "./directBotParts";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
 import { TableScroll } from "../../ui/TableScroll";
@@ -189,6 +190,11 @@ const inlineComponents: Components = {
   span: function MessageSpan({ node: _node, children, ...props }) {
     const { linkBots, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);
     const data = props as Record<string, unknown>;
+    const directId = data["data-direct-bot-id"];
+    const directChat = data["data-direct-chat-id"];
+    if (linkBots && typeof directId === "string" && typeof directChat === "string") {
+      return <DirectBotName chat={directChat} id={directId}>{children}</DirectBotName>;
+    }
     const botName = data["data-bot-name"];
     if (linkBots && typeof botName === "string") return <BotLink name={botName} hoverCard={showPreviews}>{children}</BotLink>;
     const memberId = data["data-recipient-id"];
@@ -212,9 +218,10 @@ const inlineComponents: Components = {
 };
 
 export const MessageContent = memo(function MessageContent({
-  content, path, onPreview, recipients, groupAddress, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
+  content, path, onPreview, recipients, groupAddress, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail, directText,
 }: InlineLinks & {
   streamTail?: string;
+  directText?: DirectBotText;
   discussion?: boolean;
   recipients?: readonly string[];
   groupAddress?: boolean;
@@ -239,12 +246,14 @@ export const MessageContent = memo(function MessageContent({
   const isPlan = Boolean(discussion && /^## 方案[ \t]*\r?\n/.test(content));
   const activeRehypePlugins = useMemo(() => {
     const base = isPlan ? planPlugins : rehypePlugins;
+    if (directText) return staticLinks || teamLinks ? base : [...base, highlightDirectBotParts(directText, path, content)];
     const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names, groupAddress)] : [];
     const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
     const botPlugin = matchName && linkBots ? [highlightBots(matchName)] : [];
     const tailPlugin = streamTail ? [animateStreamTail(streamTail)] : [];
     return [...base, ...mentionPlugin, ...taskPlugin, ...botPlugin, ...tailPlugin];
-  }, [isPlan, recipients, groupAddress, names, taskReferences.size, references, matchName, linkBots, streamTail]);
+  }, [isPlan, recipients, groupAddress, names, taskReferences.size, references, matchName, linkBots, streamTail,
+    directText, staticLinks, teamLinks, path, content]);
 
   return <InlineData value={{ linkBots, members, names, showPreviews, tasks, taskReferences }}>
     <div className="chat-markdown">

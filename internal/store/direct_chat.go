@@ -106,7 +106,7 @@ BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能继续执行'); END;
 CREATE TRIGGER IF NOT EXISTS reject_retired_direct_files BEFORE INSERT ON direct_attachments
 WHEN EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=NEW.chat_id)
 BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能上传附件'); END;
-` + botHandoffSchema
+` + botHandoffSchema + directBotPartsSchema
 
 const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_id,b.name,b.defaults_json->'$.avatar',
 	COALESCE(c.project_id,''),COALESCE(h.project_name,p.name,''),h.chat_id IS NOT NULL,c.title,c.session_json,c.created_at,c.updated_at,

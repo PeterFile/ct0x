@@ -272,6 +272,33 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   expect(writes).toEqual([]);
 });
 
+it("只有原聊的已绑定通知可点，打开资料后仍保留原会话且不发送消息", async () => {
+  const peer = { ...bot, id: "peer", name: "星🌙助理" };
+  const { feeds, writes, fetcher } = setup([chat(a, "分工记录")], false, [peer, { ...bot, id: "short", name: "星🌙" }]);
+  const notice = { ...message(a, "收到 星🌙助理 的回复"), source_kind: "platform" as const, sender_id: "platform" };
+  feeds.set(a, [
+    notice,
+    { ...notice, id: "m2", sequence: 2, direct_bot_parts: [{ start: 3, length: 4, bot_id: peer.id }] },
+    { ...notice, id: "m3", sequence: 3, direct_bot_parts: [{ start: 3, length: 4, bot_id: "" }] },
+  ]);
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/peer") return Response.json({ ...peer, workspace_id: "ws" });
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 分工记录" }));
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  act(() => { Events.current.onopen?.(); });
+  const link = await timeline.findByRole("button", { name: "查看 Bot 星🌙助理" });
+  expect(link.closest("article")).toHaveAttribute("data-message", "m2");
+  expect(timeline.getAllByRole("button", { name: /^查看 Bot / })).toHaveLength(1);
+  link.focus();
+  fireEvent.click(link);
+  await waitFor(() => expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe("peer"));
+  expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(writes.filter(write => !write.path.endsWith("/read"))).toEqual([]);
+});
+
 it("私聊普通事件核实当前身份，旧交接提示即使同名也不自动跳转", async () => {
   const stale = { ...chat(b, "更名前的私聊"), bot_id: "old" };
   const { feeds, writes } = setup([chat(a, "原私聊"), stale], false, [

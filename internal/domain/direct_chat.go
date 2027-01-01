@@ -154,6 +154,7 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	DirectBotParts(ID, []Message) error
 	BotHandoffReader
 	DirectLookupNames(ID) ([]BotRosterEntry, error)
 	DirectLookup(ID, ID) (DirectLookup, error)
@@ -180,6 +181,7 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	RecordDirectBotParts(Message, []DirectBotSpan) error
 	BotHandoffTransaction
 	InsertBrowserRead(BrowserRead) error
 	GrantBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error

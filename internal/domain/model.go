@@ -387,7 +387,14 @@ type ReplySteps struct {
 	Cropped           bool        `json:"cropped,omitempty"`
 }
 
+type DirectBotSpan struct {
+	Start  int `json:"start"`
+	Length int `json:"length"`
+	BotID  ID  `json:"bot_id"`
+}
+
 type Message struct {
+	DirectBotParts  []DirectBotSpan    `json:"direct_bot_parts,omitempty"`
 	HasBotLookup    bool               `json:"has_bot_lookup,omitempty"`
 	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
 	HandoffRequest  bool               `json:"handoff_request,omitempty"`

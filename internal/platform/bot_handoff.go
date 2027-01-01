@@ -119,10 +119,14 @@ func (s *Service) SetBotMessaging(ctx context.Context, in domain.BotMessagingInp
 	})
 }
 
-func handoffNotice(tx domain.Transaction, events *[]domain.Event, chat domain.DirectChat, text string) error {
+func handoffNotice(tx domain.Transaction, events *[]domain.Event, chat domain.DirectChat, parts ...directBotPart) error {
+	text := botPartsText(parts)
 	msg := quotedMessage(domain.Scope{ProjectID: chat.ProjectID}, domain.Platform, domain.SourcePlatform, text, domain.Message{})
 	msg.DirectChatID = chat.ID
 	if _, err := tx.InsertDirectMessage(msg); err != nil {
+		return err
+	}
+	if err := recordDirectBotParts(tx, msg, parts...); err != nil {
 		return err
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
@@ -140,16 +144,16 @@ func setContactRule(tx domain.Transaction, events *[]domain.Event, c domain.Dire
 		}
 		emit(events, domain.EventBot, domain.Scope{}, c.BotID)
 	}
-	var text string
+	var parts []directBotPart
 	switch mode {
 	case domain.ContactAsk:
-		text = "已记住，" + c.BotName + " 联系其他 Bot 前会先问你"
+		parts = contactParts("已记住，", c.BotID, c.BotName, " 联系其他 Bot 前会先问你")
 	case domain.ContactDeny:
-		text = "已记住，" + c.BotName + " 不会再私下联系其他 Bot"
+		parts = contactParts("已记住，", c.BotID, c.BotName, " 不会再私下联系其他 Bot")
 	case domain.ContactAllow:
-		text = "已允许 " + c.BotName + " 按你的指令联系其他 Bot"
+		parts = contactParts("已允许 ", c.BotID, c.BotName, " 按你的指令联系其他 Bot")
 	}
-	return handoffNotice(tx, events, c, text)
+	return handoffNotice(tx, events, c, parts...)
 }
 
 func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat,
@@ -317,7 +321,7 @@ func (s *Service) proposeHandoff(ctx context.Context, tx domain.Transaction, eve
 		return err
 	}
 	if rule == domain.ContactAsk {
-		return handoffNotice(tx, events, c, "等待你确认是否发给 "+h.RecipientName)
+		return handoffNotice(tx, events, c, contactParts("等待你确认是否发给 ", h.RecipientID, h.RecipientName, "")...)
 	}
 	return enqueueHandoff(tx, events, c, delivery, h)
 }
@@ -352,7 +356,7 @@ func (s *Service) DecideHandoff(ctx context.Context, chat, id domain.ID, input d
 			if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
 				return result, err
 			}
-			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, "已取消发给 "+publicHandoffText(h.RecipientName)+" 的消息")
+			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, contactParts("已取消发给 ", h.RecipientID, publicHandoffText(h.RecipientName), " 的消息")...)
 		}
 		delivery, err := s.pendingHandoffTarget(ctx, tx, source, h)
 		if err != nil {
@@ -448,7 +452,7 @@ func enqueueHandoff(tx domain.Transaction, events *[]domain.Event, source, deliv
 	if err := tx.InsertDirectChat(delivery); err != nil {
 		return err
 	}
-	if err := handoffNotice(tx, events, delivery, "来自 "+source.BotName+" 私聊的交接"); err != nil {
+	if err := handoffNotice(tx, events, delivery, contactParts("来自 ", source.BotID, source.BotName, " 私聊的交接")...); err != nil {
 		return err
 	}
 	input := quotedMessage(domain.Scope{ProjectID: source.ProjectID}, domain.Platform, domain.SourcePlatform, h.Content, domain.Message{})
@@ -464,5 +468,5 @@ func enqueueHandoff(tx domain.Transaction, events *[]domain.Event, source, deliv
 	if err := tx.AdvanceBotHandoff(h, domain.HandoffPending); err != nil {
 		return err
 	}
-	return handoffNotice(tx, events, source, "已发消息给 "+h.RecipientName)
+	return handoffNotice(tx, events, source, contactParts("已发消息给 ", h.RecipientID, h.RecipientName, "")...)
 }
