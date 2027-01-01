@@ -192,7 +192,7 @@ func TestProviderProbeDeadlineClosesInheritedOutput(t *testing.T) {
 	}
 }
 
-func TestClaudeCacheKeyAutoRetryViaSyntheticBinary(t *testing.T) {
+func TestClaudeCacheKeyRejectionAppliesOnlyToLaterRuns(t *testing.T) {
 	if !offlineSandboxAvailable() {
 		t.Skip("platform sandbox is unavailable")
 	}
@@ -231,12 +231,7 @@ if [ "$1 $2" = "auth status" ]; then
   exit 1
 fi
 IFS= read -r _init || exit 2
-if [ -n "$CLAUDE_CODE_EXTRA_BODY" ]; then
-  sid="claude-s1"
-else
-  sid="claude-s2"
-fi
-printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
+printf '{"type":"system","subtype":"init","session_id":"claude-s1"}\n'
 printf '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"claude_code_version":"2.1.331","models":[{"value":"fixture","displayName":"Fixture","supportedEffortLevels":["low","medium"]}],"account":{"tokenSource":"env"}}}}\n'
 if ! IFS= read -r _turn; then
   exit 0
@@ -259,11 +254,19 @@ if [ "$CLAUDE_CODE_EXTRA_BODY" = '{"custom":true}' ]; then
   printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error":false,"result":"NATIVE_BODY"}\n'
   exit 0
 fi
+case " $* " in
+  *" --resume claude-s1 "*) ;;
+  *) exit 41 ;;
+esac
+case "$_turn" in
+  *'"session_id":"claude-s1"'*) ;;
+  *) exit 42 ;;
+esac
 if [ -n "$CLAUDE_CODE_EXTRA_BODY" ]; then
-  printf '{"type":"result","subtype":"error_during_execution","session_id":"claude-s1","is_error":true,"result":"400 error: prompt_cache_key is not supported"}\n'
+  printf '{"type":"result","subtype":"error_during_execution","session_id":"claude-s1","is_error":true,"result":"400 error: prompt_cache_key is not supported","usage":{"input_tokens":10,"cache_read_input_tokens":6,"cache_creation_input_tokens":2,"output_tokens":7}}\n'
   exit 1
 fi
-printf '{"type":"result","subtype":"success","session_id":"claude-s2","is_error":false,"result":"RETRY_OK mcp-tok-hidden"}\n'
+printf '{"type":"result","subtype":"success","session_id":"claude-s1","is_error":false,"result":"NEXT_OK mcp-tok-hidden"}\n'
 exit 0
 `
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
@@ -323,11 +326,28 @@ exit 0
 			t.Fatalf("state=%s err=%v", got.State, err)
 		}
 	})
-	receipt, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
-	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "RETRY_OK [已脱敏]" ||
+	req.NativeSessionID = "claude-s1"
+	var processes, accepts int
+	receipt, err := p.Run(t.Context(), req, func(e domain.ProviderEvent) error {
+		if e.Process != nil {
+			processes++
+		}
+		if e.AcceptedAt != nil {
+			accepts++
+		}
+		return nil
+	})
+	if err != nil || receipt.State != domain.RunFailed || processes != 1 || accepts != 1 || receipt.NativeSessionID != req.NativeSessionID ||
+		receipt.Provider == nil || receipt.Provider.PromptCacheKeyApplied == nil || *receipt.Provider.PromptCacheKeyApplied ||
+		receipt.Usage == nil || *receipt.Usage != (domain.Usage{InputTokens: 18, CacheReadTokens: 6, OutputTokens: 7}) || receipt.Accounting == nil {
+		t.Fatalf("rejected run: processes=%d accepts=%d receipt=%+v err=%v", processes, accepts, receipt, err)
+	}
+	req.ClaimToken, req.Prompt = "claim-next", "继续"
+	receipt, err = p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+	if err != nil || receipt.State != domain.RunSucceeded || receipt.NativeSessionID != req.NativeSessionID || receipt.Text != "NEXT_OK [已脱敏]" ||
 		receipt.Provider == nil || receipt.Provider.Trust != domain.TrustedLocal ||
 		receipt.Provider.PromptCacheKeyApplied == nil || *receipt.Provider.PromptCacheKeyApplied {
-		t.Fatalf("Run after cache-key retry = %+v, err = %v", receipt, err)
+		t.Fatalf("Run after cache-key rejection = %+v, err = %v", receipt, err)
 	}
 	if entry, _ := p.lookup("claude"); !entry.driver.(*claudeDriver).isClaudeCacheKeyRejected("http://127.0.0.1:19999") {
 		t.Fatal("endpoint was not cached as rejecting prompt_cache_key")
@@ -570,12 +590,18 @@ func TestClaudeLimitsRequireFailedTurnAndMatchingSession(t *testing.T) {
 			w, _ := claudeTestPipeWire(t, tc.frames)
 			conn := claudeConnection{w: w}
 			res, err := conn.runTurn(domain.RunRequest{Prompt: "检查"})
+			if tc.name == "wrong session" {
+				if !errors.Is(err, protocolError) || res.failure != nil || res.promptCacheRejected {
+					t.Fatalf("foreign result accepted: %+v err=%v", res, err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			if tc.want == "" {
-				if res.failure != nil {
-					t.Fatalf("unexpected failure %+v", res.failure)
+				if res.failure != nil || res.promptCacheRejected {
+					t.Fatalf("unexpected failure %+v", res)
 				}
 				return
 			}

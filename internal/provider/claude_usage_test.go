@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -144,8 +145,24 @@ func TestClaudeUsageWholeEstimateStaysOnTurn(t *testing.T) {
 }
 
 func TestClaudeUsageResultMustMatchSession(t *testing.T) {
-	res := readClaudeUsage(t, []string{claudeStart, claudeDelta, claudeStop, strings.Replace(claudeSummary, "test-claude", "unrelated", 1)}, "")
-	if len(res.calls) != 0 {
-		t.Fatalf("unrelated summary accepted: %+v", res.calls)
+	const init = `{"type":"system","subtype":"init","session_id":"test-claude"}`
+	foreign := strings.Replace(claudeSummary, "test-claude", "unrelated", 1)
+	for _, tc := range []struct {
+		name, resume string
+		frames       []string
+	}{
+		{"foreign", "", []string{init, claudeStart, claudeDelta, claudeStop, foreign}},
+		{"nested", "", []string{init, strings.Replace(claudeSummary, `"type":`, `"parent_tool_use_id":"child","type":`, 1)}},
+		{"cold resume", "test-claude", []string{foreign}},
+		{"changed init", "", []string{init, strings.Replace(init, "test-claude", "unrelated", 1), foreign}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _ := claudeTestPipeWire(t, tc.frames)
+			c := claudeConnection{w: w, accept: func(string) error { t.Fatal("unexpected acceptance"); return nil }}
+			res, err := c.runTurn(domain.RunRequest{Prompt: "核对", NativeSessionID: tc.resume})
+			if !errors.Is(err, protocolError) || res.accepted || res.text != "" || res.usage != nil || res.accounting != nil || len(res.calls) != 0 || c.sessionID == "unrelated" {
+				t.Fatalf("unrelated result accepted: %+v err=%v", res, err)
+			}
+		})
 	}
 }
