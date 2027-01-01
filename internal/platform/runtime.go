@@ -983,7 +983,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			}
 		}
 		job.taskBefore = s.observeTaskArtifacts(ctx, job, plan.request.TaskArtifacts)
-		var events turnEvents
+		events := turnEvents{sessionReason: plan.sessionReason}
 		runCtx, cancel := context.WithCancel(ctx)
 		receipt, err = events.execute(runCtx, cancel, job.node.Transport.Run, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&

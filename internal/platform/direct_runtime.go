@@ -116,7 +116,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer p.workspace.Close()
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	stream := &directStream{token: j.turn.ClaimToken}
+	stream := &directStream{turnEvents: turnEvents{sessionReason: p.next.reason}, token: j.turn.ClaimToken}
 	if err == nil {
 		if !j.chat.Handoff {
 			s.directStreams.Store(j.turn.ID, stream)

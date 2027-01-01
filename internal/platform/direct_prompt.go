@@ -251,12 +251,12 @@ type directPlan struct {
 func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
 	if j.chat.Handoff {
 		_, err := s.currentDirectAdmission(ctx, r, j)
-		return preparedBotSession{}, sessionContinuation{revision: string(j.turn.ID)}, err
+		return preparedBotSession{}, sessionContinuation{reason: sessionSingleUse, revision: string(j.turn.ID)}, err
 	}
 	if j.turn.BrowserRead != nil {
 		_, err := s.currentDirectAdmission(ctx, r, j)
 		session := j.chat.Session
-		return preparedBotSession{}, sessionContinuation{rotate: session.NativeID != "" || session.Revision != ""}, err
+		return preparedBotSession{}, sessionContinuation{reason: sessionSingleUse, rotate: session.NativeID != "" || session.Revision != ""}, err
 	}
 	prepared, err := prepareBotSession(directRef(j.chat), func() (data botSessionData, err error) {
 		a, err := s.currentDirectAdmission(ctx, r, j)

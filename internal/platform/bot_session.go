@@ -98,6 +98,7 @@ type preparedBotSession struct {
 }
 
 type sessionContinuation struct {
+	reason        sessionReason
 	contactMode   domain.BotContactMode
 	revision      string
 	nativeID      string
@@ -186,13 +187,23 @@ func (s preparedBotSession) continuation(channelContext string) sessionContinuat
 	}
 	next := sessionContinuation{revision: revision(s.generation)}
 	current := s.progress
-	if s.singleUse == "" && current.nativeID != "" && s.resume {
-		switch current.revision {
-		case next.revision:
-			next.nativeID, next.afterSequence = current.nativeID, current.delivered
-		case "compacted:" + next.revision:
-			next.nativeID = current.nativeID
-		}
+	switch {
+	case s.singleUse != "":
+		next.reason = sessionSingleUse
+	case current.nativeID == "" && current.revision == "":
+		next.reason = sessionNew
+	case !s.resume:
+		next.reason = sessionResumeUnsupported
+	case current.nativeID == "" && current.revision == next.revision:
+		next.reason = sessionMissingNativeID
+	case current.nativeID != "" && current.revision == next.revision:
+		next.reason = sessionResumed
+		next.nativeID, next.afterSequence = current.nativeID, current.delivered
+	case current.nativeID != "" && current.revision == "compacted:"+next.revision:
+		next.reason = sessionCompacted
+		next.nativeID = current.nativeID
+	default:
+		next.reason = sessionRevisionChanged
 	}
 	if next.nativeID == "" && (current.nativeID != "" || current.revision != "" && current.revision != next.revision) {
 		next.rotate = true
