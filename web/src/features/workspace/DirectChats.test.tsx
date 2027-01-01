@@ -217,15 +217,15 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   const event = await within(list).findByRole("article", { name: "" });
   expect(event).toHaveAccessibleDescription(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`);
   expect(event).toHaveTextContent("林青已添加例行任务");
-  expect(within(event).getByRole("button", { name: "与林青私聊" })).toHaveTextContent("林青");
+  expect(await within(event).findByRole("button", { name: "与林青私聊" })).toHaveTextContent("林青");
   const current = within(await within(list).findByRole("region", { name: "当前运行" }));
   expect(current.getByRole("status")).toHaveTextContent("正在回复");
-  const link = current.getByRole("button", { name: "与林青私聊" });
+  const link = await current.findByRole("button", { name: "与林青私聊" });
   expect(link).toHaveTextContent(/^林青$/);
   fireEvent.click(link);
   expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
   expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBeNull();
-  const actor = current.getByRole("button", { name: "查看 Bot 林青" });
+  const actor = await current.findByRole("button", { name: "查看 Bot 林青" });
   expect(actor.textContent).toBe("");
   expect(actor.querySelector("svg")).toBeVisible();
   fireEvent.click(actor);
@@ -1101,7 +1101,7 @@ it("只有服务端确认只读后才能清除待确认发送与核对，已读�
   fireEvent.click(button("写入待确认"));
   const journal = within(screen.getByRole("region", { name: "工作区设置" }));
   const verify = () => journal.getByRole("button", { name: "核对已读回执" });
-  const retries = journal.getAllByRole("button", { name: "重试原请求" });
+  const retries = await journal.findAllByRole("button", { name: "重试原请求" });
   expect(retries).toHaveLength(2);
   for (const retry of retries) expect(retry).toBeDisabled();
   expect(verify()).toBeDisabled();

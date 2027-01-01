@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { budgetsPath } from "../../api/budgets";
@@ -48,7 +48,8 @@ const click = (name: string) => fireEvent.click(button(name));
 const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 const openReport = async () => fireEvent.click(await screen.findByRole("button", { name: "查看巡检结果" }));
 
-function mount(handle?: (path: string, init: RequestInit) => Response | undefined, initial?: InspectionGrant | string) {
+function mount(handle?: (path: string, init: RequestInit) => Response | undefined, initial?: InspectionGrant | string,
+  onRender?: () => void) {
   const writes: { path: string; body: unknown; key: string | null }[] = [];
   const reads: string[] = [];
   const onLocate = vi.fn();
@@ -91,7 +92,7 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
         revision={0} onRefresh={vi.fn()} onClose={() => open(undefined)} onLocate={onLocate} onAccepted={onAccepted} />}
     </>;
   }
-  render(<View />);
+  render(onRender ? <Profiler id="schedule" onRender={onRender}><View /></Profiler> : <View />);
   return { writes, reads, onLocate, onAccepted };
 }
 
@@ -159,6 +160,22 @@ it("从定时工作选择可用的项目和 Bot，提交时排除私聊草稿与
   expect(writes).toEqual([{ path: schedulesPath, key: expect.any(String), body: {
     title: plan.title, rule: plan.rule, target: plan.target,
   } }]);
+});
+
+it("巡检授权可选时立即切回窗口也会复核预算", async () => {
+  let offline = false;
+  const { reads } = mount(path => {
+    if (path === grantsPath) return Response.json([grant]);
+    if (path === budgetsPath && offline) return Response.json({ error: { message: "暂时离线" } }, { status: 503 });
+  }, grant, () => {
+    const selector = screen.queryByLabelText<HTMLSelectElement>("巡检授权");
+    if (offline || !selector || selector.disabled || !screen.queryByText("review")) return;
+    offline = true;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(offline).toBe(true));
+  await screen.findByText(/预算读取失败.*暂时离线/);
+  expect(reads.filter(p => p === budgetsPath)).toHaveLength(2);
 });
 
 it("预选授权在创建前失效，刷新不自动切换到同一 Bot 的新授权，回执错配仅核对原请求", async () => {
