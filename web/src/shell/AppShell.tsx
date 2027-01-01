@@ -4,6 +4,7 @@ import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
+import { AboutHelp } from "./AboutHelp";
 import { SettingsExit } from "./settingsExit";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -208,6 +209,7 @@ export function AppShell({
           </Button>
         </div>}
         {navigation.map(navButton)}
+        <AboutHelp />
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
         {status === "offline" && <p className="connection-warning" role="status">{t(connection.offline)}</p>}

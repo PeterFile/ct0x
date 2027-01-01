@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { diagnosticReport } from "./diagnostics";
 import { eventRevision, useEvents } from "./events";
 import { useQuery } from "./queries";
 import { useWorkspaceChanges } from "../features/changes/useWorkspaceChanges";
@@ -146,4 +147,34 @@ it("主机重启后接受新工作区流的低序号，拒绝同连接倒退和�
   expect(next.closed).toBe(true);
   act(() => Source.sources[2].snapshot(1, "resumed"));
   expect(result.current.data?.branch).toBe("resumed");
+});
+
+it("订阅故障只记断开和恢复，重试、切后台、事件详情均不写入日志", () => {
+  const before = JSON.parse(diagnosticReport()).length;
+  renderHook(() => useEvents());
+  const first = Source.sources[0];
+  act(() => first.onopen?.());
+  act(() => first.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "message", id: "private" }) })));
+  act(() => first.onerror?.());
+  act(() => vi.advanceTimersByTime(500));
+  act(() => Source.sources[1].onerror?.());
+  act(() => vi.advanceTimersByTime(1000));
+  act(() => Source.sources[2].onopen?.());
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  act(() => first.onerror?.());
+  expect(JSON.parse(diagnosticReport()).slice(before)).toEqual([
+    { event: "stream.offline", at: Date.now() - 1000 },
+    { event: "stream.restored", at: Date.now() },
+  ]);
+});
+
+it("重新载入关闭订阅不记为断线", () => {
+  const before = diagnosticReport();
+  const view = renderHook(() => useEvents());
+  act(() => Source.sources[0].onopen?.());
+  act(() => Source.sources[0].onerror?.());
+  view.unmount();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(diagnosticReport()).toBe(before);
+  expect(Source.sources).toHaveLength(1);
 });

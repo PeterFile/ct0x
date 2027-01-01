@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { channelPath, query, readLocal, writeLocal } from "./client";
+import { recordDiagnostic } from "./diagnostics";
 import { applyLiveActivity } from "./liveActivity";
 import { eventsPath } from "./types";
 import type { LiveRunActivity } from "./liveActivity";
@@ -60,6 +61,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
   const [durable] = useState(() => ({
     cursor: readLocal(cursorKey, ""),
     baseline: true,
+    disconnected: false,
     events: new Map<string, WorkspaceEvent>(),
     reset: false,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -132,6 +134,8 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       connection.onopen = () => {
         if (!active()) return;
         delay = 500;
+        if (durable.disconnected) recordDiagnostic("stream.restored");
+        durable.disconnected = false;
         if (durable.baseline || !durable.cursor) {
           durable.baseline = false;
           setChanges(({ revision }) => ({ revision: revision + 1, reset: revision + 1, events: new Map() }));
@@ -160,7 +164,11 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
         connection.close();
         setStatus("offline");
         setActivity(previous => previous.selection === selection ? { ...previous, fresh: false } : previous);
-        retry = setTimeout(connect, delay);
+        retry = setTimeout(() => {
+          if (!durable.disconnected) recordDiagnostic("stream.offline");
+          durable.disconnected = true;
+          connect();
+        }, delay);
         delay = Math.min(delay * 2, 15_000);
       };
     }
