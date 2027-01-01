@@ -15,6 +15,7 @@ func TestSelectedTaskSwitchCarriesAllTrees(t *testing.T) {
 	for _, mode := range []string{"wait", "force", "retry"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _ := simulatedRepositoryTask(t, domain.BoundaryEnforced)
+			provider := f.executor.(*simulatedRepositoryProvider)
 			first := f.next(t)
 			before := selectedTrees(t, f, first)
 			for _, tree := range before {
@@ -25,7 +26,7 @@ func TestSelectedTaskSwitchCarriesAllTrees(t *testing.T) {
 				action = domain.SwitchWait
 			}
 			if mode == "retry" {
-				f.executor.(*simulatedRepositoryProvider).refuseNext.Store(true)
+				provider.refuseNext.Store(true)
 			}
 			x := requestSwitch(t, f, first, action)
 			if mode == "wait" {
@@ -37,6 +38,9 @@ func TestSelectedTaskSwitchCarriesAllTrees(t *testing.T) {
 			if mode == "retry" {
 				var blocked domain.TaskDetails
 				waitFor(t, func() bool {
+					if provider.refuseNext.Load() {
+						return false
+					}
 					var err error
 					blocked, err = f.s.Task(f.ctx, f.scope, f.task.ID)
 					return err == nil && blocked.Status == domain.TaskFailed && blocked.RetryExecutorSwitch != nil
