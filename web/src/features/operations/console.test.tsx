@@ -313,7 +313,7 @@ it("同一会话只显示一个摘要，按需切换历史轮次并保留会话�
   expect(detail.getByText(/切换轮次.*正在查看历史轮次/)).toHaveFocus();
   expect(detail.queryByText("第一次导出")).toBeNull();
   expect(detail.getByText("最近一轮")).toBeVisible();
-  expect(detail.getByText("1,239 Token")).toBeVisible();
+  expect(detail.getByText("1.24K Token")).toHaveAccessibleDescription("1,239 Token");
   expect(index.getAllByRole("button")).toHaveLength(1);
   expect(index.getByRole("button", { pressed: true })).toBeVisible();
 });

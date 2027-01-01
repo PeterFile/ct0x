@@ -14,6 +14,10 @@ export function useIconTips() {
     let warmGroup: Element | null = null;
     let activatedAt: DOMRect | undefined;
     let timer: number | undefined;
+    const updates = new MutationObserver(() => {
+      if (anchor?.dataset.tip) tip.textContent = anchor.dataset.tip;
+      else hide();
+    });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (anchor && !anchor.getClientRects().length) hide();
     });
@@ -26,6 +30,7 @@ export function useIconTips() {
     function clearTip() {
       window.clearTimeout(timer);
       observer?.disconnect();
+      updates.disconnect();
       tip.remove();
       anchor = null;
       activatedAt = undefined;
@@ -39,6 +44,7 @@ export function useIconTips() {
       if (button.innerText?.trim() === text && button.scrollWidth <= button.clientWidth &&
           !Array.from(button.querySelectorAll("span")).some(label => label.scrollWidth > label.clientWidth)) return;
       observer?.observe(button);
+      if (button.dataset.tipOnClick === "also") updates.observe(button, { attributeFilter: ["data-tip"] });
       tip.toggleAttribute("data-instant", !!warmGroup?.contains(button));
       tip.textContent = text;
       (button.closest("dialog") ?? document.body).append(tip);
@@ -61,9 +67,10 @@ export function useIconTips() {
       if (activatedAt && event.type === "pointerover") return;
       if (!(event.target instanceof Element)) return;
       if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
-      if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
       const button = event.target.closest<HTMLElement>(selector);
-      if (!button || button === anchor || button.hasAttribute("data-tip-on-click") || button.getAttribute("aria-expanded") === "true") return;
+      if (!button || button === anchor || button.getAttribute("aria-expanded") === "true") return;
+      if (button.dataset.tipOnClick !== "also" &&
+          (button.hasAttribute("data-tip-on-click") || event.type === "focusin" && !event.target.matches(":focus-visible"))) return;
       const group = event.type === "pointerover" ? button.closest(groupSelector) : null;
       clearTip();
       anchor = button;
@@ -101,7 +108,8 @@ export function useIconTips() {
     document.addEventListener("focusout", leave, options);
     document.addEventListener("keydown", event => {
       if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229 && tip.isConnected &&
-          anchor?.hasAttribute("data-tip-on-click") && event.target instanceof Node && anchor.contains(event.target)) {
+          anchor?.hasAttribute("data-tip-on-click") &&
+          (anchor.dataset.tipOnClick === "also" || event.target instanceof Node && anchor.contains(event.target))) {
         event.preventDefault();
       }
       hide();

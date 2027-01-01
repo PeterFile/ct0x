@@ -183,7 +183,8 @@ it("未提供任何用量时不把首调和计划当成调用明细", async () =
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.queryByRole("button", { name: "用量构成" })).toBeNull();
   const metrics = within(trace.getByLabelText("本轮用量"));
-  for (const label of ["费用", "Token", "缓存读取", "模型调用"]) {
+  for (const label of ["Token", "缓存读取"]) expect(metrics.getByText(label).nextElementSibling).toHaveTextContent("暂不可用");
+  for (const label of ["费用", "模型调用"]) {
     expect(metrics.getByText(label).nextElementSibling).toHaveTextContent("未知");
   }
   expect(trace.queryByText(/拟调查预算/)).toBeNull();
@@ -244,6 +245,19 @@ it("本轮概览单行直接展示核心指标与零失败，搜索不改统计"
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
 });
 
+it("部分用量展示完整下限，调用数和失败数保留普通计数", async () => {
+  const usage = { ...stats.usage, input: 1_041_134, cache_read: 1_258, calls: 1_250 };
+  const partial = { ...sample, stats: { ...stats, incomplete_usage_runs: 1, failed_tools: 1_250, usage } };
+  const { section } = await open(async () => ({ ...graph, runs: [partial] }));
+  fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  const metrics = within(trace.getByLabelText("本轮用量"));
+  expect(metrics.getByText("≥ 1.04M")).toHaveAccessibleName("至少 1,042,400 Token");
+  expect(metrics.getByText("≥ 1.26K")).toHaveAccessibleDescription("至少 1,258 Token");
+  expect(metrics.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1,250");
+  expect(metrics.getByText("失败").nextElementSibling).toHaveTextContent("1,250");
+});
+
 it("缺报、调用下限、计价冲突和部分覆盖分别说明，未知失败不按零处理", async () => {
   const usage = { ...stats.usage, cache_write: 1, unknown_cache_writes: 1, subscription_costs: 1, subscription_usd: 0.000000001,
     turn_costs: { applied: 2, partial: 3, conflicts: 1, actual_usd: 0.01, estimated_usd: 0, subscription_usd: 0 } };
@@ -275,8 +289,8 @@ it("无效读数不计入总量，逐次截断或未知失败数不汇成零失�
   const trace = within(await screen.findByRole("dialog"));
   const metrics = within(trace.getByLabelText("本轮用量"));
   expect(trace.queryByRole("button", { name: "用量构成" })).toBeNull();
-  expect(metrics.getByText("Token").nextElementSibling).toHaveTextContent("未知");
-  expect(metrics.getByText("缓存读取").nextElementSibling).toHaveTextContent("未知");
+  expect(metrics.getByText("Token").nextElementSibling).toHaveTextContent("暂不可用");
+  expect(metrics.getByText("缓存读取").nextElementSibling).toHaveTextContent("暂不可用");
   expect(metrics.getByText("失败").nextElementSibling).toHaveTextContent("未知");
   expect(metrics.getByText("失败").nextElementSibling).not.toHaveAttribute("data-tone");
   expect(metrics.getByText("模型调用").nextElementSibling).toHaveTextContent("2");

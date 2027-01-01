@@ -1,9 +1,34 @@
 import { createElement, Fragment } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatShortDateTime, formatShortTime, statusTone, timestamp } from "./format";
+import { setLocale } from "../i18n";
+import { exactTokens, formatTokens, formatDateTime, formatShortDateTime, formatShortTime, statusTone, timestamp } from "./format";
 
 describe("format", () => {
+  it.each(["zh-CN", "en-US"] as const)("按十进制缩写 Token，保留完整读数 %s", async locale => {
+    await setLocale(locale, false);
+    try {
+      for (const [value, expected] of [
+        [0, "0"], [856, "856"], [999, "999"], [1_000, "1K"], [1_005, "1.01K"],
+        [1_250, "1.25K"], [12_480, "12.48K"], [128_000, "128K"], [999_994, "999.99K"],
+        [999_995, "1M"], [999_999, "1M"], [1_042_400, "1.04M"], [25_680_000, "25.68M"],
+        [999_994_999, "999.99M"], [999_995_000, "1B"], [999_999_999, "1B"], [1_250_000_000, "1.25B"],
+      ] as const) expect(formatTokens(value)).toBe(expected);
+      expect(exactTokens(1_042_400)).toBe("1,042,400");
+      expect(formatTokens(1_250, 1)).toBe("1.3K");
+      expect(formatTokens(999_949, 1)).toBe("999.9K");
+      expect(formatTokens(999_950, 1)).toBe("1M");
+      expect(formatTokens(999_950_000, 1)).toBe("1B");
+      for (const missing of [undefined, null, -1, 0.25, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+        const unavailable = locale === "zh-CN" ? "暂不可用" : "Unavailable";
+        expect(formatTokens(missing)).toBe(unavailable);
+        expect(exactTokens(missing)).toBe(unavailable);
+      }
+    } finally {
+      await setLocale("zh-CN", false);
+    }
+  });
+
   it("formats valid ISO timestamps and handles missing or invalid values", () => {
     const iso = "2026-12-17T03:32:19.321977Z";
     const full = formatDateTime(iso);

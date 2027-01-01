@@ -39,7 +39,9 @@ async (page, checkAvatarFrames) => {
     }
     const values = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
       Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
-    if (values["Token"] !== (receipt.usage.input_tokens + receipt.usage.output_tokens).toLocaleString("zh-CN") ||
+    const tokenValue = dialog.getByText("1.07K", { exact: true });
+    if (values["Token"] !== "1.07K" ||
+        await tokenValue.getAttribute("aria-description") !== (receipt.usage.input_tokens + receipt.usage.output_tokens).toLocaleString("zh-CN") + " Token" ||
         values["缓存读取"] !== String(receipt.usage.cache_read_tokens) ||
         values["工具调用"] !== String(receipt.tools.length) || values["失败"] !== "1" || values["费用"] !== "估算 $" + receipt.accounting.cost.amount) {
       throw new Error("追踪统计与原始回执不一致");

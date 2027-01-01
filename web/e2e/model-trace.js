@@ -33,11 +33,24 @@ async page => {
   const metrics = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
     Object.fromEntries(items.map(item => [item.querySelector("dt").textContent, item.querySelector("dd").textContent])));
   const tokens = calls.reduce((sum, c) => sum + c.input + c.output + c.cache_read + c.cache_write, 0);
-  if (tokens !== 2956 || metrics["Token"] !== tokens.toLocaleString("zh-CN") ||
+  if (tokens !== 2956 || metrics["Token"] !== "2.96K" ||
       metrics["模型调用"] !== "4" || metrics["工具调用"] !== "≥ 3" || metrics["失败"] !== "≥ 1" ||
-      metrics["缓存读取"] !== "1,258" ||
+      metrics["缓存读取"] !== "1.26K" ||
       !["实报 $0.011", "估算 $0.0015", "订阅等价 $0.0063", "未知 1 条"].every(label => metrics["费用"].includes(label))) {
     throw Error("统计与真实调用分量不符 " + JSON.stringify(metrics));
+  }
+  const total = dialog.getByText("2.96K", { exact: true });
+  const full = page.getByRole("tooltip").filter({ hasText: tokens.toLocaleString("zh-CN") + " Token" });
+  await total.hover();
+  await full.waitFor();
+  await page.keyboard.press("Escape");
+  await full.waitFor({ state: "detached" });
+  await total.focus();
+  await full.waitFor();
+  await page.keyboard.press("Escape");
+  if (await total.getAttribute("aria-description") !== "2,956 Token" ||
+      await dialog.getByText("1.26K", { exact: true }).getAttribute("aria-description") !== "1,258 Token") {
+    throw Error("读屏用量和缓存量与原始回执不一致");
   }
   if (/内部样本|内部编号|invalid\.test|模型调用 1/.test(await dialog.innerText())) throw Error("公开步骤出现私有字段或模型点行");
   if (await rows.locator('li[data-kind="model"]').count() !== 0 || await entries.count() !== 4) {

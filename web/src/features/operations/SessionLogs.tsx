@@ -8,10 +8,10 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { Disclosure } from "../../ui/Accordion";
-import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { exactTokens, formatDateTime, formatShortDateTime, formatTokens, statusTone, tokenHint } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { PickList, TimeHint } from "../../ui/RecordDisplay";
-import { CostLimits, count, UsageSummary } from "../usage/UsageFacts";
+import { CostLimits, UsageSummary } from "../usage/UsageFacts";
 import { query, usePage, type PanelContext } from "./shared";
 import { runStates } from "./tasks";
 import "./session-logs.css";
@@ -41,10 +41,15 @@ function subject(log: SessionLog) {
   return log.task_title || log.preview || (log.task_id ? t("任务会话") : t("频道聊天"));
 }
 
-function tokens(log: SessionLog) {
-  if (!log.usage?.calls && !log.usage?.aggregates) return t("用量未知");
-  const total = count(totalTokens(log.usage));
-  return log.incomplete_usage_runs ? t("已记录 {0} Token", total) : t("{0} Token", total);
+function tokens(log: SessionLog, format = formatTokens) {
+  if (!log.usage?.calls && !log.usage?.aggregates) return t("用量暂不可用");
+  const total = totalTokens(log.usage);
+  if (log.incomplete_usage_runs && !total) return t("用量暂不可用");
+  return log.incomplete_usage_runs ? t("至少 {0} Token", format(total)) : t("{0} Token", format(total));
+}
+
+function usageHint(log: SessionLog) {
+  if (log.usage?.calls || log.usage?.aggregates) return tokenHint(totalTokens(log.usage), tokens(log, exactTokens));
 }
 
 function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
@@ -66,7 +71,7 @@ function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boole
       </span>}
       <span className="log-metrics">
         <span>{[!log.native && t("无原生标识"), log.model || log.provider_id].filter(Boolean).join(" ")}</span>
-        <span>{t("{0} 轮", log.rounds)} {tokens(log)}</span>
+        <span {...inDirectory && usageHint(log)} tabIndex={undefined}>{t("{0} 轮", log.rounds)} {tokens(log)}</span>
       </span>
     </span>
     {!inDirectory && <span className="log-end">
@@ -91,7 +96,7 @@ export function SessionDirectory({ items, members, selected, onPick }: {
       <h4><Avatar id={member} size={22} />{name}</h4>
       <PickList items={logs} selected={selected} onPick={onPick} empty={t("没有运行记录。")}
         itemLabel={item => [runStates[item.state] ?? t("状态未知"), formatDateTime(item.created_at), subject(item), name,
-          item.project_name || item.project_id, item.channel_name || item.channel_id, t("{0} 轮", item.rounds), tokens(item),
+          item.project_name || item.project_id, item.channel_name || item.channel_id, t("{0} 轮", item.rounds), tokens(item, exactTokens),
           item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && t("{0} 轮异常", item.failed_rounds),
           item.failed_tools && t("有操作失败")].filter(Boolean).join(" ")}
         render={item => <SessionRow log={item} inDirectory />} />
@@ -132,13 +137,13 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
             <strong>{item.preview || subject(item)}</strong>
             <span className="log-metrics">
               {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <TimeHint at={item.created_at} className="log-time" empty={t("未记录")} />}
-              <span>{tokens(item)}</span>
+              <span {...!onSelect && usageHint(item)}>{tokens(item)}</span>
             </span>
           </span>
           <Activity log={item} />
         </>;
         return <li key={item.id}>
-          {onSelect ? <button type="button" className="log-round" aria-pressed={selected === item.id} onClick={() => onSelect(item)}>{row}</button> :
+          {onSelect ? <button type="button" className="log-round" {...usageHint(item)} aria-pressed={selected === item.id} onClick={() => onSelect(item)}>{row}</button> :
             <><div className="log-round">{row}</div><div className="log-links">{jump(item.message_id, t("定位消息"))}{jump(item.reply_message_id, t("查看答复"))}</div></>}
         </li>;
       })}
@@ -164,7 +169,7 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
     </p>}
     <div className="log-totals">
       <strong>{t("{0} 轮", log.rounds)}</strong>
-      <span>{tokens(log)}</span>
+      <span {...usageHint(log)}>{tokens(log)}</span>
       {(!repeated || log.failed_tools) && <span className="log-latest">
         {!repeated && <span>{log.rounds > 1 ? t("最近一轮") : t("列表记录")}</span>}
         <Activity log={log} hideState={repeated} />
@@ -187,7 +192,7 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
 
 function SidebarLog({ log, context }: LogProps) {
   const [open, setOpen] = useState(false);
-  return <Disclosure variant="plain" className="log-entry" open={open} onOpenChange={setOpen} label={<SessionRow log={log} />}>
+  return <Disclosure variant="plain" className="log-entry" summaryProps={usageHint(log)} open={open} onOpenChange={setOpen} label={<SessionRow log={log} />}>
     {open && <RoundList context={context} log={log} />}
   </Disclosure>;
 }

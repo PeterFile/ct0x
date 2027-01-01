@@ -3,6 +3,7 @@ import { relative, resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useIconTips } from "./useIconTips";
+import { formatTokens, tokenHint } from "./format";
 
 function Tools() {
   useIconTips();
@@ -253,6 +254,43 @@ it("仅带 aria-label 的纯图标按钮悬停和聚焦时都不弹出提示", (
   fireEvent.keyUp(close, { key: "Tab" });
   vi.advanceTimersByTime(300);
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("缩写 Token 可悬停、聚焦或轻触查看完整整数，Esc 只关闭提示", () => {
+  vi.useFakeTimers();
+  render(<><Tools /><span {...tokenHint(1_042_400)}>{formatTokens(1_042_400)}</span></>);
+  const amount = screen.getByText("1.04M");
+  expect(amount).toHaveAccessibleDescription("1,042,400 Token");
+  expect(amount.tabIndex).toBe(0);
+  fireEvent.pointerOver(amount);
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("1,042,400 Token");
+  fireEvent.pointerOut(amount);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  amount.focus();
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("1,042,400 Token");
+  expect(fireEvent.keyDown(amount, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerDown(amount, { pointerType: "touch" });
+  fireEvent.click(amount);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("1,042,400 Token");
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("原始 Token 刷新时更新精确提示，读数失效时收起", async () => {
+  const metric = (value?: number) => <><Tools /><span {...tokenHint(value)}>{formatTokens(value)}</span></>;
+  const view = render(metric(1_042_400));
+  fireEvent.click(screen.getByText("1.04M"));
+  expect(screen.getByRole("tooltip")).toHaveTextContent("1,042,400 Token");
+  view.rerender(metric(1_042_401));
+  await Promise.resolve();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("1,042,401 Token");
+  view.rerender(metric());
+  await Promise.resolve();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(screen.getByText("暂不可用")).not.toHaveAttribute("tabindex");
 });
 
 it("只为明确允许点按的时间在点按后显示完整提示，悬停和聚焦时不弹出，Esc 和滚动关闭", () => {

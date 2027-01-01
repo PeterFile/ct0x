@@ -378,8 +378,10 @@ it("新增限额保持空白，阻止零与超过六位精度的金额，允许�
 it("价格中的 Token 数量必须为正整数，清空后不会把上次的值写回去", async () => {
   const request = vi.fn().mockResolvedValue(report);
   await open(request);
+  expect(screen.getByText("每轮预计输入 10K、输出 1K Token")).toHaveAccessibleDescription("每轮预计输入 10,000、输出 1,000 Token");
   press(/编辑价格/);
   const field = screen.getByLabelText("每轮预计输入 Token");
+  expect(field).toHaveValue(10000);
   for (const value of ["0", "3.2", "", "10000001"]) {
     fireEvent.change(field, { target: { value } });
     fireEvent.blur(field);

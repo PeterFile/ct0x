@@ -59,7 +59,10 @@ async page => {
   const headers = await table.getByRole("columnheader").allInnerTexts();
   if (headers.join() !== "指标,累计,首次调用") throw new Error("两种口径没有分列");
   const figures = await table.evaluate(node => [1, 2].map(column =>
-    Object.fromEntries([...node.tBodies[0].rows].map(row => [row.cells[0].textContent, row.cells[column].textContent]))));
+    Object.fromEntries([...node.tBodies[0].rows].map(row => {
+      const cell = row.cells[column];
+      return [row.cells[0].textContent, cell.querySelector("[aria-description]")?.getAttribute("aria-description").replace(/ Token$/, "") ?? cell.textContent];
+    }))));
   for (const [index, record] of [run.receipt.usage, run.receipt.first_call_usage].entries()) {
     const item = figures[index];
     const number = value => value.toLocaleString("zh-CN");
@@ -70,6 +73,14 @@ async page => {
       throw new Error("成员用量与原始回执不一致");
     }
   }
+  const inputUsage = table.getByText("1.02K", { exact: true });
+  await inputUsage.evaluate(async node => {
+    node.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await inputUsage.click();
+  await page.getByRole("tooltip").filter({ hasText: run.receipt.usage.input_tokens.toLocaleString("zh-CN") + " Token" }).waitFor();
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: "mobile/member-usage.png" });
   await chat.click();
   if (await input.inputValue() !== draft) throw new Error("查看成员追踪后草稿丢失");

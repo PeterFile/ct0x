@@ -1,7 +1,7 @@
 import { getLocale } from "../../i18n";
 import { t } from "../../i18n/ui";
 import type { AgentRun, RunState, Scope } from "../../api/types";
-import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
+import type { UsageCall, UsageTotals } from "../../api/usage";
 import { money, turnCostNotes } from "../usage/costs";
 
 const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" } as const;
@@ -79,11 +79,6 @@ export function tokenCount(value: number) {
   return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString(getLocale()) : t("未知");
 }
 
-export function totalTokens(value: UsageTokens) {
-  const parts = [value.input, value.output, value.cache_read, value.cache_write];
-  return parts.every(part => Number.isSafeInteger(part) && part >= 0) ? tokenCount(tokenSum(value)) : t("未知");
-}
-
 function amount(basis: Basis, price: number) {
   return Object.hasOwn(prices, basis) && Number.isFinite(price) && price >= 0 ? t(prices[basis]) + " " + money(price) : t("未知");
 }
@@ -113,11 +108,6 @@ export function modelMetrics(stats: TraceStats) {
   }
   return {
     stats,
-    total: known ? totalTokens(usage) : t("未知"),
-    input: known ? tokenCount(usage.input) : t("未知"),
-    output: known ? tokenCount(usage.output) : t("未知"),
-    read: known ? tokenCount(usage.cache_read) : t("未知"),
-    write: known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : t("未知"),
     calls: usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : t("未知"),
     tools: recorded(stats.tool_calls, stats.incomplete_tool_runs > 0),
     costs: costs.length ? costs : [t("未知")],

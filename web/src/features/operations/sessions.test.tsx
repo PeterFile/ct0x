@@ -107,9 +107,9 @@ it("会话不符时隔离占用、采样、历史和用量，重读只请求本�
 });
 
 it.each([
-  [{ latest_tokens: undefined }, "未知 / 100,000 Token"],
-  [{ window_tokens: 0 }, "42,000 / 未知 Token"],
-  [{ latest_tokens: -1, window_tokens: -10 }, "未知 / 未知 Token"],
+  [{ latest_tokens: undefined }, "暂不可用 / 100K Token"],
+  [{ window_tokens: 0 }, "42K / 暂不可用 Token"],
+  [{ latest_tokens: -1, window_tokens: -10 }, "暂不可用 / 暂不可用 Token"],
 ])("缺测或无效的窗口 %j 不画百分比，保留可核对的读数和本代累计", async (partial, capacity) => {
   const request = async (url: string) => {
     if (url === path) return { items: [base] };
@@ -122,7 +122,7 @@ it.each([
   const meter = screen.getByRole("region", { name: "上下文占用" });
   expect(meter).toHaveTextContent(capacity);
   expect(meter).toHaveTextContent("实测");
-  expect(meter).toHaveTextContent("本轮峰值 51,000");
+  expect(meter).toHaveTextContent("本轮峰值 51K");
   expect(meter).not.toHaveTextContent(/%|Infinity|NaN/);
   expect(within(meter).queryByRole("meter")).toBeNull();
   expect(within(meter).getByRole("button").getAttribute("data-tip")).toContain(at);
@@ -156,7 +156,7 @@ it("日志与本代、成员和频道分别核实，错误轮次不展示消息�
   expect(area.getByText("已完成")).toBeVisible();
   expect(area.getByText("有操作失败")).toBeVisible();
   expect(area.getByText("1 轮异常")).toBeVisible();
-  expect(area.getByText("2 轮 已记录 70 Token")).toBeVisible();
+  expect(area.getByText("2 轮 至少 70 Token")).toBeVisible();
   expect(request.mock.calls.some(([url]) => url === rounds)).toBe(false);
   fireEvent.click(source);
   expect(await area.findByRole("alert")).toHaveTextContent("轮次与当前会话不符");
@@ -279,11 +279,12 @@ it("窗口超限保留真实读数和上限，本代累计只按本代总量展�
   expect(meter).toHaveAttribute("aria-valuemax", "100000");
   expect(meter).toHaveAttribute("aria-valuenow", "100000");
   expect(meter).toHaveAttribute("aria-valuetext", "137,500 / 100,000 Token，137.5%");
-  expect(screen.getByText("超出窗口 37,500 Token")).toBeVisible();
-  expect(screen.getByText("本轮峰值 155,000")).toBeVisible();
+  expect(screen.getByText("137.5K").parentElement).toHaveAccessibleDescription("137,500 / 100,000 Token");
+  expect(screen.getByText("超出窗口 37.5K Token")).toHaveAccessibleDescription("37,500 Token");
+  expect(screen.getByText("本轮峰值 155K")).toBeVisible();
   const usage = within(await screen.findByRole("region", { name: "累计消耗" }));
   expect(await usage.findByText("70")).toBeVisible();
-  expect(usage.queryByText(/100,000|137.5%/)).toBeNull();
+  expect(usage.queryByText(/100K|137.5%/)).toBeNull();
   expect(screen.queryByRole("slider")).toBeNull();
   fireEvent.click(usage.getByText("用量构成与费用"));
   expect(usage.getByText("输入").nextElementSibling).toHaveTextContent("71.4%");
@@ -310,7 +311,7 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   expect(reading).toHaveAttribute("aria-valuenow", "42000");
   expect(reading).toHaveAttribute("aria-valuemax", "100000");
   expect(reading).toHaveAttribute("aria-valuetext", "42,000 / 100,000 Token，42%");
-  expect(screen.getByText("本轮峰值 51,000")).toBeVisible();
+  expect(screen.getByText("本轮峰值 51K")).toBeVisible();
   expect(screen.getByText("实测")).toBeVisible();
   expect(await screen.findByText("70")).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", firstUsage, firstLogs]);
@@ -361,8 +362,8 @@ it("历史只合并同依据同原始时间的前后采样，保留跨日、缺�
   expect(rows[0].querySelector(".compaction-times time:last-of-type")?.parentElement).toHaveAttribute("aria-description", start);
   expect(rows[1]).toHaveTextContent("原生压缩失败");
   expect(rows[1]).toHaveTextContent("估算");
-  expect(rows[3]).toHaveTextContent("后续首轮 Token未知");
-  expect(rows[4]).toHaveTextContent("压缩前 Token未知");
+  expect(rows[3]).toHaveTextContent("后续首轮 Token暂不可用");
+  expect(rows[4]).toHaveTextContent("压缩前 Token暂不可用");
   expect(rows[4]).toHaveTextContent("后续首轮 Token0");
   expect(rows[5]).toHaveTextContent("终态未知");
   expect(rows[5]).toHaveTextContent("时间未检测");
@@ -417,14 +418,14 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(await screen.findByText("0%")).toBeVisible();
   expect(screen.getByText("估算")).toBeVisible();
   expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
-  expect(screen.getByText("本轮峰值 未知")).toBeVisible();
+  expect(screen.getByText("本轮峰值 暂不可用")).toBeVisible();
   fireEvent.click(screen.getByText("查看技术标识"));
-  expect(screen.getByText("本轮峰值 未知")).toBeVisible();
+  expect(screen.getByText("本轮峰值 暂不可用")).toBeVisible();
   expect(screen.getByText("采样时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
   expect(history.getByText("触发方式未知 原生压缩")).toBeVisible();
-  expect(history.getByText("42,000")).toBeVisible();
+  expect(history.getByText("42K")).toHaveAccessibleDescription("42,000 Token");
   expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
   fireEvent.click(history.getByRole("button", { name: "下一页历史" }));
   expect(await history.findByText("已建立替代会话")).toBeVisible();
@@ -517,7 +518,7 @@ it("本代的金额冲突和部分覆盖在展开前可见，展开后各自核�
   fireEvent.click(limits.closest("summary")!);
   expect(usage.getByText("1 轮仅部分覆盖，未补入差额。")).toBeVisible();
   expect(usage.getByText("2 轮费用冲突，未补入差额。")).toBeVisible();
-  expect(usage.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
+  expect(usage.getByText("缓存写入").nextElementSibling).toHaveTextContent("暂不可用");
   expect(usage.getByText("1 条记录未拆分缓存写入，已计入输入。")).toBeVisible();
   expect(usage.getAllByText("68")).toHaveLength(1);
 });
@@ -559,7 +560,7 @@ it("迟到的上一代账本与权限变更前的回执不能覆盖当前会话"
   fireEvent.click(screen.getByRole("button", { name: /第 2 代/, pressed: false }));
   expect(await screen.findByText("70")).toBeVisible();
   await act(async () => release({ ...report, totals: { ...report.totals, input: 9000 } }));
-  expect(screen.queryByText("9,020")).toBeNull();
+  expect(screen.queryByText("9.02K")).toBeNull();
   expect(await screen.findByText(/本代模型/)).toBeVisible();
   archived = true;
   rerender(<OperationsPanel {...props} revision={1} />);

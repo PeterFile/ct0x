@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
+import { formatTokens, tokenHint, tokenReading } from "../../ui/format";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import type { PanelContext } from "../operations/shared";
 import { money, turnCostNotes } from "./costs";
@@ -20,18 +21,18 @@ export function tokenParts(value: UsageTokens, unknownWrites = 0) {
     { name: t("输入"), value: value.input },
     { name: t("输出"), value: value.output },
     { name: t("缓存读取"), value: value.cache_read },
-    { name: t("缓存写入"), value: unknownWrites && !value.cache_write ? undefined : value.cache_write },
+    { name: t("缓存写入"), value: value.cache_write, lowerBound: unknownWrites > 0 },
   ];
 }
 
 export function TokenBreakdown({ value, unknownWrites = 0 }: { value: UsageTokens; unknownWrites?: number }) {
   const segments = tokenParts(value, unknownWrites);
   return <dl className="usage-numbers" aria-label={t("Token 构成")}>
-    {segments.map(({ name: label, value: part }) => {
-      const amount = part === undefined ? t("未知") : count(part);
+    {segments.map(({ name: label, value: part, lowerBound }) => {
+      const { text: amount, hint } = tokenReading(part, lowerBound);
       return <div key={label} data-long={amount.length > 14 || undefined}>
         <dt>{label}</dt>
-        <dd>{amount}</dd>
+        <dd {...hint}>{amount}</dd>
       </div>;
     })}
   </dl>;
@@ -67,7 +68,8 @@ function Costs({ totals }: { totals: UsageTotals }) {
 }
 
 export function UsageSummary({ totals, showTotal = true, breakdown }: { totals: UsageTotals; showTotal?: boolean; breakdown?: ReactNode }) {
-  const amount = count(totalTokens(totals));
+  const total = totalTokens(totals);
+  const amount = formatTokens(total);
   const callsText = [
     totals.calls > 0 && t("{0} 次调用", count(totals.calls)),
     totals.aggregates > 0 && t("{0} 条汇总", count(totals.aggregates)),
@@ -79,7 +81,7 @@ export function UsageSummary({ totals, showTotal = true, breakdown }: { totals: 
   if (breakdown) {
     return <div className="usage-summary" role="group" aria-label={t("累计用量")}>
       <div className="usage-overview">
-        {showTotal && <dl><div data-long={amount.length > 14 || undefined}><dt>{t("总 Token")}</dt><dd>{amount}</dd></div></dl>}
+        {showTotal && <dl><div data-long={amount.length > 14 || undefined}><dt>{t("总 Token")}</dt><dd {...tokenHint(total)}>{amount}</dd></div></dl>}
         <span>{callsText}</span>
       </div>
       {breakdown}
@@ -91,7 +93,7 @@ export function UsageSummary({ totals, showTotal = true, breakdown }: { totals: 
     <div className="usage-strip">
       {showTotal ? <div className="usage-total" data-long={amount.length > 14 || undefined}>
         <span className="usage-metric-label">{t("总 Token")}</span>
-        <strong className="usage-total-value">{amount}</strong>
+        <strong className="usage-total-value" {...tokenHint(total)}>{amount}</strong>
         <span className="usage-calls">{callsText}</span>
       </div> : <div className="usage-overview">
         <span>{callsText}</span>
@@ -116,6 +118,7 @@ export function UsageRecords({ rows, onMessageJump, defaultLimit }: {
   const hidden = rows.length - visible.length;
   return <div className="usage-records">
     {visible.map(row => {
+      const total = totalTokens(row);
       const origin = row.direct_chat_id ? { direct_chat_id: row.direct_chat_id } :
         row.project_id && row.channel_id ? { project_id: row.project_id, channel_id: row.channel_id } : undefined;
       const project = row.project_name || row.project_id;
@@ -130,7 +133,7 @@ export function UsageRecords({ rows, onMessageJump, defaultLimit }: {
       const hasMeta = Boolean(project || place || kindLabel);
       const hasActions = Boolean((row.message_id || row.reply_message_id) && origin && onMessageJump);
       return <div key={row.id} className="usage-record">
-        <Disclosure variant="plain" label={<>
+        <Disclosure variant="plain" summaryProps={tokenHint(total)} label={<>
           <span className="usage-subject">
             <strong>{row.member_name || row.bot_id || row.member_id} {row.model || t("未报告模型")}</strong>
             {hasMeta && <small className="usage-meta">
@@ -140,7 +143,7 @@ export function UsageRecords({ rows, onMessageJump, defaultLimit }: {
             </small>}
           </span>
           <span className="usage-amount">
-            <strong>{count(totalTokens(row))} Token</strong>
+            <strong>{formatTokens(total)} Token</strong>
             {costText && <small>{costText}</small>}
           </span>
         </>}>

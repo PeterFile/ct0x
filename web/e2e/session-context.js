@@ -41,8 +41,8 @@ async page => {
   if (await history.getByRole("listitem").count()) throw new Error("历史应默认折叠");
   await page.screenshot({ path: "session-overview.png" });
   await history.getByText("压缩历史", { exact: true }).click();
-  await history.getByText("42,000", { exact: true }).waitFor();
-  await history.getByText("13,000", { exact: true }).waitFor();
+  await history.getByText("42K", { exact: true }).waitFor();
+  await history.getByText("13K", { exact: true }).waitFor();
   const original = history.getByRole("listitem").first();
   if (await original.locator(".compaction-times time").first().getAttribute("datetime") !== data.items[0].requested_at ||
       await original.locator(".compaction-times time").last().getAttribute("datetime") !== data.items[0].finished_at ||
@@ -56,15 +56,18 @@ async page => {
       report.totals.calls !== 3 || report.totals.aggregates !== 2) throw new Error("累计消耗没有按当前会话读取");
   const logs = panel.getByRole("region", { name: "会话日志" });
   const records = logs.locator("summary");
-  await records.getByText(/2 轮 812,395 Token/).waitFor();
+  await records.getByText(/2 轮 812\.4K Token/).waitFor();
   if (await records.count() !== 1 || await logs.getByRole("button", { name: "定位消息" }).count()) throw Error("原生会话被拆成了多条调用");
-  await usage.getByText("812,420", { exact: true }).waitFor();
+  await usage.getByText("812.42K", { exact: true }).waitFor();
+  await usage.getByText("812.42K", { exact: true }).click();
+  await page.getByRole("tooltip").filter({ hasText: "812,420 Token" }).waitFor();
+  await page.keyboard.press("Escape");
   await usage.getByText("用量构成与费用").click();
   const summary = usage.getByRole("group", { name: "累计用量" });
-  for (const value of ["812,144", "15", "255", "6", "$0.00", "$0.0045", "$0.001", "2 条"]) {
+  for (const value of ["812.14K", "15", "255", "≥ 6", "$0.00", "$0.0045", "$0.001", "2 条"]) {
     await summary.getByText(value, { exact: true }).waitFor();
   }
-  if ((await meter.innerText()).includes("812,345")) throw new Error("累计用量不应计作当前窗口");
+  if ((await meter.innerText()).includes("812.35K")) throw new Error("累计用量不应计作当前窗口");
   await page.screenshot({ path: "session-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await button("请求压缩会话").waitFor();
@@ -91,7 +94,7 @@ async page => {
   await details.press("Enter");
   await records.press("Enter");
   const rounds = logs.getByRole("list", { name: "会话轮次" });
-  await rounds.getByText(/812,345 Token/).waitFor();
+  await rounds.getByText(/812\.35K Token/).waitFor();
   const roundTime = rounds.locator(".log-time").first();
   await roundTime.scrollIntoViewIfNeeded();
   await roundTime.hover();
@@ -125,9 +128,9 @@ async page => {
   await history.getByRole("heading", { name: /^压缩\s*已完成$/ }).waitFor();
   await history.getByText("已请求，等待回执", { exact: true }).waitFor({ state: "detached" });
   if ((await panel.innerText()).includes("等待回执")) throw new Error("压缩已完成后仍显示等待回执");
-  await usage.getByText("812,445", { exact: true }).waitFor();
+  await usage.getByText("812.45K", { exact: true }).waitFor();
   await page.screenshot({ path: "session-after.png" });
-  await records.getByText(/2 轮 812,395 Token/).waitFor();
+  await records.getByText(/2 轮 812\.4K Token/).waitFor();
   const refreshed = page.waitForResponse(r => {
     const url = new URL(r.url());
     return r.ok() && url.pathname === "/api/v1/me/session-logs" && url.searchParams.get("session_id") === data.session_id;
@@ -139,7 +142,7 @@ async page => {
   });
   await page.waitForFunction(() => window.channelSource?.readyState === EventSource.OPEN);
   await refreshed;
-  await usage.getByText("812,445", { exact: true }).waitFor();
+  await usage.getByText("812.45K", { exact: true }).waitFor();
   await records.press("Enter");
   await rounds.getByRole("button", { name: "查看答复" }).first().click();
   const current = report.items[0];

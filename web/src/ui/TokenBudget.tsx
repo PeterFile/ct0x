@@ -13,6 +13,7 @@ import {
 } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Bell, Coins } from "lucide-react";
+import { formatTokens, tokenHint, tokenReading } from "./format";
 import { formatProgressPercent } from "./Progress";
 import { useReduce } from "./useReduce";
 import "./token-budget.css";
@@ -93,17 +94,6 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 
 function safeNonNegative(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function defaultFormatValue(value: number): string {
-  if (!Number.isFinite(value) || value === 0) return "0";
-  const abs = Math.abs(value);
-  const sign = value < 0 ? "-" : "";
-  const compact = (scaled: number) => scaled.toFixed(1).replace(/\.0$/, "");
-  if (abs >= 1e9) return `${sign}${compact(abs / 1e9)}B`;
-  if (abs >= 1e6) return `${sign}${compact(abs / 1e6)}M`;
-  if (abs >= 1e3) return `${sign}${compact(abs / 1e3)}K`;
-  return String(value);
 }
 
 function defaultFormatTotalSuffix(limitText: string): ReactNode {
@@ -196,7 +186,7 @@ function BudgetGroupPanel({
                     <span className="ui-token-budget-entry-detail">, {entry.detail}</span>
                   ) : null}
                 </div>
-                <span className="ui-token-budget-entry-ratio">
+                <span className="ui-token-budget-entry-ratio" {...tokenHint([entry.used, entry.limit])}>
                   {formatValue(entry.used)} / {formatValue(entry.limit)}
                 </span>
               </div>
@@ -226,7 +216,7 @@ function BudgetGroupPanel({
 }
 
 type Heading = Pick<TokenBudgetProps, "title" | "subtitle" | "icon">;
-type Total = { value: string; suffix: ReactNode; percent?: ReactNode };
+type Total = { value: string; suffix: ReactNode; percent?: ReactNode; tokens?: (number | undefined)[] };
 type UsageProps = Heading & {
   summary: Total | null;
   children?: ReactNode;
@@ -251,9 +241,9 @@ function BudgetHeading({ title, subtitle, icon, titleId }: Heading & { titleId?:
   );
 }
 
-function BudgetTotal({ value, suffix, percent }: Total) {
+function BudgetTotal({ value, suffix, percent, tokens }: Total) {
   return <div className="ui-token-budget-hero">
-    <div className="ui-token-budget-total">
+    <div className="ui-token-budget-total" {...tokenHint(tokens)}>
       <span className="ui-token-budget-total-value">{value}</span>{" "}
       <span className="ui-token-budget-total-suffix">{suffix}</span>
     </div>
@@ -282,8 +272,8 @@ function BudgetSegments({ segments, reduce }: {
   );
 }
 
-export function TokenDistribution({ parts, total, formatValue = defaultFormatValue, rows = false }: {
-  parts: readonly { name: string; value?: number }[];
+export function TokenDistribution({ parts, total, formatValue = formatTokens, rows = false }: {
+  parts: readonly { name: string; value?: number; lowerBound?: boolean }[];
   total: number;
   formatValue?: (value: number) => string;
   rows?: boolean;
@@ -297,8 +287,9 @@ export function TokenDistribution({ parts, total, formatValue = defaultFormatVal
     return <BudgetSegments segments={segments} reduce={reduce} />;
   }
   return <dl className="ui-token-budget-list" aria-label={t("Token 构成")}>
-    {parts.map(({ name, value }, index) => {
-      const percent = value !== undefined && total > 0 ? value / total * 100 : undefined;
+    {parts.map(({ name, value, lowerBound }, index) => {
+      const { text, hint } = tokenReading(value, lowerBound, formatValue);
+      const percent = !lowerBound && value !== undefined && total > 0 ? value / total * 100 : undefined;
       const color = resolveColor(index);
       return <div key={name} className="ui-token-share">
         <dt className="ui-token-budget-entry-name">
@@ -306,7 +297,7 @@ export function TokenDistribution({ parts, total, formatValue = defaultFormatVal
           {name}
         </dt>
         <dd>
-          <span className="ui-token-budget-entry-ratio">{value === undefined ? t("未知") : formatValue(value)}</span>
+          <span className="ui-token-budget-entry-ratio" {...hint}>{text}</span>
           {percent !== undefined && <span className="ui-token-budget-badge">{formatProgressPercent(percent)}</span>}
           {percent !== undefined && <div className="ui-token-budget-row-track" aria-hidden="true">
             <motion.div className="ui-token-budget-row-fill" initial={false}
@@ -347,7 +338,7 @@ function GroupedBudget({
   step = 1,
   forecastText,
   forecastTone = "warning",
-  formatValue = defaultFormatValue,
+  formatValue = formatTokens,
   formatTotalSuffix = defaultFormatTotalSuffix,
   formatUsedPercent = defaultFormatUsedPercent,
   formatAlertLabel = defaultFormatAlertLabel,
@@ -394,8 +385,8 @@ function GroupedBudget({
     () => entries.reduce((sum, entry) => sum + safeNonNegative(entry.used), 0),
     [entries],
   );
-  const resolvedTotalUsed = totalUsed !== undefined ? safeNonNegative(totalUsed) : activeEntriesUsedSum;
-  const usedPercent = safeLimit > 0 ? Math.round((resolvedTotalUsed / safeLimit) * 100) : 0;
+  const resolvedTotalUsed = totalUsed ?? activeEntriesUsedSum;
+  const usedPercent = safeLimit > 0 ? Math.round((safeNonNegative(resolvedTotalUsed) / safeLimit) * 100) : 0;
 
   const rows = useMemo<ResolvedEntry[]>(
     () =>
@@ -582,7 +573,8 @@ function GroupedBudget({
         ) : null}
       </header>
 
-      <BudgetTotal value={formatValue(resolvedTotalUsed)} suffix={formatTotalSuffix(formatValue(safeLimit))}
+      <BudgetTotal value={formatValue(resolvedTotalUsed)} suffix={formatTotalSuffix(formatValue(totalLimit))}
+        tokens={[resolvedTotalUsed, totalLimit]}
         percent={formatUsedPercent(usedPercent)} />
 
       <div className="ui-token-budget-overview">
