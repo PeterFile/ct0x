@@ -1157,6 +1157,33 @@ it("同名同职责且短标识相撞时，姓名、头像和通知均指向各�
   expect(line).toHaveTextContent("林青创建了临时成员「林青」，已加入频道");
 });
 
+it("重新入群后只有当前成员通知能插入提及，历史发言人仍打开原 Bot 资料", async () => {
+  const bot = { id: "review", name: "林青", avatar: { shape: "star", tint: "blue" } };
+  const previous = { ...member, bot_id: bot.id, status: "left" as const };
+  const current = { ...member, id: "new", bot_id: bot.id };
+  const left: Message = { ...message, source_kind: "platform", id: "m2", sequence: 2, content: "林青 退出了群聊" };
+  const joined = { ...left, sender_id: current.id, id: "m3", sequence: 3, content: "林青 加入了群聊" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/policy") ? Response.json({}) : page(joined, left, message)));
+  const onOpen = vi.fn();
+  render(<Chat {...chat([previous, current]).props} botGroup botLinks={{ bots: [bot], onOpen }} />);
+  const [oldLink, newLink] = await screen.findAllByRole("button", { name: "提及 林青" });
+  const input = screen.getByRole("textbox", { name: "消息" });
+  expect(oldLink).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(oldLink);
+  expect(input).toHaveValue("");
+  fireEvent.click(newLink);
+  expect(input).toHaveValue("@林青");
+  expect(onOpen).not.toHaveBeenCalled();
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    expect(screen.getAllByRole("button", { name: "Mention 林青" })[0]).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "View Bot 林青 (left)" }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(bot.id);
+  } finally {
+    await act(async () => { await setLocale("zh-CN", false); });
+  }
+});
+
 it.each(["加入了群聊", "退出了群聊"])("同名 Bot %s时从通知打开事件所指的 Bot", async action => {
   const open = vi.fn();
   const bots = ["one", "two"].map(id => ({ id, name: "林青", avatar: { shape: "star", tint: "blue" } }));
