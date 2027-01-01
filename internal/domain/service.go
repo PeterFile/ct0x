@@ -137,6 +137,10 @@ type GatedLaunchProvider interface {
 	GatesLaunch(providerID string) bool
 }
 
+type SessionProcessInspector interface {
+	ParkedSession(RunRequest, ExecutionReceipt) (discard func())
+}
+
 type ModelAccountProvider interface {
 	AlternateModelCandidate(ProviderSelection) func(model string) bool
 }

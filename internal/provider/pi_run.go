@@ -9,42 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
 )
 
-const nativeIdleLimit = 8
-const piIdleTime = 5 * time.Minute
 const piRebindCommand = "aw-member-rebind"
 const piBindingAck = "member-binding.ack"
 
-type nativeScope struct {
-	binary                                             domain.ProviderSelection
-	binding                                            *executableBinding
-	cwd, model, effort, instructions, cacheKey, mcpURL string
-	networkMode                                        domain.NetworkMode
-	trust                                              domain.TrustLevel
-	boundaryKey                                        string
-}
-
-type piRun struct {
-	wire            *wire
-	steering        *turnSteering
-	scope           nativeScope
-	identity        domain.ProcessIdentity
-	native          string
-	claim           [32]byte
-	dir, bindingDir string
-	boundary        boundaryResult
-	idle            *time.Timer
-	expires         time.Time
-	cancelled       bool
-	signalled       bool
-	retired         bool
-	questions       bool
-}
+type piRun sessionWorker[struct{}]
 
 func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
@@ -112,109 +85,43 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 			account.baseURL, account.api = selected.BaseURL, selected.API
 		}
 	}
-	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust, req.Boundary.Fingerprint()}
-	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !account.named && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
-	id := req.SessionID
-
-	p.runMu.Lock()
-	if p.closed {
-		p.runMu.Unlock()
-		return r, domain.Unavailable
+	files := profilePaths(account.source, piProfileLinks...)
+	files = append(files, profilePaths(account.source, "auth.json", "settings.json", "extensions", "packages", "npm/node_modules")...)
+	files = append(files, filepath.Join(req.CWD, "AGENTS.md"), filepath.Join(req.CWD, ".pi", "settings.json"))
+	turn, err := p.acquire(ctx, binary, binding, req, event, !account.named, files...)
+	if err != nil {
+		return r, err
 	}
-	run := p.piRuns[id]
-	warm := false
-	if run != nil {
-		if !run.retired && (run.idle == nil || (req.ClaimToken != "" && run.claim == claim)) {
-			p.runMu.Unlock()
-			return r, domain.Conflict
+	run := (*piRun)(turn.sessionWorker)
+	signalled, retireAfterRun := false, false
+	turn.claim.interrupt = func(ctx context.Context) error {
+		if cancelRequested(turn.claim.cancel) {
+			return nil
 		}
-		warm = !run.retired && reusable && time.Now().Before(run.expires) && run.scope == scope && run.questions == (req.OpenQuestion != nil) && run.native == req.NativeSessionID
-		if warm {
-			run.idle.Stop()
-			run.idle = nil
-		} else {
-			if absent, _ := p.closePi(id, run); !absent {
-				p.runMu.Unlock()
-				return domain.ExecutionReceipt{State: domain.RunUnknown, Process: run.identity, Reason: "提供方进程组退出未获证实，需对账"}, protocolError
-			}
-			run = nil
+		sent, err := signalProcess(ctx, run.identity)
+		if err == nil {
+			close(turn.claim.cancel)
+			signalled = sent
 		}
+		return err
 	}
-	if run == nil {
-		run = &piRun{scope: scope, questions: req.OpenQuestion != nil}
-		p.piRuns[id] = run
-	}
-	run.claim = claim
-	p.runMu.Unlock()
-
-	retireAfterRun := false
 	defer func() {
-		p.runMu.Lock()
-		defer p.runMu.Unlock()
-		keep := reusable && err == nil && r.State == domain.RunSucceeded && !retireAfterRun && !run.cancelled && !p.closed
-		absent := false
-		if keep && os.Remove(run.bindingPath()) == nil {
-			run.native = r.NativeSessionID
-			p.keepPi(id, run)
-		} else {
-			var clean bool
-			absent, clean = p.closePi(id, run)
-			settledAndDrained := retireAfterRun && absent
-			if run.signalled && absent && r.Process == run.identity && r.AcceptedAt != nil &&
-				(r.State == domain.RunAborted || r.State == domain.RunUnknown && r.Reason == "") {
-				r.State, r.Text, r.Reason = domain.RunAborted, "", "本轮已中断，已确认 Pi 进程组退出"
-				err = nil
-			} else if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
-				if r.State == domain.RunNotStarted {
-					r.WriteEvidence = domain.WriteInputNotSent
-				}
-				r.State = domain.RunUnknown
-				r.Reason = "提供方进程组退出未获证实，需对账"
-			}
+		if retireAfterRun || req.MCPToken != "" && run.bindingDir != "" && os.Remove(run.bindingPath()) != nil {
+			turn.reusable = false
 		}
-		if r.State == domain.RunUnknown {
-			r.ContextWindow = nil
-			if r.Reason == "" {
-				r.Reason = "提供方未返回可核验的终态，需对账"
-			}
+		turn.finish(&r, &err)
+		if signalled && run.identity.PID == 0 && r.AcceptedAt != nil &&
+			(r.State == domain.RunAborted || r.State == domain.RunUnknown && r.Reason == "") {
+			r.State, r.Text, r.Reason = domain.RunAborted, "", "本轮已中断，已确认 Pi 进程组退出"
+			err = nil
 		}
-		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
-			now := time.Now().UTC()
-			r.FinishedAt = &now
-		}
+		finishNativeReceipt(&r)
 	}()
 
-	if warm {
-		identity := run.identity
-		r.Process = identity
-		r.BoundaryEnforcement, r.BoundaryReason = run.boundary.Enforcement, run.boundary.Reason
-		if err = binding.launchGate(event)(domain.ProviderEvent{Process: &identity}); err != nil {
-			return r, err
-		}
-		p.runMu.Lock()
-		cancelled := run.cancelled || p.closed
-		p.runMu.Unlock()
-		if cancelled || ctx.Err() != nil {
-			return r, domain.Unavailable
-		}
-		run.wire.ctx = ctx
-	}
 	var state piState
 	for {
-		if !warm {
-			uncertain, startErr := p.startPi(ctx, run, req, account, event)
-			r.BoundaryEnforcement, r.BoundaryReason = run.boundary.Enforcement, run.boundary.Reason
-			if startErr != nil {
-				if req.WorktreeVolume != nil || run.boundary.gate != nil && uncertain {
-					r.Process = run.identity
-				}
-				if uncertain {
-					r.State = domain.RunUnknown
-				}
-				return r, startErr
-			}
-			r.Process = run.identity
+		if err = p.startPi(turn, req, account, &r); err != nil {
+			return r, err
 		}
 		state, err = run.verifiedState(ctx, req, account.model, resolveAtLaunch)
 		if err == nil && !resolveAtLaunch && account.baseURL != "" && (account.baseURL != state.Model.BaseURL || account.api != state.Model.API) {
@@ -238,24 +145,19 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 			r.State = domain.RunUnknown
 			return r, rebindErr
 		}
-		if !warm || rebindErr == executableChanged {
+		if !turn.warm || rebindErr == executableChanged {
 			return r, rebindErr
 		}
-		p.runMu.Lock()
-		if run.cancelled || p.closed || ctx.Err() != nil {
-			p.runMu.Unlock()
+		p.forget(run.identity, turn.claim)
+		if cancelRequested(turn.claim.cancel) || p.isClosed() || ctx.Err() != nil {
 			return r, rebindErr
 		}
-		if absent, _ := p.closePi(id, run); !absent {
-			p.runMu.Unlock()
+		if !turn.dispose() {
 			r.State = domain.RunUnknown
 			return r, rebindErr
 		}
-		run = &piRun{scope: scope, claim: claim, questions: req.OpenQuestion != nil}
-		p.piRuns[id] = run
-		p.runMu.Unlock()
 		r.Process = domain.ProcessIdentity{}
-		warm = false
+		turn.warm = false
 	}
 	if err = binding.check(); err != nil {
 		return r, err
@@ -270,7 +172,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 		if active := newTurnSteering(binding, req, compact, "rpc"); active != nil {
 			steering = &piSteering{turnSteering: active, runtimeDir: p.runtimeDir}
 			p.runMu.Lock()
-			run.steering = active
+			turn.steering = active
 			p.runMu.Unlock()
 		}
 	}
@@ -339,46 +241,29 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 	return nil
 }
 
-func (p *piDriver) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
+func (p *piDriver) startPi(turn *sessionTurn[struct{}], req domain.RunRequest, account piAccountBinding, r *domain.ExecutionReceipt) error {
+	if turn.warm {
+		return turn.open(nil, scanPiFrames, r)
+	}
+	run := (*piRun)(turn.sessionWorker)
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
-		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
+		return domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
 	}
 	binding := ""
 	if req.MCPToken != "" {
 		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
 		if err != nil {
-			return false, err
+			return err
 		}
 		binding = run.bindingPath()
 	}
 	cmd, err := p.piCommand(run, req, account, binding)
 	if err != nil {
-		return false, err
+		return err
 	}
-	forward := run.scope.binding.launchGate(event)
-	bind := forward
-	if forward != nil {
-		bind = func(e domain.ProviderEvent) error {
-			p.runMu.Lock()
-			run.identity = *e.Process
-			p.runMu.Unlock()
-			return forward(e)
-		}
-	}
-	w, err := startWorkerWire(ctx, cmd, bind, run.boundary.gate, scanPiFrames)
-	if err != nil {
-		if err == executableChanged {
-			return w != nil, err
-		}
-		return w != nil, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
-	}
-	p.runMu.Lock()
-	run.identity = w.identity
-	run.wire = w
-	p.runMu.Unlock()
-	return false, nil
+	return turn.open(cmd, scanPiFrames, r)
 }
 
 func (r *piRun) bindingPath() string {
@@ -459,82 +344,6 @@ func (r *piRun) rebind(token string) (bool, error) {
 	return false, nil
 }
 
-func (p *piDriver) keepPi(id domain.ID, run *piRun) {
-	run.expires = time.Now().Add(piIdleTime)
-	run.idle = time.AfterFunc(piIdleTime, func() {
-		p.runMu.Lock()
-		defer p.runMu.Unlock()
-		if p.piRuns[id] == run && run.idle != nil && !time.Now().Before(run.expires) {
-			p.closePi(id, run)
-		}
-	})
-	var oldestID domain.ID
-	var oldest *piRun
-	idle := 0
-	for key, candidate := range p.piRuns {
-		if candidate.idle != nil {
-			idle++
-			if oldest == nil || candidate.expires.Before(oldest.expires) || (candidate.expires.Equal(oldest.expires) && key < oldestID) {
-				oldestID, oldest = key, candidate
-			}
-		}
-	}
-	if idle > nativeIdleLimit {
-		p.closePi(oldestID, oldest)
-	}
-}
-
-func (p *piDriver) closePi(id domain.ID, run *piRun) (absent, clean bool) {
-	if run.idle != nil {
-		run.idle.Stop()
-		run.idle = nil
-	}
-	clean = true
-	if run.wire != nil {
-		clean = run.wire.close()
-		run.wire = nil
-	}
-	absent = run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
-	run.retired = true
-	if run.bindingDir != "" {
-		_ = os.RemoveAll(run.bindingDir)
-	}
-	if absent {
-		_ = os.RemoveAll(run.dir)
-		delete(p.piRuns, id)
-	}
-	return absent, clean && absent
-}
-
-func (p *piDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	for _, run := range p.piRuns {
-		if run.identity != id || id.PID <= 1 {
-			continue
-		}
-		if run.idle != nil || run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
-			return domain.PreconditionFailed
-		}
-		run.cancelled = true
-		signalled, err := signalProcess(ctx, id)
-		run.signalled = run.signalled || signalled
-		return err
-	}
-	return confirmProcessAbsent(ctx, id)
-}
-
 func (p *piDriver) Close() error {
-	p.runMu.Lock()
-	p.closed = true
-	var err error
-	for id, run := range p.piRuns {
-		if run.idle != nil || run.retired {
-			if absent, _ := p.closePi(id, run); !absent {
-				err = protocolError
-			}
-		}
-	}
-	p.runMu.Unlock()
-	return errors.Join(err, p.routes.close())
+	return errors.Join(p.sessionPool.Close(), p.routes.close())
 }

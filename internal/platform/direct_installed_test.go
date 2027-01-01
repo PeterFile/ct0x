@@ -1,0 +1,206 @@
+package platform_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/provider"
+	"agentworkspace/internal/store"
+)
+
+type directSample struct {
+	started, bound, first, finished time.Time
+	text, resume                    string
+	err                             error
+	process                         domain.ProcessIdentity
+	receipt                         domain.ExecutionReceipt
+}
+
+type timedDirectRegistry struct {
+	*provider.DriverRegistry
+	samples chan directSample
+}
+
+func (r *timedDirectRegistry) Run(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	s := directSample{started: time.Now(), resume: req.NativeSessionID}
+	out, err := r.DriverRegistry.Run(ctx, req, func(e domain.ProviderEvent) error {
+		if err := emit(e); err != nil {
+			return err
+		}
+		if e.Process != nil {
+			s.process, s.bound = *e.Process, time.Now()
+		}
+		if e.Activity != nil && e.Activity.Text != "" && s.first.IsZero() {
+			s.first, s.text = time.Now(), e.Activity.Text
+		}
+		return nil
+	})
+	s.finished, s.receipt, s.err = time.Now(), out, err
+	r.samples <- s
+	return out, err
+}
+
+func TestDirectInstalledPiLatency(t *testing.T) {
+	path := os.Getenv("AW_TEST_DIRECT_PI_BINARY")
+	if path == "" {
+		t.Skip("set AW_TEST_DIRECT_PI_BINARY to an installed standalone Pi")
+	}
+	binary, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := os.Getenv("AW_RUN_DIRECT_LATENCY") == "1"
+	var calls atomic.Int32
+	const turns = 3
+	requests := make(chan time.Time, turns)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect || r.URL.IsAbs() {
+			http.Error(w, "proxy disabled", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"test-model","object":"model"}]}`)
+			return
+		}
+		var body struct {
+			Model    string
+			Messages json.RawMessage
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic-fixture" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "test-model" {
+			t.Error("unexpected model request")
+			http.Error(w, "unexpected request", 400)
+			return
+		}
+		n := calls.Add(1)
+		if n > turns || strings.Count(string(body.Messages), fmt.Sprintf("direct-input-%d", n)) != 1 ||
+			n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d。", n-1)) {
+			t.Errorf("model input %d missing, stale or duplicated", n)
+			http.Error(w, "bad input", 400)
+			return
+		}
+		requests <- time.Now()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"direct-reply-%[1]d。"},"finish_reason":null}]}
+
+`, n)
+		if browser {
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Second)
+		}
+		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`, n)
+	}))
+	defer server.Close()
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_DIR", home)
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("DO_NOT_TRACK", "1")
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		t.Setenv(name, server.URL)
+	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+	for name, data := range map[string]string{
+		"settings.json": `{"defaultProvider":"loopback","defaultModel":"test-model","retry":{"enabled":false}}`,
+		"auth.json":     `{"loopback":{"type":"api_key","key":"synthetic-fixture"}}`,
+		"models.json":   fmt.Sprintf(`{"providers":{"loopback":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"test-model","contextWindow":128000}]}}}`, server.URL+"/v1"),
+	} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := filepath.Join(dir, "missing")
+	registry := testBuiltinRegistry(t, map[string]string{"pi": binary, "claude": missing, "opencode": missing, "codex": missing}, filepath.Join(dir, "runtime"))
+	timed := &timedDirectRegistry{DriverRegistry: registry, samples: make(chan directSample, turns)}
+	db, err := store.Open(filepath.Join(dir, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, timed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := s.Providers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range statuses {
+		if status.ID == "pi" {
+			t.Log(status.Version, status.Account, status.Evidence, status.BoundaryEnforcement)
+		}
+	}
+	bot, err := s.SaveBot(ctx, "", domain.BotInput{Name: "私聊助手", Role: "校对", ProviderID: "pi"}, key("direct-latency"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fixture{ctx: ctx, s: s}
+	chat := f.directChat(t, bot.ID, "", "私聊响应时间")
+	if browser {
+		runChatBrowser(t, s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-latency")
+	}
+	var native string
+	for i := int32(1); i <= turns; i++ {
+		start := time.Now()
+		if !browser {
+			f.directSend(t, chat.ID, fmt.Sprintf("direct-input-%d", i))
+		}
+		var sample directSample
+		select {
+		case sample = <-timed.samples:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		r := sample.receipt
+		want := fmt.Sprintf("direct-reply-%d。", i)
+		if sample.err != nil || r.State != domain.RunSucceeded || r.BoundaryEnforcement != domain.BoundaryEnforced ||
+			r.Process.PID <= 1 || r.Process != sample.process || r.AcceptedAt == nil || r.FinishedAt == nil ||
+			sample.text != want || r.Text != want || r.NativeSessionID == "" || sample.resume != native || native != "" && r.NativeSessionID != native {
+			t.Fatalf("turn %d state=%s err=%v reason=%q text=%q first=%q calls=%d resume=%q native=%q", i, r.State, sample.err, r.Reason, r.Text, sample.text, calls.Load(), sample.resume, r.NativeSessionID)
+		}
+		native = r.NativeSessionID
+		request := <-requests
+		if browser {
+			start = sample.started
+		} else {
+			f.directState(t, chat.ID, domain.RunSucceeded)
+		}
+		t.Logf("turn=%d pid=%d resumed=%t start_us=%d run=%s bound=%s accepted=%s model=%s first=%s receipt=%s",
+			i, r.Process.PID, sample.resume != "", start.UnixMicro(), sample.started.Sub(start), sample.bound.Sub(start),
+			r.AcceptedAt.Sub(start), request.Sub(start), sample.first.Sub(start), sample.finished.Sub(start))
+	}
+	h, err := s.DirectHistory(ctx, chat.ID, domain.HistoryQuery{})
+	if err != nil || len(h.Items) != turns*2 || calls.Load() != turns {
+		t.Fatalf("history=%d calls=%d err=%v", len(h.Items), calls.Load(), err)
+	}
+	for i := 1; i <= turns; i++ {
+		reply, input := h.Items[(turns-i)*2], h.Items[(turns-i)*2+1]
+		if reply.Content != fmt.Sprintf("direct-reply-%d。", i) || reply.SenderID != bot.ID ||
+			input.Content != fmt.Sprintf("direct-input-%d", i) || input.SenderID != domain.LocalUser {
+			t.Fatalf("missing persisted messages for turn %d", i)
+		}
+	}
+}

@@ -489,13 +489,15 @@ func (r *piRun) stageLoginFile(source, profile string) (string, string, error) {
 	return auth, sourcePath, nil
 }
 
+var piProfileLinks = []string{"models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "themes", "node_modules"}
+
 func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
 	path, dir := run.scope.binary.Path, run.dir
 	profile := filepath.Join(dir, "profile")
 	if err := os.Mkdir(profile, 0700); err != nil {
 		return nil, err
 	}
-	links := []string{"models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "themes", "node_modules"}
+	links := piProfileLinks
 	var login, loginSource string
 	if req.Boundary != nil && !account.named {
 		var err error

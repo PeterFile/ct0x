@@ -395,42 +395,34 @@ func (p *claudeDriver) executeCLI(ctx context.Context, selection domain.Provider
 		return r, *executableChanged
 	}
 	if req.AccountID != "" {
-		receipt, _, err := p.runClaudeOnce(ctx, selection, binding, req, event, false)
+		receipt, _, err := p.runClaudeOnce(ctx, selection, binding, req, event, claudeHostConfig{configDir: req.AccountHome}, false)
 		return receipt, err
 	}
 	hostCfg := inspectClaudeHostConfig()
 	endpointKey := hostCfg.cacheKeyEndpoint()
 	_, hasExtraBody := os.LookupEnv("CLAUDE_CODE_EXTRA_BODY")
 	wantCacheKey := req.PromptCacheKey != "" && !hasExtraBody && !hostCfg.hasExtraBody && !hostCfg.defaultFirstParty() && !p.isClaudeCacheKeyRejected(endpointKey)
-	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, wantCacheKey)
+	receipt, retryNoCache, err := p.runClaudeOnce(ctx, selection, binding, req, event, hostCfg, wantCacheKey)
 	if retryNoCache {
 		p.markClaudeCacheKeyRejected(endpointKey)
 		retryReq := req
 		retryReq.NativeSessionID = ""
-		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, retryReq, event, false)
+		receipt, _, err = p.runClaudeOnce(ctx, selection, binding, retryReq, event, hostCfg, false)
 	}
 	return receipt, err
 }
 
-func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, useCacheKey bool) (domain.ExecutionReceipt, bool, error) {
-	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	workDir, err := filepath.EvalSymlinks(req.CWD)
-	if err != nil {
-		return r, false, domain.Unavailable
-	}
+var claudeProfileLinks = []string{"settings.json", "CLAUDE.md", ".credentials.json", ".claude.json", "commands", "agents", "rules", "skills", "plugins", "hooks", "output-styles"}
+
+func (p *claudeDriver) prepareClaude(turn *sessionTurn[struct{}], req domain.RunRequest, host claudeHostConfig, workDir string) (*exec.Cmd, error) {
 	rtDir, err := os.MkdirTemp(p.runtimeDir, "claude-")
 	if err != nil {
-		return r, false, err
+		return nil, err
 	}
-	cleanRuntime := true
-	defer func() {
-		if cleanRuntime {
-			_ = os.RemoveAll(rtDir)
-		}
-	}()
 	if resolved, err := filepath.EvalSymlinks(rtDir); err == nil {
 		rtDir = resolved
 	}
+	turn.dir = rtDir
 	mcpCfgPath := filepath.Join(rtDir, "mcp.json")
 	mcpMap := map[string]any{}
 
@@ -443,10 +435,10 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 	}
 	mcpBytes, err := json.Marshal(map[string]any{"mcpServers": mcpMap})
 	if err != nil {
-		return r, false, err
+		return nil, err
 	}
 	if err := os.WriteFile(mcpCfgPath, mcpBytes, 0400); err != nil {
-		return r, false, err
+		return nil, err
 	}
 	args := []string{
 		"-p",
@@ -462,7 +454,7 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 	}
 	if req.ThinkingLevel != "" {
 		if !levelID.MatchString(req.ThinkingLevel) {
-			return r, false, domain.Invalid
+			return nil, domain.Invalid
 		}
 		args = append(args, "--effort", req.ThinkingLevel)
 	}
@@ -473,56 +465,47 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 	if req.SystemPrompt != "" {
 		systemPromptPath = filepath.Join(rtDir, "system.md")
 		if err := os.WriteFile(systemPromptPath, []byte(req.SystemPrompt), 0400); err != nil {
-			return r, false, err
+			return nil, err
 		}
 		args = append(args, "--append-system-prompt-file", systemPromptPath)
 	}
 	if req.AccountID != "" {
 		args = append(args, "--setting-sources", "user")
 	}
-	cmd := exec.Command(selection.Path, args...)
+	cmd := exec.Command(turn.scope.binary.Path, args...)
 	cmd.Dir = workDir
 	if req.AccountID != "" {
 		cmd.Env = namedClaudeEnvironment(req.AccountHome)
 	} else {
 		cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
 	}
-	if useCacheKey && req.PromptCacheKey != "" {
+	if req.PromptCacheKey != "" {
 		extra, err := json.Marshal(map[string]string{"prompt_cache_key": req.PromptCacheKey})
 		if err != nil {
-			return r, false, err
+			return nil, err
 		}
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
 	}
 	cmd.Env = cleanProcessEnv(cmd.Env, workDir)
-	var gate *workerGate
 	if req.Boundary != nil {
-		var files []executableFile
-		if binding != nil {
-			files = binding.files
-		}
-		source := req.AccountHome
-		if source == "" {
-			source = hostDir("CLAUDE_CONFIG_DIR", ".claude")
-		}
 		session, err := adapterSessionDirectory(p.runtimeDir, req.ProviderID, req)
 		if err != nil {
-			return r, false, err
+			return nil, err
 		}
 		profile := filepath.Join(rtDir, "profile")
 		if err := os.Mkdir(profile, 0700); err != nil {
-			return r, false, err
+			return nil, err
 		}
-		links := []string{"settings.json", "CLAUDE.md", ".credentials.json", ".claude.json", "commands", "agents", "rules", "skills", "plugins", "hooks", "output-styles"}
+		source, links := host.configDir, claudeProfileLinks
 		if err := linkProfileFiles(source, profile, links...); err != nil {
-			return r, false, err
+			return nil, err
 		}
 		if err := os.Symlink(session, filepath.Join(profile, "projects")); err != nil {
-			return r, false, err
+			return nil, err
 		}
 		roRoots := profileReadRoots(source, links...)
 		if req.AccountID == "" {
-			if file := inspectClaudeHostConfig().claudeJSONReal; file != "" {
+			if file := host.claudeJSONReal; file != "" {
 				roRoots = append(roRoots, file)
 			}
 		} else {
@@ -532,19 +515,43 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 		rwRoots := []string{rtDir, workDir, session}
 		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
 			PolicyDir:       rtDir,
-			ExecutableFiles: files,
+			ExecutableFiles: turn.scope.binding.files,
 			ReadOnlyRoots:   roRoots,
 			WritableRoots:   rwRoots,
 		})
 		if wrapErr != nil {
-			return r, false, wrapErr
+			return nil, wrapErr
 		}
-		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
-		gate = res.gate
+		turn.boundary = res
 	}
+	return cmd, nil
+}
 
-	w, execRun, err := p.startManaged(ctx, cmd, gate, binding, req.ClaimToken, event, &r)
+func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, host claudeHostConfig, useCacheKey bool) (r domain.ExecutionReceipt, retry bool, err error) {
+	r.State = domain.RunNotStarted
+	workDir, err := filepath.EvalSymlinks(req.CWD)
 	if err != nil {
+		return r, false, domain.Unavailable
+	}
+	if !useCacheKey {
+		req.PromptCacheKey = ""
+	}
+	files := profilePaths(host.configDir, claudeProfileLinks...)
+	files = append(files, host.claudeJSONReal)
+	files = append(files, profilePaths(workDir, "CLAUDE.md", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/settings.local.json", ".mcp.json")...)
+	turn, err := p.acquire(ctx, selection, binding, req, event, false, files...)
+	if err != nil {
+		return r, false, err
+	}
+	defer turn.finish(&r, &err)
+	var cmd *exec.Cmd
+	if !turn.warm {
+		cmd, err = p.prepareClaude(turn, req, host, workDir)
+		if err != nil {
+			return r, false, err
+		}
+	}
+	if err = turn.open(cmd, scanWireFrames, &r); err != nil {
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			r.State, r.FinishedAt = domain.RunAborted, &now
@@ -556,16 +563,10 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 		return r, false, err
 	}
 	hasClaim := func(value string) bool { return req.ClaimToken != "" && strings.Contains(value, req.ClaimToken) }
-	activity := activitySink{token: req.MCPToken, cwd: workDir, event: func(e domain.ProviderEvent) error {
-		if event == nil {
-			return nil
-		}
-		e.Selection = selection
-		return event(e)
-	}}
+	activity := activitySink{token: req.MCPToken, cwd: workDir, event: event}
 	conn := claudeConnection{
-		w:        w,
-		cancel:   execRun.cancel,
+		w:        turn.wire,
+		cancel:   turn.claim.cancel,
 		activity: &activity,
 		hasClaim: hasClaim,
 		accept: func(sessionID string) error {
@@ -575,56 +576,51 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 			return acknowledge(&r, event)
 		},
 	}
-	if _, err := conn.initialize(); err != nil {
-		exitCode, absent, _ := w.finish(nil)
-
-		if absent {
-			p.forget(r.Process, execRun)
-			if errors.Is(err, errAdapterCancelRequested) {
-				now := time.Now().UTC()
-				r.State, r.FinishedAt = domain.RunAborted, &now
-				return r, false, nil
-			}
-			r.State = domain.RunNotStarted
-			r.Reason = "Claude Code 初始化失败"
+	if turn.warm {
+		conn.sessionID = req.NativeSessionID
+	} else if _, err := conn.initialize(); err != nil {
+		_, absent, _ := turn.drain(nil)
+		if !absent {
+			r.WriteEvidence = domain.WriteInputNotSent
+			r.State, r.Reason = domain.RunUnknown, "Claude Code 初始化中断，等待对账"
 			return r, false, err
 		}
-		_ = exitCode
-		cleanRuntime = false
-		r.WriteEvidence = domain.WriteInputNotSent
-		r.State, r.Reason = domain.RunUnknown, "Claude Code 初始化中断，等待对账"
+		if errors.Is(err, errAdapterCancelRequested) {
+			now := time.Now().UTC()
+			r.State, r.FinishedAt = domain.RunAborted, &now
+			return r, false, nil
+		}
+		r.Reason = "Claude Code 初始化失败"
 		return r, false, err
 	}
 	res, turnErr := conn.runTurn(req)
-	exitCode, absent, _ := w.finish(nil)
-
-	if absent {
-		p.forget(r.Process, execRun)
-	} else {
-		cleanRuntime = false
-	}
-	if ctx.Err() != nil {
-		r.State, r.Reason = domain.RunUnknown, "Claude Code 执行超时或上下文取消，等待对账"
-		return r, false, ctx.Err()
-	}
-	if useCacheKey && res.promptCacheRejected && absent {
-		return r, true, nil
-	}
-	if res.cancelledBySignal && absent {
-		now := time.Now().UTC()
-		r.State, r.FinishedAt = domain.RunAborted, &now
-		return r, false, nil
-	}
-	validExit := res.state != "" && ((res.state == domain.RunSucceeded && exitCode == 0) || (res.state == domain.RunFailed && (exitCode == 0 || exitCode == 1)))
-	if turnErr != nil || !absent || activity.err != nil || !validExit {
-		r.State, r.Reason = domain.RunUnknown, "Claude Code 未返回可核验的终态，需对账"
-		if activity.err != nil {
-			return r, false, activity.err
+	keep := res.initialized && r.NativeSessionID != "" &&
+		conn.sessionID == r.NativeSessionID && (req.NativeSessionID == "" || req.NativeSessionID == r.NativeSessionID) && turn.parkStream(res.adapterResult, &activity, turnErr)
+	if !keep {
+		exitCode, absent, _ := turn.drain(nil)
+		if ctx.Err() != nil {
+			r.State, r.Reason = domain.RunUnknown, "Claude Code 执行超时或上下文取消，等待对账"
+			return r, false, ctx.Err()
 		}
-		if turnErr != nil {
-			return r, false, turnErr
+		if useCacheKey && res.promptCacheRejected && absent && !turn.warm {
+			return r, true, nil
 		}
-		return r, false, protocolError
+		if res.cancelledBySignal && absent {
+			now := time.Now().UTC()
+			r.State, r.FinishedAt = domain.RunAborted, &now
+			return r, false, nil
+		}
+		validExit := res.state != "" && ((res.state == domain.RunSucceeded && exitCode == 0) || (res.state == domain.RunFailed && (exitCode == 0 || exitCode == 1)))
+		if turnErr != nil || !absent || activity.err != nil || !validExit {
+			r.State, r.Reason = domain.RunUnknown, "Claude Code 未返回可核验的终态，需对账"
+			if activity.err != nil {
+				return r, false, activity.err
+			}
+			if turnErr != nil {
+				return r, false, turnErr
+			}
+			return r, false, protocolError
+		}
 	}
 	r.State, r.Text, r.Reason = res.state, res.text, res.reason
 	r.Provider = res.failure

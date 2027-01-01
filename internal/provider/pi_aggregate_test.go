@@ -52,15 +52,18 @@ func TestPiLargeRunEndWaitsForSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := newPiDriver(nil, dir)
-	run := &piRun{scope: nativeScope{binary: domain.ProviderSelection{Path: fixture}}}
 	req := domain.RunRequest{CWD: dir, SessionID: "large-turn", Prompt: "status"}
-	if _, err := driver.startPi(t.Context(), run, req, piAccountBinding{}, nil); err != nil {
+	run, err := driver.acquire(t.Context(), domain.ProviderSelection{Path: fixture}, nil, req, nil, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer driver.closePi(req.SessionID, run)
+	var receipt domain.ExecutionReceipt
+	defer run.finish(&receipt, &err)
+	if err := driver.startPi(run, req, piAccountBinding{}, &receipt); err != nil {
+		t.Fatal(err)
+	}
 	state := piState{SessionFile: session, SessionID: "native-1"}
 	state.Model.Provider, state.Model.ID = "test", "m"
-	var receipt domain.ExecutionReceipt
 	err = runPi(run.wire, req, state, &receipt, nil, false, nil)
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "summary" || receipt.AcceptedAt == nil {
 		t.Fatalf("large turn settlement state=%s text=%q err=%v", receipt.State, receipt.Text, err)

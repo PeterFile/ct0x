@@ -19,22 +19,12 @@ type piSteering struct {
 	ended, uncertain bool
 }
 
-func (p *piDriver) piSteerRun(id domain.ID, claim string) *turnSteering {
-	p.runMu.Lock()
-	defer p.runMu.Unlock()
-	run := p.piRuns[id]
-	if p.closed || run == nil || run.retired || run.cancelled || run.idle != nil || run.claim != sha256.Sum256([]byte(claim)) {
-		return nil
-	}
-	return run.steering
-}
-
 func (p *piDriver) ActiveSteerTarget(id domain.ID, claim string) (domain.SteerTarget, bool) {
-	return p.piSteerRun(id, claim).active()
+	return p.steerRun(id, claim).active()
 }
 
 func (p *piDriver) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	return p.piSteerRun(req.SessionID, req.ClaimToken).submit(ctx, req, false)
+	return p.steerRun(req.SessionID, req.ClaimToken).submit(ctx, req, false)
 }
 
 func piSteerProof(req domain.SteerRequest, outcome domain.SteerOutcome) string {

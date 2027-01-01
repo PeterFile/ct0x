@@ -18,10 +18,8 @@ func builtinDrivers(paths map[string]string, runtimeDir string) []AgentDriver {
 
 type codexDriver struct {
 	cliBinary
-	routes    *protectedRoutePool
-	runMu     sync.Mutex
-	codexRuns map[domain.ID]*codexRun
-	closed    bool
+	routes *protectedRoutePool
+	sessionPool[codexProtocol]
 }
 
 func newCodexDriver(paths map[string]string, runtimeDir string) *codexDriver {
@@ -40,7 +38,7 @@ func newCodexDriver(paths map[string]string, runtimeDir string) *codexDriver {
 	}
 	p := &codexDriver{
 		cliBinary: newCLIBinary(paths, runtimeDir, spec, [3]int{0, 172, 0}),
-		routes:    newProtectedRoutePool(), codexRuns: make(map[domain.ID]*codexRun),
+		routes:    newProtectedRoutePool(), sessionPool: newSessionPool[codexProtocol](),
 	}
 	p.versionPrefix = "codex-cli "
 	p.allowMetadataLaunch = true
@@ -63,9 +61,7 @@ type piDriver struct {
 	piModel        domain.ConnectionModel
 	piRouteBinding *executableBinding
 	piRoute        *domain.RouteObservation
-	runMu          sync.Mutex
-	piRuns         map[domain.ID]*piRun
-	closed         bool
+	sessionPool[struct{}]
 }
 
 func newPiDriver(paths map[string]string, runtimeDir string) *piDriver {
@@ -83,7 +79,7 @@ func newPiDriver(paths map[string]string, runtimeDir string) *piDriver {
 	}
 	p := &piDriver{
 		cliBinary: newCLIBinary(paths, runtimeDir, spec, [3]int{1, 5, 2}),
-		routes:    newProtectedRoutePool(), piRuns: make(map[domain.ID]*piRun),
+		routes:    newProtectedRoutePool(), sessionPool: newSessionPool[struct{}](),
 	}
 	p.nativeCandidate = nativePiCandidate
 	p.requireSession = true
@@ -100,7 +96,7 @@ func (p *piDriver) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 
 type claudeDriver struct {
 	cliBinary
-	managedProcesses
+	sessionPool[struct{}]
 	claudeCacheMu          sync.Mutex
 	claudeCacheKeyRejected map[string]bool
 }
@@ -119,8 +115,8 @@ func newClaudeDriver(paths map[string]string, runtimeDir string) *claudeDriver {
 		},
 	}
 	p := &claudeDriver{
-		cliBinary:        newCLIBinary(paths, runtimeDir, spec, [3]int{2, 0, 0}),
-		managedProcesses: newManagedProcesses(),
+		cliBinary:   newCLIBinary(paths, runtimeDir, spec, [3]int{2, 0, 0}),
+		sessionPool: newSessionPool[struct{}](),
 	}
 	p.versionFromHandshake = true
 	return p
@@ -132,7 +128,7 @@ func (p *claudeDriver) Run(ctx context.Context, req domain.RunRequest, event fun
 
 type openCodeDriver struct {
 	cliBinary
-	managedProcesses
+	sessionPool[openCodeSession]
 }
 
 func newOpenCodeDriver(paths map[string]string, runtimeDir string) *openCodeDriver {
@@ -143,8 +139,8 @@ func newOpenCodeDriver(paths map[string]string, runtimeDir string) *openCodeDriv
 		},
 	}
 	p := &openCodeDriver{
-		cliBinary:        newCLIBinary(paths, runtimeDir, spec, [3]int{1, 0, 0}),
-		managedProcesses: newManagedProcesses(),
+		cliBinary:   newCLIBinary(paths, runtimeDir, spec, [3]int{1, 0, 0}),
+		sessionPool: newSessionPool[openCodeSession](),
 	}
 	p.versionFromHandshake = true
 	return p

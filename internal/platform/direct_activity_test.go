@@ -64,3 +64,63 @@ func TestDirectActivityShowsCurrentPublicStep(t *testing.T) {
 		t.Fatal("工具步骤没有切回正常的流式回复")
 	}
 }
+
+func TestDirectActivityAnnouncesFirstVisibleUpdateOnce(t *testing.T) {
+	for _, first := range []string{"text", "tool"} {
+		t.Run(first, func(t *testing.T) {
+			ready := make(chan func(domain.ProviderEvent) error, 1)
+			release := make(chan struct{})
+			f := newDirectFixture(t, true, func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) string {
+				ready <- emit
+				select {
+				case <-ctx.Done():
+					return ""
+				case <-release:
+					return "已核对"
+				}
+			})
+			defer close(release)
+			c := f.directChat(t, f.documentBot(t, "林星"), "", "报表")
+			f.directSend(t, c.ID, "核对日期")
+			req := nextRun(t, f.p)
+			emit := <-ready
+			events := consoleEvents(t, f, domain.Scope{})
+			observe := func(a domain.ProviderActivity, want int) {
+				t.Helper()
+				if err := emit(domain.ProviderEvent{Activity: &a}); err != nil {
+					t.Fatal(err)
+				}
+				count := 0
+				for _, event := range drainConsoleEvents(events) {
+					if event.Type == domain.EventDirectChat {
+						if event.EntityID != c.ID || event.Scope != (domain.Scope{}) {
+							t.Fatal("私聊活动通知的范围不正确")
+						}
+						count++
+					}
+				}
+				if count != want {
+					t.Fatalf("私聊通知次数为 %d，预期 %d", count, want)
+				}
+			}
+			observe(domain.ProviderActivity{Phase: domain.LiveThinking, Text: "内部推理"}, 0)
+			observe(domain.ProviderActivity{Delegated: true, Text: "其他运行"}, 0)
+			observe(domain.ProviderActivity{Text: req.ClaimToken[:8]}, 0)
+			observe(domain.ProviderActivity{Tool: &domain.ProviderToolActivity{State: domain.LiveToolRunning}}, 0)
+			tool := domain.ProviderActivity{Tool: &domain.ProviderToolActivity{Key: "内部调用", Kind: domain.LiveRead, State: domain.LiveToolRunning}}
+			text := domain.ProviderActivity{ReplaceText: true, Text: "日期正确"}
+			if first == "tool" {
+				observe(tool, 1)
+			} else {
+				observe(text, 1)
+			}
+			snapshot, err := f.s.DirectActivity(f.ctx, c.ID)
+			if err != nil || first == "text" && snapshot.Text != text.Text || first == "tool" && (snapshot.Tool == nil || snapshot.Text != "") {
+				t.Fatalf("私聊通知未对应到可见内容 %+v, %v", snapshot, err)
+			}
+			observe(tool, 0)
+			observe(text, 0)
+			observe(domain.ProviderActivity{Text: "，金额正确。"}, 0)
+		})
+	}
+}
