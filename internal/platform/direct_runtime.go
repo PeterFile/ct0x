@@ -415,7 +415,8 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				session = j.chat.Session
 			} else if !j.chat.Handoff && t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
-					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough, BotRosterJSON: p.roster.encode()}
+					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough, BotRosterJSON: p.roster.encode(),
+					SkillSentMask: p.skillMask}
 			}
 			session.Sandboxed = j.chat.Session.Sandboxed
 			if err := tx.SaveDirectSession(t.ChatID, j.chat.Session, session); err != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -142,16 +143,29 @@ func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Me
 			}
 		}
 	}
-	for _, id := range prepared.skillIDs {
+	mask := j.chat.Session.SkillSentMask
+	if next.nativeID == "" || next.afterSequence <= 0 || len(mask) != len(prepared.skillIDs) {
+		mask = strings.Repeat("0", len(prepared.skillIDs))
+	}
+	delivered := []byte(mask)
+	for i, id := range prepared.skillIDs {
+		if delivered[i] == '1' {
+			continue
+		}
 		skill, err := r.Skill(msg.Scope, id)
 		if err != nil {
 			return "", err
 		}
 		item := directSkill{Name: skill.Name, Content: skill.Content}
-		if fits(item) {
+		if !slices.Contains(p.Skills, item) {
+			if !fits(item) {
+				continue
+			}
 			p.Skills = append(p.Skills, item)
 		}
+		delivered[i] = '1'
 	}
+	plan.skillMask = string(delivered)
 	roster, err := workspaceBots(r, j.chat.BotID, msg.Content)
 	if err != nil {
 		return "", err
@@ -226,6 +240,7 @@ type directPlan struct {
 	workspace  *relayWorkspace
 	roster     botRoster
 	references []domain.MemoryReferenceKey
+	skillMask  string
 	req        domain.RunRequest
 	action     directAction
 	workKey    string
