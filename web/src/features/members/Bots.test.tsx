@@ -388,6 +388,9 @@ it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版�
       snapshot, builtin, { ...snapshot, id: "channel", channel_id: "test" }, { ...snapshot, id: "project", project_id: "p" },
       { ...snapshot, id: "retired", source_missing: true }, { ...snapshot, id: "unconfirmed", conflict: true },
       { ...snapshot, id: "draft", source: "project_draft" }, { ...snapshot, id: "native", source: "native" },
+      { ...snapshot, id: "paused", access: { version: 1, disabled: true } },
+      { ...snapshot, id: "uninstalled", access: { version: 1, removed: true } },
+      { ...snapshot, id: "scoped", access: { version: 1, bot_ids: ["other"] } },
     ]);
     const body = JSON.parse(String(init.body));
     writes.push(body);
@@ -399,8 +402,9 @@ it("从工作区给 Bot 选择内置和已提升技能，只绑定确认的版�
   fireEvent.change(input, { target: { value: "audit" } });
   const options = await screen.findAllByRole("option");
   expect(options).toHaveLength(2);
-  expect(options[0]).toHaveTextContent("audit · 11111111");
-  expect(options[1]).toHaveTextContent("audit-guide · 22222222");
+  expect(options[0]).toHaveTextContent("audit · 工作区");
+  expect(options[1]).toHaveTextContent("audit-guide · 内置");
+  expect(screen.getByRole("listbox")).not.toHaveTextContent(/11111111|22222222|[a-f0-9]{64}/);
   fireEvent.click(options[0]);
   fireEvent.change(input, { target: { value: "audit-guide" } });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -466,4 +470,96 @@ it.each([
   click("保存更改");
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(writes).toEqual([expect.objectContaining({ skills: [expected] })]);
+});
+
+it("新建 Bot 切换来源前保护草稿，复制时创建独立身份并保留原工具限制", async () => {
+  const writes: unknown[] = [];
+  const original: Bot = { ...bot, primary: true, template_profile_id: "past", public_role: "检查资料",
+    model: "model-a", thinking_level: "high", skills: ["sql"], tools: ["list_members"] };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([original]);
+    const body = JSON.parse(String(init.body));
+    writes.push([url, init.method, body]);
+    return Response.json({ id: "new-id", workspace_id: "ws", primary_chat_id: "copy-chat", ...body });
+  });
+  const { save } = open({ kind: "new" });
+  expect(screen.getByRole("button", { name: "从空白开始", pressed: true })).toBeVisible();
+  type("名称", "未保存的新成员");
+  click("使用模板");
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  click("继续编辑");
+  expect(screen.getByLabelText("名称")).toHaveValue("未保存的新成员");
+  click("复制已有 Bot");
+  click("放弃修改");
+  fireEvent.click(await screen.findByRole("button", { name: original.name }));
+  expect(screen.getByLabelText("名称")).toHaveValue("复核的副本");
+  expect(screen.getByLabelText("公开职责")).toHaveValue("检查资料");
+  expect(screen.getByLabelText("角色")).toHaveValue(bot.role);
+  expect(screen.getByRole("button", { name: "移除 sql" })).toBeVisible();
+  expect(writes).toEqual([]);
+  type("名称", "新复核");
+  click("创建 Bot");
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith("copy-chat"));
+  expect(writes).toEqual([[path, "POST", { name: "新复核", public_role: original.public_role, role: bot.role,
+    provider_id: bot.provider_id, thinking_level: "high", model: "model-a", skills: ["sql"], tools: ["list_members"], greeting_locale: "zh-CN", avatar: bot.avatar }]]);
+});
+
+it("Bot 的模板管理保留选择器搜索和焦点，关闭前保护草稿", async () => {
+  const source = { id: "template", name: "资料复核", role: "检查", provider_id: "test", updated_at: stamp };
+  vi.stubGlobal("fetch", async () => page([source]));
+  open({ kind: "new" });
+  click("使用模板");
+  await screen.findByRole("button", { name: source.name });
+  const search = screen.getByRole("searchbox", { name: "搜索模板" });
+  fireEvent.change(search, { target: { value: "资料" } });
+  const manage = screen.getByRole("button", { name: "管理模板" });
+  fireEvent.click(manage);
+  const dialog = screen.getByRole("dialog", { name: "管理模板" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "编辑模板" }));
+  type("名称", "资料新稿");
+  const close = within(dialog).getByRole("button", { name: "关闭" });
+  fireEvent.click(close);
+  click("继续编辑");
+  expect(screen.getByLabelText("名称")).toHaveValue("资料新稿");
+  fireEvent.click(close);
+  click("放弃修改");
+  await waitFor(() => expect(manage).toHaveFocus());
+  expect(search).toHaveValue("资料");
+});
+
+it("复制 Bot 的回执缺失工具限制时保留原请求，不把副本视作已创建", async () => {
+  const source: Bot = { ...bot, tools: ["list_members"] };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([source]);
+    const body = JSON.parse(String(init.body));
+    return Response.json({ ...body, id: "wrong", workspace_id: "ws", tools: [] });
+  });
+  const { save, close } = open({ kind: "new" });
+  click("复制已有 Bot");
+  fireEvent.click(await screen.findByRole("button", { name: source.name }));
+  click("创建 Bot");
+  expect(await screen.findByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(pendingWrites()).toMatchObject([{ method: "POST", path, body: { name: "复核的副本", tools: source.tools } }]);
+  expect(save).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("不可用的绑定隐藏技术标识，保存其他内容时保留原始版本", async () => {
+  const id = "e".repeat(64);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([{ ...bot, skills: [id] }]);
+    if (url.startsWith("/api/v1/skills?")) return page([{ id, name: "仅其他 Bot 可见", source: "user",
+      access: { version: 2, bot_ids: ["elsewhere"] } }]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const { save } = open({ kind: "edit", id: bot.id });
+  expect(await screen.findByRole("button", { name: "移除 已绑定版本" })).toBeVisible();
+  expect(document.body).not.toHaveTextContent(id);
+  type("角色", "核实摘要");
+  click("保存更改");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([expect.objectContaining({ skills: [id] })]);
 });

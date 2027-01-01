@@ -25,7 +25,7 @@ type RoutingProps = {
   providers: ProviderStatus[];
   owner?: string;
   draft?: RoutingPolicy;
-  onSelectOwner: (owner: string) => void;
+  onSelectOwner?: (owner: string) => void;
   onDraftChange: Dispatch<SetStateAction<RoutingPolicy | undefined>>;
 };
 
@@ -86,7 +86,7 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
 
   function edit(patch: Partial<RoutingPolicy>) {
     if (!policy) return;
-    if (!owner) onSelectOwner(policy.member_id);
+    if (!owner) onSelectOwner?.(policy.member_id);
     onDraftChange({ ...policy, ...patch });
   }
 
@@ -101,11 +101,11 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
   return <section aria-label={t("成员自动切换")} className="routing-settings">
     <p className="routing-intro">{t("额度耗尽时，先试同一服务商的备用账号，再试备用服务商。")}</p>
     <Data {...result} label={t("切换设置")} skeleton="detail">
-      {members.length > 0 ? <label>{t("成员")}
+      {!onSelectOwner ? member && <strong>{member.name}</strong> : members.length > 0 ? <label>{t("成员")}
         <Select aria-label={t("成员")} value={member?.member_id ?? ""} disabled={busy || dirty}
           options={memberOptions} onChange={e => onSelectOwner(e.target.value)} />
       </label> : <EmptyState compact announce={false} variant="no-results" title={t("暂无可设置的本机成员。")} />}
-      {!member && owner && <AlertBanner size="sm" variant="warning" title={t("成员已不可用，请重新选择。")} />}
+      {!member && owner && <AlertBanner size="sm" variant="warning" title={t("成员不可用或你无权修改此成员。")} />}
       {member && policy && <div className="account-editor">
         <dl className="routing-summary">
           <div className="routing-summary-row">
@@ -190,7 +190,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
       </div>;
     })}
     {choices.length > 0 && selected.length < 16 ? <DropdownMenu
-      menuLabel={t("添加{0}", label)}
+      portal={false} menuLabel={t("添加{0}", label)}
       align="start"
       disabled={busy}
       trigger={<Button type="button" variant="secondary" size="sm" disabled={busy}>

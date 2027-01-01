@@ -176,7 +176,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [bot, setBot] = useState(() => initial.page === "bots" ? botTarget(viewParams()) : undefined);
   const [botVisit, visitBot] = useReducer((value: number) => value + 1, Number(initial.page === "bots"));
   const botExit = useRef<((leave: () => void) => void) | null>(null);
-  const directPlanExit = useRef<((leave: () => void) => void) | null>(null);
+  const workspaceEditorExit = useRef<((leave: () => void) => void) | null>(null);
   const botTrigger = useRef<Element | null>(null);
   const botLink = useRef<{ params: URLSearchParams; index: number } | undefined>(undefined);
   const [catalogVisit, revisitCatalog] = useReducer((current: number) => current + 1, 0);
@@ -715,13 +715,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         jump();
         return;
       }
-      if (directPlanExit.current) {
+      if (workspaceEditorExit.current) {
         const delta = viewIndex() - index || -1;
         const leave = () => {
           afterHistoryStep.current = applyHistory;
           history.go(delta);
         };
-        afterHistoryStep.current = () => directPlanExit.current ? directPlanExit.current(leave) : leave();
+        afterHistoryStep.current = () => workspaceEditorExit.current ? workspaceEditorExit.current(leave) : leave();
         history.go(-delta);
         return;
       }
@@ -1217,7 +1217,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     botHome={bot && <SettingsExit.Provider value={botExit}>
       {expandSidebar}
-      <Bots key={botVisit} target={bot} close={closeBot} onManageTemplates={() => setPage("profiles")} providers={providers.data ?? []}
+      <Bots key={botVisit} target={bot} close={closeBot} onTemplatesChanged={() => invalidate("agent_profile")} providers={providers.data ?? []}
         revision={revision("bot")} templateRevision={revision("agent_profile")}
         workRevision={workRevision}
         onMessageJump={origin => leaveBot(() => onMessageJump(origin))}
@@ -1278,8 +1278,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onClick={() => { setPanel("direct"); setPane("chat"); }}><Icon name="panelRight" size={17} /></Button>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label={t("频道工具")}>
-        {!sidebarOpen && <ChannelMembers key={`${path}:members`} {...roster} anchor={avatarAnchor} open={membersOpen}
-          onOpenChange={open => setMembersPath(open ? path : undefined)} />}
+        {!sidebarOpen && <SettingsExit.Provider value={workspaceEditorExit}>
+          <ChannelMembers key={`${path}:members`} {...roster} anchor={avatarAnchor} open={membersOpen}
+            onOpenChange={open => setMembersPath(open ? path : undefined)} />
+        </SettingsExit.Provider>}
         <Button type="button" aria-controls="channel-context" aria-label={t("搜索历史")} data-tip={t("搜索")} aria-keyshortcuts="Control+f Meta+f"
           variant="icon" className="channel-search-trigger" aria-expanded={historyOpen}
           onClick={event => openSearch(event.currentTarget)}><Icon name="search" size={16} /></Button>
@@ -1319,7 +1321,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
       {renderChat(subareaId, false)}
     </aside> : undefined}
-    context={botPanel ? <SettingsExit.Provider value={directPlanExit}><BotPanel key={`${direct.id}:${direct.bot_id}`} chat={direct} mobile={mobile} workspace={workspace.data}
+    context={botPanel ? <SettingsExit.Provider value={workspaceEditorExit}><BotPanel key={`${direct.id}:${direct.bot_id}`} chat={direct} mobile={mobile} workspace={workspace.data}
       checking={!directReady} error={directList.error || workspace.error} botRevision={revision("bot")}
       workRevision={workRevision} skillRevision={revision("skill")} chatRevision={directMessageRevision}
       scopeRevision={projectRevision + revision("channel") + revision("member")} libraryVisible={!page && !bot && !inbox && !directCheck}
@@ -1346,7 +1348,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-description={activeMember && t("关闭成员工作记录")} onClick={closeContext}><Icon name="close" /></Button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {rosterPanel ? <Members {...roster} /> :
+        {rosterPanel ? <SettingsExit.Provider value={workspaceEditorExit}><Members {...roster} /></SettingsExit.Provider> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           null}
       </div>

@@ -1083,3 +1083,56 @@ it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
   expect(screen.queryByRole("menu")).toBeNull();
   expect(props.onMutation).not.toHaveBeenCalled();
 });
+
+it("频道浏览模板时就地管理模板，归档后刷新列表并回到原搜索", async () => {
+  const retry = vi.fn();
+  const save = vi.fn(async () => Response.json({ ...template, archived_at: created_at }));
+  vi.stubGlobal("fetch", save);
+  const view = (profiles: AgentProfile[]) => <Members path={channel} members={[]} profiles={profiles} providers={[pi]}
+    catalog={{ loading: false, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(view([template]));
+  pick("添加 Bot");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  const search = screen.getByRole("searchbox", { name: "搜索模板" });
+  fireEvent.change(search, { target: { value: "林青" } });
+  const manage = screen.getByRole("button", { name: "管理模板" });
+  fireEvent.click(manage);
+  expect(screen.queryByRole("dialog", { name: "浏览模板" })).toBeNull();
+  const dialog = screen.getByRole("dialog", { name: "管理模板" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "归档" }));
+  expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+  expect(within(dialog).getByText(/已有成员/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认归档" }));
+  await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+  rerender(view([]));
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(manage).toHaveFocus());
+  expect(search).toHaveValue("林青");
+  expect(screen.getByRole("dialog", { name: "浏览模板" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "林青" })).toBeNull();
+  expect(save).toHaveBeenCalledExactlyOnceWith("/api/v1/agent-profiles/template", expect.objectContaining({ method: "DELETE" }));
+});
+
+it("成员的切换策略失效时保留表单，不显示其他成员的策略", async () => {
+  const member: Member = { project_id: "p", channel_id: "c", id: "missing", name: "林青", role: "开发", provider_id: "pi",
+    status: "active", join_kind: "manual", created_at };
+  const read = vi.fn(async (url: string, _init: RequestInit) => Response.json(url.endsWith("/me/accounts") ? [] : {
+    items: [{ member_id: "other", name: "其他人", project: "项目", channel: "群", provider_id: "pi",
+      account_id: "other-account", accounts: [], providers: [], auto_account: false, auto_provider: false }],
+  }));
+  vi.stubGlobal("fetch", read);
+  render(<Members path={channel} members={[member]} profiles={[]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />);
+  pick("设置 林青 的 Agent");
+  const field = screen.getByRole("textbox", { name: "名称" });
+  fireEvent.change(field, { target: { value: "新草稿" } });
+  const routing = screen.getByRole("button", { name: "成员自动切换" });
+  fireEvent.click(routing);
+  const dialog = screen.getByRole("dialog", { name: "成员自动切换" });
+  expect(await within(dialog).findByText("成员不可用或你无权修改此成员。")).toBeVisible();
+  expect(dialog).not.toHaveTextContent("其他人");
+  expect(within(dialog).queryByRole("button", { name: "保存切换设置" })).toBeNull();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(routing).toHaveFocus());
+  expect(field).toHaveValue("新草稿");
+  expect(read.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+});

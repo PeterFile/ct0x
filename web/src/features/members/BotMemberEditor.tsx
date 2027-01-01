@@ -8,6 +8,7 @@ import { Button } from "../../ui/Button";
 import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Switch } from "../../ui/Switch";
 import { Textarea } from "../../ui/Textarea";
+import { MemberRoutingButton } from "../accounts/MemberRoutingButton";
 import { AccountField } from "./AccountField";
 import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
 import { ModelFields } from "./ModelFields";
@@ -163,6 +164,7 @@ export function BotMemberEditor({ member, members, path, revision, providers, tr
             }} /> : <ProfileSummary profile={bot} providers={providers} />}
           <AccountField key={provider} provider={providers.find(item => item.id === provider)} owner={member?.id}
             changed={!!member && member.provider_id !== provider} />
+          {member && <MemberRoutingButton owner={member.id} providers={providers} />}
         </fieldset>
         {failure && <p role="alert">{failure}{pending && t(" 原请求见「写入待确认」。")}</p>}
         {leaving ? <div className="template-exit">

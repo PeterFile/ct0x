@@ -24,23 +24,33 @@ async page => {
       } }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
     ] });
   });
-  await button("工作区设置").click();
-  await button("预设模板").click();
-  const settings = page.getByRole("region", { name: "工作区设置" });
-  const search = settings.getByRole("searchbox", { name: "搜索模板" });
-  const style = el => {
-    const css = getComputedStyle(el);
-    return [css.borderColor, css.borderWidth, css.outlineStyle, css.boxShadow];
+  const memberButton = page.getByRole("button", { name: /^频道成员/ });
+  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
+  await memberButton.click();
+  await members.getByRole("button", { name: "添加 Bot" }).click();
+  await page.getByRole("menuitem", { name: "浏览模板" }).click();
+  const pickerDialog = page.getByRole("dialog", { name: "浏览模板", exact: true });
+  const search = pickerDialog.getByRole("searchbox", { name: "搜索模板" });
+  await pickerDialog.getByRole("button", { name: "管理模板" }).focus();
+  const searchStyle = node => {
+    const field = node.closest(".ui-text-control");
+    return Promise.all(field.getAnimations().map(animation => animation.finished)).then(() => {
+      const css = getComputedStyle(field);
+      return [css.boxShadow, field.offsetWidth, getComputedStyle(node).outlineStyle];
+    });
   };
-  const before = await search.evaluate(style);
-  await search.click();
-  await search.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
-  const [color, width, outline, shadow] = await search.evaluate(style);
-  if (color === before[0] || width !== before[1] || outline !== "none" || shadow !== "none") throw Error("搜索设置应只改变原有边框颜色");
+  const [before, width] = await search.evaluate(searchStyle);
+  await search.focus();
+  const [focused, currentWidth, outline] = await search.evaluate(searchStyle);
+  if (!await search.evaluate(el => el === document.activeElement) || before === focused || width !== currentWidth || outline !== "none") {
+    throw Error("模板搜索应显示共享输入框焦点且尺寸不变");
+  }
   await search.press("Tab");
-  if (await page.locator(":focus").evaluate(el => getComputedStyle(el).outlineStyle !== "none")) throw Error("设置导航出现额外描边");
+  const manage = pickerDialog.getByRole("button", { name: "管理模板" });
+  await manage.click();
+  const templates = page.getByRole("dialog", { name: "管理模板", exact: true });
   await button("新建模板").click();
-  const profileTrigger = settings.getByRole("button", { name: /^选择 Agent/ });
+  const profileTrigger = templates.getByRole("button", { name: /^选择 Agent/ });
   await profileTrigger.click();
   const profilePicker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   const pi = profilePicker.getByRole("button", { name: "Pi", exact: true });
@@ -62,15 +72,15 @@ async page => {
   if (!(await profileTrigger.innerText()).includes("Codex Atlas Mini 低")) throw Error("模板未回填三栏选择");
   await page.screenshot({ path: "template-selection.png" });
   const templateName = "核对列名";
-  await settings.getByRole("textbox", { name: "名称", exact: true }).fill(templateName);
-  await settings.getByRole("textbox", { name: "角色", exact: true }).fill("检查列名和数据类型");
+  await templates.getByRole("textbox", { name: "名称", exact: true }).fill(templateName);
+  await templates.getByRole("textbox", { name: "角色", exact: true }).fill("检查列名和数据类型");
   const saveProfile = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === "/api/v1/agent-profiles" && response.status() === 201);
   await button("创建模板").click();
   const created = await (await saveProfile).json();
   if (!created.id || created.name !== templateName || created.provider_id !== "codex" ||
       created.model !== "atlas-mini" || created.thinking_level !== "low") throw Error("模板保存值不符");
-  const row = settings.getByRole("article", { name: templateName });
+  const row = templates.getByRole("article", { name: templateName });
   const archive = row.getByRole("button", { name: "归档", exact: true });
   await archive.click();
   const cancel = row.getByRole("button", { name: "取消" });
@@ -85,11 +95,13 @@ async page => {
   const receipt = await (await archived).json();
   if (receipt.id !== created.id || !receipt.archived_at) throw Error("模板归档对象或时间缺失");
   await row.waitFor({ state: "hidden" });
+  await templates.locator("button:enabled:focus").filter({ hasText: "新建模板" }).waitFor();
   await page.keyboard.press("Escape");
-  await settings.waitFor({ state: "hidden" });
-  const memberButton = page.getByRole("button", { name: /^频道成员/ });
-  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
-  await memberButton.click();
+  await templates.waitFor({ state: "hidden" });
+  await pickerDialog.waitFor();
+  if (!await manage.evaluate(el => document.activeElement === el)) throw Error("退出后未回到模板选择器");
+  await page.keyboard.press("Escape");
+  await members.waitFor();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
     await members.getByRole("button", { name: "添加 Bot" }).click();
     const menu = page.getByRole("menu", { name: "添加成员" });
@@ -100,18 +112,25 @@ async page => {
     await dialog.waitFor();
     if (await dialog.getByText("成员类型").count()) throw Error("仍然显示成员类型");
     await page.getByRole("textbox", { name: "名称", exact: true }).fill(name);
-    if (name === "codex") await page.setViewportSize({ width: 390, height: 720 });
+    if (name === "codex") {
+      await page.setViewportSize({ width: 390, height: 720 });
+      await dialog.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    }
     const trigger = dialog.getByRole("button", { name: /^选择 Agent/ });
     const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
     const search = picker.getByRole("searchbox");
     await trigger.click();
     if (name !== "离线成员") {
+      const checkPicker = async () => {
+        const bounds = await picker.evaluate(node => [node.scrollWidth, node.clientWidth, node.getBoundingClientRect().bottom, innerHeight]);
+        if (bounds[0] > bounds[1] || bounds[2] > bounds[3]) throw Error("模型选择器超出视口 " + bounds);
+      };
+      await picker.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+      await checkPicker();
       await button("Codex").click();
       await button("高").click();
       if (!await search.isVisible()) throw Error("选择 Agent 后未保持选择器打开");
-      if (await picker.evaluate(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().bottom > innerHeight)) {
-        throw Error("模型选择器超出视口");
-      }
+      await checkPicker();
       await page.screenshot({ path: name === "codex" ? "agent-mobile.png" : "agent-options.png" });
       await search.fill("sonnet");
       await search.press("Enter");

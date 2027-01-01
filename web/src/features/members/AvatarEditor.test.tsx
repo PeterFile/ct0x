@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { ProfileEditor } from "./ProfileEditor";
 
 it("新建 Bot 直接选颜色和造型，固定色保留原选择，恢复默认后不再标记未保存", () => {
-  render(<ProfileEditor kind="bot" providers={[]} close={vi.fn()} saved={vi.fn()} />);
+  render(<ProfileEditor kind="bot" source={{ kind: "blank" }} providers={[]} close={vi.fn()} saved={vi.fn()} />);
   const radio = (name: string) => screen.getByRole("radio", { name });
   const preview = screen.getByRole("img", { name: /^预览 / });
   const original = preview.getAttribute("aria-label");

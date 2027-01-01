@@ -113,3 +113,16 @@ it("移除标签后，按住回车不会触发新焦点的操作，重新按键�
   fireEvent.keyDown(next, { key: "Enter" });
   expect(save).toHaveBeenCalledTimes(3);
 });
+
+it("已选值缺少建议时仍用可读名称，表单提交原值，重新加载后使用建议名称", () => {
+  const view = (ready: boolean) => <form>
+    <ChipInput name="skills" label="技能" defaultValue={["private-key"]} validate={null}
+      displayValue={() => "已绑定版本"} suggestions={ready ? [{ value: "private-key", label: "校对" }] : []} />
+  </form>;
+  const { rerender } = render(view(false));
+  expect(screen.getByRole("button", { name: "移除 已绑定版本" })).toBeVisible();
+  expect(document.body).not.toHaveTextContent("private-key");
+  rerender(view(true));
+  expect(screen.getByRole("button", { name: "移除 校对" })).toBeVisible();
+  expect(new FormData(screen.getByLabelText("技能").closest("form")!).get("skills")).toBe("private-key");
+});

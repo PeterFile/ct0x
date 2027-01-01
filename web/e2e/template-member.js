@@ -23,15 +23,28 @@ async page => {
   await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "工作区设置").click();
-  const settings = page.getByRole("region", { name: "工作区设置" });
-  await button(settings, "预设模板").click();
-  await button(settings, "新建模板").click();
-  const form = settings.locator(".people-editor");
+  await button(page, "返回工作区").click();
+  const channelUrl = page.url();
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
+  await button(panel, "添加 Bot").click();
+  await page.getByRole("menuitem", { name: "浏览模板", exact: true }).click();
+  const browser = page.getByRole("dialog", { name: "浏览模板", exact: true });
+  const manage = button(browser, "管理模板");
+  await manage.click();
+  const templates = page.getByRole("dialog", { name: "管理模板", exact: true });
+  await button(templates, "新建模板").click();
+  const form = templates.locator(".people-editor");
   const name = "资料校对";
   const role = "核实数据。\n保留原文和页码。";
   const roleField = form.getByRole("textbox", { name: "角色", exact: true });
   await form.getByRole("textbox", { name: "名称", exact: true }).fill(name);
   await roleField.fill("核实数据。");
+  await page.goBack();
+  await button(templates, "继续编辑").click();
+  if (page.url() !== channelUrl || await roleField.inputValue() !== "核实数据。" || writes.length) {
+    throw Error("浏览器后退丢失模板草稿、来源或提前写入");
+  }
   await skillField(form).fill(" csv，check,\n review ");
   const draft = await skillField(form).inputValue();
   const pending = await skillField(form).evaluate(el => new FormData(el.form).get("skills"));
@@ -43,7 +56,7 @@ async page => {
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   await picker.waitFor();
-  if (await page.locator("dialog:modal").count() !== 0) throw Error("模型选择打开了模态窗口");
+  if (await page.locator("dialog:modal").count() !== 1 || !await templates.isVisible()) throw Error("模型选择器替换或遮挡了模板弹窗");
   await page.setViewportSize({ width: 390, height: 844 });
   await picker.getByRole("searchbox").press("Escape");
   await picker.waitFor({ state: "hidden" });
@@ -61,7 +74,7 @@ async page => {
   if (!profile.id || profile.name !== name || profile.provider_id !== "test" || profile.skills?.join() !== "csv,check,review") {
     throw Error("新建模板的身份、Agent 或技能不符");
   }
-  const row = settings.getByRole("article", { name, exact: true });
+  const row = templates.getByRole("article", { name, exact: true });
   await button(row, "编辑模板").click();
   if (!await skillsFilled(form)) throw Error("技能标签没有按顺序预填");
   await roleField.fill(role);
@@ -81,12 +94,10 @@ async page => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await row.waitFor();
-  await button(settings, "返回工作区").click();
-  await page.getByRole("button", { name: /^频道成员/ }).click();
-  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
-  await button(panel, "添加 Bot").click();
-  await page.getByRole("menuitem", { name: "浏览模板", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "搜索模板", exact: true });
+  await button(templates, "关闭").click();
+  await manage.waitFor();
+  if (!await manage.evaluate(el => document.activeElement === el)) throw Error("管理模板关闭后未返回选择器");
+  const search = browser.getByRole("searchbox", { name: "搜索模板", exact: true });
   await search.fill(name);
   await page.locator(".template-description").getByText(name, { exact: true }).waitFor();
   await search.press("Enter");
