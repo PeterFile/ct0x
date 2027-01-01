@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import type { Anchor, PreviewMark, PreviewProps } from "./preview";
 import type { OfficeBlock, OfficeDocument, OfficePage, OfficeRun } from "./officeDocument";
 import { blockAnchor, selectionAnchor } from "./officeLocation";
@@ -140,7 +140,7 @@ export function OfficeSheet(props: Props) {
     observer.observe(parent);
     return () => observer.disconnect();
   }, [layout, paper]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const update = () => {
       if (area.current) onSelection(selectionAnchor(area.current, page, props.label));
     };
