@@ -14,6 +14,19 @@ const (
 	ProjectDraftSkill SkillSource = "project_draft"
 )
 
+type SkillDraftRequest struct {
+	BotID       ID        `json:"bot_id"`
+	BotVersion  time.Time `json:"bot_version"`
+	Description string    `json:"description"`
+	Title       string    `json:"title"`
+}
+
+type SkillDraftJob struct {
+	ChatID ID `json:"chat_id"`
+	TurnID ID `json:"turn_id"`
+	BotID  ID `json:"bot_id"`
+}
+
 type SkillAccess struct {
 	Version  int64 `json:"version"`
 	Disabled bool  `json:"disabled,omitempty"`

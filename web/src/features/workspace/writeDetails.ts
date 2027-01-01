@@ -48,7 +48,7 @@ function decode(value?: string) {
 export function writeDetails(write: Write, context: JournalContext, history?: Decision[]) {
   const segments = write.path.split("?")[0].split("/").slice(3);
   const last = segments.at(-1);
-  const kind = segments[0] === "skill-imports" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
+  const kind = segments[0] === "skill-imports" || segments[0] === "skill-drafts" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
   const stopTask = last === "cancel" && segments[4] === "tasks" && segments.length === 7;
   const sync = last === "sync" && segments[4] === "worktree";
   const resource = isTerminalWrite(write) ? t("终端") : stopTask ? t("停止任务") : sync ? t("同步工作树") : kind ? t(resources[kind]) : t("工作台写入");
@@ -100,7 +100,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     task?.title || (taskId && t("子区 {0}", taskId)), attempt && (tree ? t("工作树 ") : t("执行 ")) + attempt,
     write.worktreeOwner?.repository_id && t("仓库 ") + write.worktreeOwner.repository_id,
     session && t("会话 {0}", session),
-  ].filter(Boolean).join(" ") || (["skills", "skill-imports", "projects", "agent-profiles", "providers"].includes(segments[0]) ? t("工作区") : t("目标未知"));
+  ].filter(Boolean).join(" ") || (["skills", "skill-imports", "skill-drafts", "projects", "agent-profiles", "providers"].includes(segments[0]) ? t("工作区") : t("目标未知"));
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
   let action: WorkspaceMessage | (() => string) = actions[write.method];
   let summary = field("content") || field("name") || field("title") || field("reason");
@@ -191,6 +191,19 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     summary = model && provider ? provider + "/" + model : t("重试将清除指定模型并重检默认配置。");
     if (!segments[1] || !write.body || (!!Object.keys(input).length && (!model || !provider))) {
       blocked = t("服务商、厂商或模型 ID 缺失，请返回服务商核对。");
+    }
+  } else if (segments[0] === "skill-drafts" && write.method === "POST") {
+    action = "生成技能草稿";
+    summary = field("title");
+    warning = t("请先查看私聊结果。原请求可能已经发出，会消耗用量。");
+    danger = true;
+    if (!field("bot_id") || !field("description") || !field("bot_version")) blocked = t("缺少版本信息，请返回技能详情核对。");
+  } else if (kind === "skills" && last === "access" && write.method === "PUT") {
+    action = "修改技能使用范围";
+    warning = t("请先核对当前技能范围。版本或授权已变化时，请重新选择。");
+    danger = true;
+    if (!segments[1] || !Number.isInteger(input.version) || !["enable", "disable", "all", "limit", "remove", "restore"].includes(field("action"))) {
+      blocked = t("缺少版本信息，请返回技能详情核对。");
     }
   } else if (skill && last === "skill-imports") {
     action = field("snapshot_id") ? "更新技能" : "导入技能";

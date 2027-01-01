@@ -41,9 +41,9 @@ async page => {
       await button("项目技能").click();
     } else {
       await button("工作区设置").click();
-      await button("技能库").click();
+      await page.locator('#settings-navigation [data-route="skills"]').click();
     }
-    await button("导入技能").click();
+    await button(projectID ? "导入技能" : "添加技能").click();
     await by("textbox", "目录路径").fill(project.root_path + "/" + name);
     await submit(button("预览导入"), "skill-imports/preview");
     await by("checkbox", name).check();
@@ -76,7 +76,7 @@ async page => {
     if (updated.id !== item.skill.id || updated.local_watch !== "watching") throw Error("更新后监听或快照不符");
     await panel.getByText("有更新", { exact: true }).waitFor({ state: "hidden" });
     if (await watch.getAttribute("aria-checked") !== "true") throw Error("更新后未保持本地监听");
-    await button("版本历史").click();
+    await button("恢复").click();
     await page.getByRole("article", { name: /^技能版本/ }).nth(1).getByRole("button").click();
     await button("回滚到此版本").click();
     const restored = await submit(button("确认回滚"), "skills/" + original.id + "/rollback");
@@ -91,13 +91,14 @@ async page => {
     if (!enabled.local_watch || enabled.id !== original.id) throw Error("重新监听时未保留回滚版本");
     await panel.getByText("有更新", { exact: true }).waitFor();
     await assertCurrent(original.id, 2);
+    if (!projectID) await button("关闭技能详情").click();
     await button(projectID ? "返回聊天" : "返回工作区").click();
   }
   await page.emulateMedia({ reducedMotion: null });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
-  await button("技能库").click();
-  await button("导入技能").click();
+  await page.locator('#settings-navigation [data-route="skills"]').click();
+  await button("添加技能").click();
   await by("textbox", "目录路径").fill(project.root_path + "/same-copy");
   const [copy] = (await submit(button("预览导入"), "skill-imports/preview")).items;
   if (!copy.directory_revision || copy.current_id !== copy.skill.id) throw Error("未识别相同内容的新目录");

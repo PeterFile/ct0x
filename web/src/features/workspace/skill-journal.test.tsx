@@ -192,3 +192,38 @@ it("回滚仅接受目标历史快照和原有范围，待确认显示两个版�
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
   expect(pendingWrites()).toEqual([]);
 });
+
+it.each([
+  {
+    method: "POST" as const, path: "/api/v1/skill-drafts", action: "生成技能草稿",
+    body: { bot_id: "writer", bot_version: "2027-01-01T00:00:00Z", title: "技能草稿", description: "草稿中的私人说明" },
+    unmatched: { bot_id: "other", chat_id: "chat", turn_id: "turn" },
+    receipt: { bot_id: "writer", chat_id: "chat", turn_id: "turn" },
+  },
+  {
+    method: "PUT" as const, path: "/api/v1/skills/list/access", action: "修改技能使用范围",
+    body: { action: "limit", version: 1, bot_ids: ["writer"] },
+    unmatched: { id: "list", access: { version: 2, bot_ids: ["other"] } },
+    receipt: { id: "list", access: { version: 2, bot_ids: ["writer"] } },
+  },
+])("$action 的错误回执指向待确认页，用户核对后按原内容和标识重试", async ({ method, path, action, body, unmatched, receipt }) => {
+  const replies = [unmatched, receipt];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  await expect(request(path, { method, body })).rejects.toThrow("请在「写入待确认」核对");
+  const [saved] = pendingWrites();
+  const onRetry = vi.fn();
+  render(<Journal onRetry={onRetry} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName("工作区 技能 " + action);
+  expect(screen.queryByText("草稿中的私人说明")).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("重试原请求"));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(onRetry).toHaveBeenCalledExactlyOnceWith(saved, receipt);
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [, init] of send.mock.calls) {
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(saved.key);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  }
+  expect(pendingWrites()).toEqual([]);
+});

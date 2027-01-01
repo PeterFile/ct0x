@@ -21,7 +21,6 @@ const collapsedLimit = 3;
 function versionSummary(item: SkillSnapshot) {
   if (item.description) return item.description;
   if (item.resources?.length) return t("包含 {0} 个资源文件", item.resources.length);
-  if (item.commit) return t("提交 {0}", item.commit.slice(0, 8));
   return t("已保存版本");
 }
 
@@ -51,7 +50,7 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
     };
     const result = await write.send<SkillSnapshot>("/api/v1/skills/" + id(version.id) + "/rollback", "POST", body, {
       target: skill.name + " " + target, action: t("回滚技能"), skillCommit: version.commit,
-      receipt: sameContent ? t("已恢复首次导入提交，正文和资源未变。") : t("技能已回滚，正文和资源已恢复。"),
+      receipt: sameContent ? t("已恢复初始来源版本，工作方式和资源未变。") : t("技能已回滚，正文和资源已恢复。"),
     }, error => {
       if (failure(error).status === 412) setConfirming(undefined);
     });
@@ -82,16 +81,15 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
             {sameContent && <span className="skill-version-tag">{active ? t("当前版本") : t("当前内容")}</span>}
           </button>
           {isOpen && <div className="skill-version-body">
-            {item.commit && <div className="skill-target"><span>{t("首次导入提交")}</span> <code>{item.commit}</code></div>}
             {item.description && <p>{item.description}</p>}
-            <SkillContents skill={item} preview />
+            <SkillContents skill={item} preview previous={skill} />
             {!active && <div className="skill-version-actions">
               <Button variant="secondary" size="sm" type="button" aria-expanded={openConfirm} disabled={disabled}
                 onClick={() => setConfirming(openConfirm ? undefined : item.id)}>
-                {openConfirm ? t("取消回滚") : sameContent ? t("恢复首次提交") : t("回滚到此版本")}
+                {openConfirm ? t("取消回滚") : sameContent ? t("恢复初始版本") : t("回滚到此版本")}
               </Button>
               {openConfirm && !stale && <AlertBanner size="sm" variant="warning"
-                title={sameContent ? t("确认将「{0}」恢复到首次导入提交？", skill.name) : t("确认将「{0}」恢复到 {1} 的版本？", skill.name, time)}>
+                title={sameContent ? t("确认将「{0}」恢复到初始来源版本？", skill.name) : t("确认将「{0}」恢复到 {1} 的版本？", skill.name, time)}>
                 <p>{sameContent ? t("正文和资源保持不变。") : t("当前内容会保留在历史中。")}</p>
                 <div className="skill-actions">
                   <Button ref={confirm} type="button" size="sm" variant="destructive" disabled={disabled}

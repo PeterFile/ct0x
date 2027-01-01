@@ -12,13 +12,14 @@ import { Input } from "../../ui/Input";
 import { Form, SelectField, value } from "../../ui/FormControls";
 import { Switch } from "../../ui/Switch";
 import { SkillContents, SkillOrigin, watchLabels } from "./SkillRecord";
+import { SkillAuthor, type SkillCreator } from "./SkillAuthor";
 import { SkillHistory } from "./SkillHistory";
 import { failure, id, type PanelContext, type Write } from "./shared";
 import "./skill-import.css";
 
 type Props = {
   context: PanelContext; write: Write; onSaved: (id: string) => void;
-  skill?: SkillSnapshot; refreshing?: boolean;
+  skill?: SkillSnapshot; refreshing?: boolean; creator?: SkillCreator;
 };
 
 type Stage =
@@ -58,13 +59,14 @@ function LocalWatch({ disabled, skill, onChange }: { disabled: boolean } & (
       {skill && state && state !== "watching" && <Badge tone="warning" size="sm" role="status">{watchLabels[state]}</Badge>}
     </div>
     <p className="skill-target" id={hint}>{!skill && disabled ? t("所选项包含已有技能。请单独选择新增技能以开启监听。") :
-      state === "unavailable" ? t("请检查本地目录和读取权限。当前技能仍可使用。") :
+      state === "unavailable" ? t("请检查本地目录和读取权限。当前版本仍保留。") :
       state === "update" ? t("选择「检查更新」预览变化。确认后才会更新当前技能。") :
       t("本地文件变化时仅提示，预览并确认后才会更新。")}</p>
   </div>;
 }
 
-function ImportPreview({ result, cancel, destination, locked, confirm }: {
+function ImportPreview({ result, cancel, destination, locked, confirm, previous }: {
+  previous?: SkillSnapshot;
   result: SkillPreview; cancel?: () => void; destination: string; locked: boolean;
   confirm: (items: SkillPreviewItem[], watchLocal: boolean) => void;
 }) {
@@ -89,7 +91,7 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
       {all ? t("取消全选") : bulk.length === available.length ? t("全选可导入项") : t("全选无需重新授权的技能")}
     </Button>}
     {result.items.map(item => {
-      const { skill, current_id, current_commit, directory_revision } = item;
+      const { skill, current_id, directory_revision } = item;
       const unchanged = isCurrent(item, result);
       const name = skill.name;
       return <article key={name} aria-label={name}>
@@ -102,23 +104,22 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
           {skill.conflict ? <Badge tone="warning" size="sm">{t("名称冲突，来源不同")}</Badge> :
             directory_revision ? <Badge tone="warning" size="sm">{t("目录已更换")}</Badge> :
             unchanged ? <span className="skill-item-state">{t("已是最新版本")}</span> :
-            current_id === skill.id ? <span className="skill-item-state">{t("仅更新 Git 提交")}</span> :
+            current_id === skill.id ? <span className="skill-item-state">{t("仅更新来源版本")}</span> :
             current_id ? <Badge tone="warning" size="sm">{t("有更新")}</Badge> :
             <span className="skill-item-state">{t("新增")}</span>}
         </div>
         {directory_revision && !skill.conflict && <p className="skill-target">
           {t("勾选并确认后将授权使用新目录，沿用现有监听设置。")}{current_id === skill.id ? t("内容相同，不会新建版本。") : t("正文和资源将更新为预览版本。")}
         </p>}
-        {!update && current_commit && <p className="skill-target">{t("当前提交")} <code>{current_commit}</code></p>}
         {skill.description && <p className="skill-description">{skill.description}</p>}
-        <SkillContents skill={skill} preview />
+        <SkillContents skill={skill} preview previous={previous} />
       </article>;
     })}
     {!!available.length && <>
       {canWatch && <LocalWatch key={String(includesUpdate)} disabled={includesUpdate} />}
       <p className="skill-target">{available.every(item => item.skill.id === item.current_id)
-        ? result.kind === "git" ? t("只更新来源的 Git 提交，正文和资源保持不变。") : t("请先确认新目录可信。")
-        : t("仅导入可信来源的技能。更新内容会替换当前正文和资源，可在版本历史中回滚。")}</p>
+        ? result.kind === "git" ? t("只更新来源版本，工作方式和资源保持不变。") : t("请先确认新目录可信。")
+        : t("请核对来源和工具要求。更新影响按名称选用此技能的 Agent，固定版本不变。可在详情中恢复。")}</p>
       <div className="skill-destination">
         <span>{update ? destination : t("已选 {0} 项 → {1}", chosen.length, destination)}</span>
         <Button type="submit" variant="primary" size="sm" disabled={locked || !chosen.length}>
@@ -129,15 +130,16 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
   </Form>;
 }
 
-export function SkillImport({ context, write, onSaved, skill, refreshing }: Props) {
-  const [kind, setKind] = useState<SkillLocation["kind"]>("local");
+export function SkillImport({ context, write, onSaved, skill, refreshing, creator }: Props) {
+  const [kind, setKind] = useState<SkillLocation["kind"] | "draft">(creator?.value ? "draft" : "local");
   const [stage, setStage] = useState<Stage>();
   const checkButton = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const project = skill ? skill.project_id : context.scope?.project_id;
   const scope = project ? { project_id: project } : {};
-  const destination = project ? t("项目「{0}」", context.projectName || project) : t("工作区技能库");
-  const target = destination + (project ? t("（所有频道可用）") : t("（所有项目可用）"));
+  const destination = project ? context.projectName ? t("项目「{0}」", context.projectName) : t("当前项目") : t("工作区技能库");
+  const target = skill?.access?.disabled || skill?.access?.bot_ids?.length ? destination :
+    destination + (project ? t("（所有频道可用）") : t("（所有项目可用）"));
   const loading = stage?.kind === "loading";
   const busy = loading || write.busy || !!refreshing;
   const locked = busy || !!context.readOnly;
@@ -168,7 +170,7 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
   }
 
   function readSource(data: FormData) {
-    if (composing.current) return;
+    if (composing.current || kind === "draft") return;
     const location = value(data, "location");
     const ref = value(data, "ref");
     const subdir = value(data, "subdir");
@@ -209,7 +211,7 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     const result = await write.send<SkillImportResult>("/api/v1/skill-imports", "POST", body, {
       target, action: skill ? t("更新技能") : t("导入技能"),
       receipt: items.every(item => item.current_id === item.skill.id) ?
-        stage.result.kind === "git" ? t("Git 提交已更新，正文和资源未变。") : t("已重新授权本地目录，未新建版本。") :
+        stage.result.kind === "git" ? t("来源版本已更新，工作方式和资源未变。") : t("已重新授权本地目录，未新建版本。") :
         skill ? t("技能已更新。") : t("已导入 {0} 项技能。", items.length),
     }, error => {
       const { status } = failure(error);
@@ -228,22 +230,30 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     event.stopPropagation();
     cancelUpdate();
   }}>
-    {!skill && <h3>{t("导入技能")}</h3>}
+    {!skill && (context.scope ? <h3>{t("导入技能")}</h3> : <fieldset className="ops-fields" disabled={locked}>
+      <SelectField label={t("来源类型")} name="kind" selected={kind}
+        options={[["draft", t("描述一个新技能")], ["git", t("从链接添加")], ["local", t("从本地添加")]]}
+        onChange={next => {
+          setStage(undefined);
+          write.dismiss();
+          setKind(next === "git" || next === "draft" ? next : "local");
+        }} />
+    </fieldset>)}
     <p className="skill-target">{target}</p>
     {skill && watchPath && <>
       <LocalWatch disabled={locked} skill={skill} onChange={changeWatch} />
       {(skill.local_watch === "unavailable" || stage?.kind === "error" || (write.path === watchPath && !write.confirmed && !write.busy)) &&
-        <p className="skill-target">{t("若目录已更换，请在「{0}」选择「导入技能」，重新输入目录路径并预览确认。关闭监听无需重新授权。", project ? t("项目技能") : t("工作区技能库"))}</p>}
+        <p className="skill-target">{t("若目录已更换，请在「{0}」重新输入目录路径并预览确认。关闭监听无需重新授权。", project ? t("项目技能") : t("工作区技能库"))}</p>}
     </>}
-    {skill ? <div className="button-row">
+    {kind === "draft" && creator ? <SkillAuthor creator={creator} context={context} write={write} onSaved={onSaved} /> : skill ? <div className="button-row">
       <Button variant="secondary" size="sm" ref={checkButton} type="button" disabled={locked} onClick={() => void preview({ ...scope, snapshot_id: skill.id })}>{t("检查更新")}</Button>
       <Button variant="secondary" size="sm" type="button" disabled={busy} aria-expanded={stage?.kind === "history"}
-        onClick={() => setStage(stage?.kind === "history" ? undefined : { kind: "history" })}>{t("版本历史")}</Button>
+        onClick={() => setStage(stage?.kind === "history" ? undefined : { kind: "history" })}>{t("恢复")}</Button>
     </div> : <div onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onChange={() => { setStage(undefined); write.dismiss(); }}>
       <Form readOnly={locked} onSubmit={readSource}>
-        <SelectField label={t("来源类型")} name="kind" selected={kind} options={[["local", t("本地目录")], ["git", t("Git 仓库")]]}
-          onChange={next => setKind(next === "git" ? "git" : "local")} />
+        {context.scope && <SelectField label={t("来源类型")} name="kind" selected={kind} options={[["local", t("本地目录")], ["git", t("Git 仓库")]]}
+          onChange={next => setKind(next === "git" ? "git" : "local")} />}
         <Input size="sm" label={kind === "git" ? t("仓库地址") : t("目录路径")}
           name="location" required spellCheck={false} autoComplete="off" autoCapitalize="none"
           placeholder={kind === "git" ? t("HTTPS 地址或本地仓库绝对路径") : t("服务所在主机的绝对路径")} />
@@ -258,10 +268,10 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     {loading && <p role="status">{t("正在读取来源中的技能…")}</p>}
     {stage?.kind === "error" && <AlertBanner size="sm" variant="danger" title={errorMessage(stage.message)} />}
     {stage?.kind === "preview" && <ImportPreview key={String(context.readOnly)} result={stage.result}
-      cancel={skill ? cancelUpdate : undefined} destination={destination} locked={locked} confirm={confirm} />}
+      cancel={skill ? cancelUpdate : undefined} previous={skill} destination={destination} locked={locked} confirm={confirm} />}
     {skill && stage?.kind === "history" && <SkillHistory context={context} write={write} skill={skill}
       target={target} locked={locked} onSaved={onSaved} />}
-    {!write.confirmed && (write.path === "/api/v1/skill-imports" || write.path?.endsWith("/rollback") ||
+    {context.scope && !write.confirmed && (write.path === "/api/v1/skill-imports" || write.path?.endsWith("/rollback") ||
       write.path?.endsWith("/local-watch")) &&
       <div ref={context.feedbackSlot} />}
   </section>;

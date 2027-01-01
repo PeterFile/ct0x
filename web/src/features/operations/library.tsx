@@ -1,5 +1,14 @@
 import { t } from "../../i18n/ops";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCatalog } from "../../api/queries";
+import { Dialog } from "../../ui/Dialog";
+import { Drawer } from "../../ui/Drawer";
+import { PageHeader } from "../../ui/PageHeader";
+import { useSettingsExit } from "../../shell/settingsExit";
+import { t as skillText } from "../../i18n/skills";
+import { AlertBanner } from "../../ui/Alert";
+import { SkillAuthor, type SkillCreation } from "./SkillAuthor";
+import { SkillRow, SkillScope } from "./SkillAccess";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { SkillImport } from "./SkillImport";
 import { validId } from "../../api/directChats";
@@ -85,7 +94,13 @@ export function SkillDetail({ context, write, selected, onSaved }: ViewProps & {
   }
   return <Data {...detail} label={t("技能详情")} skeleton="detail" data={skill} error={error}>{skill && <>
     <SkillRecord skill={skill} key={skill.id} />
-    {importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
+    {!context.scope && !skill.access?.removed && <SkillScope key={skill.access?.version ?? 0} context={{ ...context, readOnly: detail.loading || context.readOnly }} skill={skill} write={write} />}
+    {!context.scope && !skill.access?.removed && skill.source === "user" && skill.source_uri === "user///" + skill.name &&
+      !skill.resources?.length && !skill.tools?.length && !skill.compatibility && skill.content !== undefined &&
+      <Disclosure label={t("编辑技能")}>
+        <SkillAuthor original={skill} context={{ ...context, readOnly: detail.loading || context.readOnly }} write={write} onSaved={handleSaved} />
+      </Disclosure>}
+    {!skill.access?.removed && importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
       write={write} skill={skill} refreshing={detail.loading} onSaved={handleSaved} />}
     {skill.source === "project_draft" && skill.content !== undefined &&
       <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill}
@@ -93,21 +108,55 @@ export function SkillDetail({ context, write, selected, onSaved }: ViewProps & {
   </>}</Data>;
 }
 
+function SkillDraftGuard({ showNotice, busy, discard }: { showNotice: boolean; busy: boolean; discard: () => void }) {
+  const [exit, setExit] = useState<{ leave?: () => void; trigger: HTMLElement | null }>();
+  const keep = useRef<HTMLButtonElement>(null);
+  function confirm(leave?: () => void) {
+    if (!busy) setExit({ leave, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
+  useSettingsExit(confirm);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+  return <>
+    {showNotice && <AlertBanner size="sm" title={skillText("技能草稿仅保留在此页，打开「添加技能」可继续编辑。")}
+      action={{ label: skillText("放弃草稿"), disabled: busy, onClick: () => confirm() }} />}
+    <Dialog open={!!exit} trigger={exit?.trigger} initialFocus={keep} onDismiss={() => setExit(undefined)}
+      title={skillText("放弃技能草稿？")} tone="danger" description={skillText("未保存的技能内容将丢失，无法恢复。")}
+      footer={<>
+        <Button ref={keep} type="button" variant="secondary" onClick={() => setExit(undefined)}>{skillText("保留草稿")}</Button>
+        <Button type="button" variant="destructive" onClick={() => {
+          discard();
+          exit?.leave?.();
+        }}>{skillText("确认放弃")}</Button>
+      </>} />
+  </>;
+}
+
 function GlobalSkills({ context, write }: ViewProps) {
   const [initial] = useState(readGlobalSkillView);
+  const [creation, setCreation] = useState<SkillCreation>();
+  const dirty = creation?.mode === "review" ? Object.values(creation.draft).some(Boolean) :
+    creation?.mode === "prompt" && !!creation.description;
   const [keyword, setKeyword] = useState(initial.keyword);
   const [draft, setDraft] = useState(initial.keyword);
   const [selected, setSelected] = useState<string | undefined>(initial.selected);
-  const listRef = useRef<HTMLElement>(null);
-  const detailRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const previousSelected = useRef<string | undefined>(selected);
-  const returnTarget = useRef<string | undefined>(selected);
-  const skills = usePage<SkillSnapshot>(context, query(skillsPath, { q: keyword }));
-  const items = skills.data?.items ?? [];
+  const trigger = useRef<HTMLElement | null>(null);
+  const active = useRef(selected);
+  useLayoutEffect(() => { active.current = selected; }, [selected]);
+  const [attempt, setAttempt] = useState(0);
+  const revision = context.revision + attempt;
+  const skills = useCatalog<SkillSnapshot>(query("/api/v1/installed-skills", { q: keyword }), revision, context.request);
+  const items = skills.error ? undefined : skills.data?.filter(item => !item.project_id && !item.channel_id);
+  const installed = items?.filter(item => !item.access?.removed) ?? [];
+  const removed = items?.filter(item => item.access?.removed) ?? [];
+  const opening = selected === importView;
 
   useEffect(() => {
     const sync = () => {
@@ -125,44 +174,20 @@ function GlobalSkills({ context, write }: ViewProps) {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    if (previousSelected.current === selected) return;
-    previousSelected.current = selected;
-    if (selected !== undefined) {
-      detailRef.current?.focus({ preventScroll: true });
-      detailRef.current?.scrollIntoView?.({ block: "start" });
-      return;
-    }
-    const target = returnTarget.current;
-    returnTarget.current = undefined;
-    if (target === importView) {
-      const trigger = importRef.current ?? listRef.current?.querySelector<HTMLButtonElement>(".skill-empty button");
-      (trigger ?? listRef.current)?.focus({ preventScroll: true });
-      return;
-    }
-    const index = target ? items.findIndex(item => item.id === target) : -1;
-    const row = index >= 0 ? listRef.current?.querySelectorAll<HTMLButtonElement>(".ops-pick button")[index] : undefined;
-    (row ?? searchRef.current ?? listRef.current)?.focus({ preventScroll: true });
-  }, [selected, items]);
-
-  function openSkill(next: string | undefined, replace = false) {
+  function openSkill(next: string | undefined, target?: HTMLElement | null) {
     if (debounce.current) clearTimeout(debounce.current);
-    setDraft(keyword);
-    if (next !== undefined) returnTarget.current = next;
+    const query = draft.trim();
+    setDraft(query);
+    setKeyword(query);
+    if (next !== undefined) trigger.current = target ?? null;
     setSelected(next);
-    linkGlobalSkillView(keyword, next, replace);
+    linkGlobalSkillView(query, next);
   }
 
   function applySearch(next: string, refetchSame = false) {
-    if (debounce.current) {
-      clearTimeout(debounce.current);
-      debounce.current = undefined;
-    }
+    if (debounce.current) clearTimeout(debounce.current);
     if (next === keyword) {
-      if (refetchSame) {
-        skills.first();
-        if (!skills.before && !skills.nextFailed) skills.retry();
-      }
+      if (refetchSame) setAttempt(value => value + 1);
       return;
     }
     setKeyword(next);
@@ -171,32 +196,29 @@ function GlobalSkills({ context, write }: ViewProps) {
   }
 
   function showSaved(savedId: string) {
-    if (previousSelected.current !== selected) return;
+    if (active.current !== selected) return;
     setSelected(savedId);
     linkGlobalSkillView(keyword, savedId, true);
   }
 
-  if (selected !== undefined) {
-    return <section className="skill-subview" aria-label={t("技能详情")} tabIndex={-1} ref={detailRef}>
-      <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={() => openSkill(undefined)}>
-        <Icon name="back" size={14} />{t("返回技能库")}
-      </Button>
-      {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
-        <SkillDetail key={selected} context={context} write={write} selected={selected} onSaved={showSaved} />}
-    </section>;
+  function row(skill: SkillSnapshot) {
+    return <SkillRow key={skill.id} skill={skill} write={write}
+      context={{ ...context, readOnly: context.readOnly || skills.revision !== revision }} open={target => openSkill(skill.id, target)} />;
   }
 
-  const emptyAll = skills.data !== undefined && items.length === 0 && !keyword && !skills.before && !skills.error;
-  const showToolbar = !emptyAll && (skills.data !== undefined || !!keyword || !!skills.before);
-
-  return <section className="skill-index" aria-label={t("技能列表")} tabIndex={-1} ref={listRef}>
-    {showToolbar && <div className="skill-toolbar">
-      <form role="search" aria-label={t("技能库")} className="skill-search-form" onSubmit={event => {
+  const Modal = opening ? Dialog : Drawer;
+  return <section className="skill-index" aria-label={t("技能列表")} tabIndex={-1}>
+    <PageHeader title={t("技能")} actions={<Button ref={importRef} type="button" variant="primary"
+      disabled={context.readOnly || write.busy} onClick={() => openSkill(importView, importRef.current)}>
+      <Icon name="plus" size={14} />{t("添加技能")}
+    </Button>} />
+    <div className="skill-toolbar">
+      <form role="search" aria-label={t("技能")} className="skill-search-form" onSubmit={event => {
         event.preventDefault();
         if (!composing.current) applySearch(draft.trim(), true);
       }}>
         <Input ref={searchRef} type="search" size="sm" leadingIcon={<Icon name="search" size={14} />}
-          clearable placeholder={t("搜索技能")} aria-label={t("搜索技能")} name="q" value={draft}
+          clearable placeholder={t("搜索名称或用途")} aria-label={t("搜索技能")} name="q" value={draft}
           onCompositionStart={() => {
             composing.current = true;
             if (debounce.current) {
@@ -229,18 +251,28 @@ function GlobalSkills({ context, write }: ViewProps) {
             }
           }} />
       </form>
-      <Button ref={importRef} type="button" variant="primary" size="sm"
-        disabled={context.readOnly || write.busy} onClick={() => openSkill(importView)}>{t("导入技能")}</Button>
-    </div>}
-    <Data {...skills} label={t("技能列表")} skeleton="rows">
-      {emptyAll ? <EmptyState className="skill-empty" title={t("暂无技能")}
-        primaryAction={context.readOnly ? undefined : { label: t("导入技能"), onClick: () => openSkill(importView) }} /> :
-        items.length === 0 ? <EmptyState variant="no-results" size="sm" className="skill-empty" title={t("没有匹配的技能")}
+    </div>
+    {dirty && <SkillDraftGuard showNotice={selected === undefined} busy={write.busy} discard={() => {
+      setCreation(undefined);
+      importRef.current?.focus({ preventScroll: true });
+    }} />}
+    <Data data={items} error={skills.error} retry={() => setAttempt(value => value + 1)} label={t("技能列表")} skeleton="rows">
+      <p className="skill-count" role="status">{keyword ? t("匹配 {0} 项", installed.length) : t("已安装 {0} 项", installed.length)}</p>
+      {installed.length ? <ul className="skill-list">{installed.map(row)}</ul> : keyword ?
+        <EmptyState variant="no-results" size="sm" className="skill-empty" title={t("没有匹配的技能")}
           secondaryAction={{ label: t("清除筛选"), onClick: () => { setDraft(""); applySearch(""); searchRef.current?.focus(); } }} /> :
-        <PickList items={items} selected={selected} onPick={item => openSkill(item.id)} itemLabel={skillLabel}
-          render={renderSkillRow} empty={t("暂无技能")} />}
+        <EmptyState className="skill-empty" title={t("暂无技能")} />}
+      {removed.length > 0 && <Disclosure label={t("已移除 {0} 项", removed.length)}>
+        <ul className="skill-list">{removed.map(row)}</ul>
+      </Disclosure>}
     </Data>
-    {skills.controls}
+    {selected !== undefined && <Modal key={String(opening)} open title={opening ? t("添加技能") : t("技能详情")}
+      trigger={trigger.current ?? searchRef.current} busy={write.busy} onDismiss={() => openSkill(undefined)}
+      closeLabel={t("关闭技能详情")} dismissOnBackdrop={!opening} bodyClassName="skill-subview">
+      <div ref={context.feedbackSlot} />
+      {opening ? <SkillImport context={context} write={write} onSaved={showSaved} creator={{ value: creation, change: setCreation }} /> :
+        <SkillDetail key={selected} context={context} write={write} selected={selected} onSaved={showSaved} />}
+    </Modal>}
   </section>;
 }
 

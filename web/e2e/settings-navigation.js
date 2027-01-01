@@ -30,23 +30,23 @@ async page => {
   await section.getByRole("region", { name: "运行列表" }).waitFor();
   await focused(section);
   for (const [name, label] of [["Agent 运行日志", "运行"], ["技能库", "技能"]]) {
-    const fullWidthDetail = label === "技能";
+    const drawer = label === "技能";
     await size(1500);
     await button(name, nav).click();
     const list = section.getByRole("region", { name: label + "列表" });
-    const first = list.locator(".ops-pick button").first();
-    if (fullWidthDetail) {
+    const first = list.locator(drawer ? ".skill-link" : ".ops-pick button").first();
+    if (drawer) {
       await dialog.locator("header strong").filter({ hasText: "技能库" }).first().waitFor();
       if (await list.getByText("在哪里新建草稿").count()) throw Error("技能库仍显示多余的草稿问答盒");
       const search = list.getByRole("searchbox", { name: "搜索技能" });
-      await search.fill("整理");
+      await search.fill("ct0x");
       await search.press("Enter");
     }
     await first.click();
-    const detail = section.getByRole("region", { name: label + "详情" });
-    const back = button(fullWidthDetail ? "返回技能库" : "返回" + label + "列表", detail);
+    const detail = drawer ? page.getByRole("dialog", { name: "技能详情" }) : section.getByRole("region", { name: label + "详情" });
+    const back = button(drawer ? "关闭技能详情" : "返回" + label + "列表", detail);
     await detail.waitFor();
-    if (!fullWidthDetail) {
+    if (!drawer) {
       await section.evaluate(root => {
         const frames = [];
         const read = () => {
@@ -69,15 +69,21 @@ async page => {
     }
     for (const width of [1500, 1120, 1024, 896, 704, 703, 390, 896]) {
       await size(width);
-      if (fullWidthDetail) {
-        if (await list.isVisible() || !await back.isVisible()) throw Error("技能详情应全宽显示并提供返回技能库 " + width);
+      if (drawer) {
+        if (!await back.isVisible() || !await detail.evaluate(node => node.contains(document.activeElement))) throw Error("技能抽屉没有关闭入口或焦点离开了详情 " + width);
       } else {
         if (await list.isVisible() === await back.isVisible()) throw Error(label + "列表和返回入口不互补 " + width);
         if (await list.isVisible() !== await button("收起详情", detail).isVisible()) throw Error(label + "宽栏没有单独收起操作 " + width);
       }
       if (await detail.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error(label + "详情越界 " + width);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("页面横向溢出");
-      if (width === 390) {
+      if (width === 390 && drawer) {
+        await page.keyboard.press("Escape");
+        await detail.waitFor({ state: "hidden" });
+        await focused(first);
+        await first.click();
+        await detail.waitFor();
+      } else if (width === 390) {
         await switcher.press("Enter");
         await button("预设模板", nav).waitFor();
         await page.keyboard.press("Escape");
@@ -94,15 +100,16 @@ async page => {
         if (page.url() !== currentUrl || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
       }
     }
-    if (!fullWidthDetail) {
+    if (!drawer) {
       const frames = await section.evaluate(root => root.finishSettingsCheck());
       if (!frames.length || frames.some(frame => frame.list || !frame.back || Math.abs(frame.width - frames[0].width) > 1)) {
         throw Error(label + "从单栏返回时导航占位不稳定 " + JSON.stringify(frames));
       }
     }
     await back.press("Enter");
+    if (drawer) await detail.waitFor({ state: "hidden" });
     await focused(first);
-    if (fullWidthDetail && await list.getByRole("searchbox", { name: "搜索技能" }).inputValue() !== "整理") throw Error("返回丢失查询");
+    if (drawer && await list.getByRole("searchbox", { name: "搜索技能" }).inputValue() !== "ct0x") throw Error("返回丢失查询");
   }
   await size(390);
   for (const name of ["预设模板", "服务商"]) {

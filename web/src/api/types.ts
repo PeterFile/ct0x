@@ -1381,6 +1381,9 @@ export interface AgentRun extends Turn, RunActivity {
   has_changes?: boolean;
 }
 
+export type SkillDraftRequest = { bot_id: ID; bot_version: Timestamp; description: string; title: string };
+export type SkillDraftJob = { bot_id: ID; chat_id: ID; turn_id: ID };
+
 export type SkillAccessInput = { version: number } & (
   | { action: "limit"; bot_ids: ID[] }
   | { action: "all" | "enable" | "disable" | "remove" | "restore" }
@@ -1548,6 +1551,7 @@ export type REST = {
   "GET /api/v1/installed-skills": Query<PageQuery & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
+  "POST /api/v1/skill-drafts": Command<SkillDraftRequest, SkillDraftJob>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
   "POST /api/v1/skill-imports/preview": Command<SkillPreviewInput, SkillPreview>;
   "POST /api/v1/skill-imports": Command<SkillImportInput, SkillImportResult>;

@@ -73,22 +73,20 @@ async page => {
       posts[1].project_id !== draft.project_id || posts[1].channel_id !== draft.channel_id) throw Error("提升回执与原快照不符");
   const detail = page.getByRole("region", { name: "技能详情" });
   await detail.getByText("用户安装", { exact: true }).waitFor();
-  const facts = detail.getByText("查看技术标识", { exact: true });
-  const identifier = detail.getByText(global.id, { exact: true });
-  const digest = detail.getByText(global.content_sha256, { exact: true });
-  await facts.click();
-  await identifier.waitFor();
-  await digest.waitFor();
-  await facts.press("Space");
-  await digest.waitFor({ state: "hidden" });
-  await facts.press("Enter");
-  await facts.press("Space");
-  await facts.press("Enter");
-  await facts.evaluate(async node => {
-    await Promise.allSettled(node.closest("details").getAnimations({ subtree: true }).map(animation => animation.finished));
-  });
-  if (!await facts.evaluate(node => node === document.activeElement) || !await identifier.isVisible() || !await digest.isVisible()) {
-    throw Error("连续开合后技术标识不可见或焦点丢失");
+  const instructions = detail.getByText("查看工作方式", { exact: true });
+  if (await detail.getByText(global.id, { exact: true }).count() || await detail.getByText(global.content_sha256, { exact: true }).count()) {
+    throw Error("技能详情暴露了内部标识");
+  }
+  const body = detail.getByLabel("技能正文");
+  if (await body.isVisible()) throw Error("默认展示技能原文");
+  await instructions.click();
+  await body.waitFor();
+  await instructions.press("Space");
+  await body.waitFor({ state: "hidden" });
+  await instructions.press("Enter");
+  await body.waitFor();
+  if (!await instructions.evaluate(node => node === document.activeElement) || !(await body.textContent()).includes("逐条检查引用")) {
+    throw Error("工作方式未显示或焦点丢失");
   }
   if (await promotion.count()) throw Error("全局快照仍可提升");
   await page.screenshot({ path: "skill-saved.png" });

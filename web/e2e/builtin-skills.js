@@ -2,20 +2,21 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
   await button("工作区设置").click();
-  await button("技能库").click();
+  await page.locator('#settings-navigation [data-route="skills"]').click();
   const list = page.getByRole("region", { name: "技能列表" });
   await list.waitFor();
   const links = list.getByRole("button", { name: /ct0x-.* 内置/ });
   await list.getByText(/暂无技能|ct0x-/).first().waitFor();
   await page.screenshot({ path: "library.png" });
   if (await links.count() !== 2) throw Error("工作区缺少内置技能");
-  const detail = page.getByRole("region", { name: "技能详情" });
+  const detail = page.getByRole("dialog", { name: "技能详情" });
   for (const [name, source] of [["ct0x-skill-creator", "chindden/skill-creator"], ["ct0x-darwin-skill", "alchaincyf/darwin-skill"]]) {
     await button(name + " 内置").click();
     await detail.getByRole("heading", { name, exact: true }).waitFor();
+    await detail.getByText("查看工作方式", { exact: true }).click();
     await detail.getByLabel("技能正文").filter({ hasText: source }).waitFor();
     await page.screenshot({ path: name + ".png" });
-    await button("返回技能库").click();
+    await button("关闭技能详情").click();
     await list.waitFor();
   }
   await button("返回工作区").click();

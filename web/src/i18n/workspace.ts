@@ -6,6 +6,10 @@ export const sectionTitle = translator({
 });
 
 export const t = translator({
+  "生成技能草稿": "Generate a skill draft",
+  "请先查看私聊结果。原请求可能已经发出，会消耗用量。": "Check the direct chat first. The original request may have been sent and may count towards usage.",
+  "修改技能使用范围": "Change skill access",
+  "请先核对当前技能范围。版本或授权已变化时，请重新选择。": "Check current skill access first. Review your selection if the version or permissions changed.",
   "查看「{0}」的产物": "View artifacts for “{0}”",
   "产物": "Artifacts",
   "Bot": "Bot",

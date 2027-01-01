@@ -377,7 +377,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			if j.turn.BrowserRead == nil && t.BrowserRead == nil && j.turn.Origin == domain.DirectLocalInput && t.Origin == domain.DirectLocalInput {
 				if p.action.kind == planRoutine || p.action.routine.Action == "suggest" {
 					routine = s.routineReply(ctx, tx, j, p.action, receipt, &message)
-				} else if p.action.kind != "" {
+				} else if p.action.kind != "" && p.action.kind != planSkill {
 					plan, created, err = s.applyDirectAction(tx, events, j, p.action, &message)
 					if err != nil {
 						return err
