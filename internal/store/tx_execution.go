@@ -10,13 +10,13 @@ import (
 )
 
 const sessionSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),generation,member_id,provider_id,binding_json,native_session_id,
-	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,compaction_state,
+	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,COALESCE(native_ref_json->'$.bot_roster',''),compaction_state,
 	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),COALESCE(compaction_summary_json,''),compaction_requested_at,
 	compaction_completed_at,compaction_error,created_at,updated_at,archived_at FROM sessions WHERE project_id=? AND channel_id=?`
 
 func scanSession(s scanner) (x domain.Session, err error) {
 	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.TaskID, &x.Generation, &x.MemberID, &x.ProviderID, jsonInto(&x.Route), &x.NativeSessionID, &x.ResumedFromID,
-		&x.DeliveredThroughSequence, &x.ContextRevision, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
+		&x.DeliveredThroughSequence, &x.ContextRevision, &x.BotRosterJSON, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
 		&x.CompactionSummaryJSON, maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt),
 		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt), maybeWhen(&x.ArchivedAt))
 	return
@@ -33,6 +33,11 @@ func (r repository) Session(s domain.Scope, id domain.ID) (domain.Session, error
 func (r repository) MemberSession(s domain.Scope, member, task domain.ID) (domain.Session, error) {
 	return readOne(r, scanSession, sessionSelect+` AND member_id=? AND task_id IS ? ORDER BY generation DESC LIMIT 1`,
 		s.ProjectID, s.ChannelID, member, nullZero(task))
+}
+
+func (r repository) RecordSessionBotRoster(id domain.ID, roster string) error {
+	return r.change(`UPDATE sessions SET native_ref_json=json_set(COALESCE(native_ref_json,'{}'),'$.bot_roster',json(?))
+		WHERE id=? AND (native_ref_json IS NULL OR json_type(native_ref_json)='object')`, domain.PreconditionFailed, roster, id)
 }
 
 func (r repository) SaveSession(s domain.Session) error {

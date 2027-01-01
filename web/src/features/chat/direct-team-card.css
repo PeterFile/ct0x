@@ -45,3 +45,13 @@
 }
 .direct-team li p { margin-inline-start: 32px; }
 .direct-team-actions { flex-wrap: wrap; }
+.direct-team-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--color-rule-strong);
+}
+.direct-team-group > span { min-width: 0; }

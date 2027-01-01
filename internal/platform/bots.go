@@ -44,9 +44,7 @@ func workspaceBots(r domain.Reader, self domain.ID, message string) ([]domain.Bo
 		return nil, err
 	}
 	for i := range entries {
-		entry := &entries[i]
-		entry.Name = textExcerpt(publicBotText(entry.Name), 100)
-		entry.Role = textExcerpt(publicBotText(entry.Role), 320)
+		entries[i] = publicRosterEntry(entries[i])
 	}
 	return entries, nil
 }

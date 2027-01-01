@@ -12,6 +12,12 @@ func remoteReceipt[B, R, V any](s domain.Service, method, path string, target fu
 }
 
 func remoteReceiptFor[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, project func(request, R) V) Route {
+	return receiptWithInput(s, method, path, target, func(q request, _ B, result R) (V, error) {
+		return project(q, result), nil
+	})
+}
+
+func receiptWithInput[B, R, V any](s domain.Service, method, path string, target func(request, B) domain.ReceiptQuery, project func(request, B, R) (V, error)) Route {
 	const suffix = "/receipt"
 	lookup := func(q request, body B, m domain.Mutation) (V, error) {
 		var out V
@@ -29,7 +35,7 @@ func remoteReceiptFor[B, R, V any](s domain.Service, method, path string, target
 		if json.Unmarshal(raw, &result) != nil {
 			return out, domain.Internal
 		}
-		return project(q, result), nil
+		return project(q, body, result)
 	}
 	return Route{http.MethodPost, path + suffix, changeHandler(method, suffix, "", http.StatusOK, lookup)}
 }

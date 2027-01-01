@@ -52,6 +52,7 @@ function directory(bots: BotConversation[], members: Member[]) {
 }
 
 type DirectoryValue = ReturnType<typeof directory> & {
+  teamHostID?: string;
   onOpen: (id: string) => void;
   onMessage?: BotMessageHandler;
   outgoingTint: string;
@@ -64,7 +65,8 @@ export function useBotDirectory() {
   return useContext(Directory);
 }
 
-export function BotLinks({ bots, members, outgoingTint = "blue", onOpen, onMessage, children }: {
+export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", onOpen, onMessage, children }: {
+  teamHostID?: string;
   bots?: BotConversation[]; members?: Member[]; outgoingTint?: string; onOpen: (id: string) => void;
   onMessage?: BotMessageHandler; children: ReactNode;
 }) {
@@ -77,10 +79,11 @@ export function BotLinks({ bots, members, outgoingTint = "blue", onOpen, onMessa
   const hasMessage = Boolean(onMessage);
   const index = useMemo<DirectoryValue>(() => ({
     ...directory(bots ?? [], members ?? []),
+    teamHostID,
     outgoingTint,
     onOpen: (id: string) => open.current(id),
     onMessage: hasMessage ? (bot: BotConversation) => message.current?.(bot) : undefined,
-  }), [bots, members, outgoingTint, hasMessage]);
+  }), [bots, members, teamHostID, outgoingTint, hasMessage]);
   const matchName = useMemo(() => botNameMatcher(index.byName.keys()), [index.names]);
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
 }
@@ -114,6 +117,9 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
     : "member" in target ? target.member : index?.byMember.get(target.memberId);
   if (!entry) return <>{children}</>;
   const bot = "channel_id" in entry ? entry.bot_id && index?.byID.get(entry.bot_id) : entry;
+  if (index?.teamHostID && (!bot || bot.team_host_id !== index.teamHostID ||
+      "name" in target && target.name !== bot.name ||
+      "channel_id" in entry && (index.byMember.get(entry.id) !== entry || entry.name !== bot.name))) return <>{children}</>;
   if (!bot || !index) return "channel_id" in entry
     ? <ChannelLink key={entry.id} member={entry} author={author} plain={plain} hoverCard={hoverCard}>{children}</ChannelLink> : <>{children}</>;
   const member = "channel_id" in entry ? index.recipients.get(entry.id) : undefined;
@@ -133,7 +139,7 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
       <strong data-member-tint={appearance.tint.id}>{children}</strong>
     </>}
   </button>;
-  if (!hoverCard || plain) return button;
+  if (!hoverCard || plain || index.teamHostID) return button;
   const resolvedMember = "channel_id" in entry ? entry : index.memberByBot.get(bot.id);
   if (resolvedMember) {
     const displayName = index.recipients.get(resolvedMember.id)?.recipient ?? resolvedMember.name ?? bot.name;

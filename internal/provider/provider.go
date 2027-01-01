@@ -85,7 +85,7 @@ func (p *cliBinary) run(ctx context.Context, req domain.RunRequest, event func(d
 	if req.ProviderID != p.spec.ID || !compact && (req.Prompt == "" || req.SessionID == "") {
 		return r, domain.Invalid
 	}
-	if req.NativeScope != nil || req.WorktreeVolume != nil || req.OrdinaryKernel {
+	if req.NativeScope != nil || req.WorktreeVolume != nil || req.OrdinaryKernel || req.Boundary != nil && req.Boundary.Relay != nil {
 		return r, domain.Invalid
 	}
 	if req.NativeSessionID != "" && !nativeID.MatchString(req.NativeSessionID) {

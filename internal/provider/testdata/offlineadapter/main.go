@@ -43,6 +43,10 @@ func runFixture() int {
 		return out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}) == nil
 	}
 	if header.Method == "" {
+		if header.Prompt == "接力收到会话" {
+			_ = out.Encode(map[string]any{"version": 1, "status": "succeeded", "text": "unexpected", "native_session_id": "new-session"})
+			return 0
+		}
 		text, err := exerciseOfflineFixture(header.Prompt)
 		if err != nil {
 			_ = out.Encode(map[string]any{"version": 1, "status": "failed", "text": err.Error()})
@@ -122,6 +126,37 @@ func runFixture() int {
 }
 
 func exerciseOfflineFixture(input string) (string, error) {
+	if input == "接力首步" {
+		return "已就地写入", os.WriteFile("result.md", []byte("首步资料"), 0600)
+	}
+	if input == "核对接力输入" {
+		data, err := os.ReadFile("input.md")
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile("result.md", append([]byte("整理："), data...), 0600); err != nil {
+			return "", err
+		}
+		if os.Chmod("input.md", 0600) == nil {
+			return "可以修改输入权限", nil
+		}
+		if os.WriteFile("input.md", []byte("已改写"), 0600) == nil {
+			return "可以覆盖输入", nil
+		}
+		if os.Link("input.md", "input-link.md") == nil {
+			return "可以链接输入", nil
+		}
+		if os.Rename("result.md", "input.md") == nil {
+			return "可以替换输入", nil
+		}
+		if os.Rename("input.md", "changed.md") == nil {
+			return "可以更名输入", nil
+		}
+		if os.Remove("input.md") == nil {
+			return "可以删除输入", nil
+		}
+		return "已读取且无法改写输入", nil
+	}
 	if os.Getenv("AW_ADAPTER_HOST_ONLY") != "" || os.Getenv("AW_PROVIDER_ADAPTERS") != "" {
 		return "", errors.New("fixture received the parent environment")
 	}

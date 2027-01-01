@@ -1400,6 +1400,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			if err := checkRunAuthorization(tx, job); err != nil {
 				return err
 			}
+			if err := plan.checkRoster(tx, t.Scope, job.member.BotID); err != nil {
+				return err
+			}
 		}
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
 			return err
@@ -1509,6 +1512,11 @@ func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *do
 	}
 	if err := recordDeliveredContext(tx, *turn, native, plan.delivered); err != nil {
 		return err
+	}
+	if native != "" || plan.request.NativeSessionID != "" {
+		if err := plan.recordRoster(tx); err != nil {
+			return err
+		}
 	}
 	if plan.revision == "" || turn.CancelRequestedAt != nil {
 		return nil

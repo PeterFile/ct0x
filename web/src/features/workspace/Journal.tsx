@@ -6,7 +6,7 @@ import { Disclosure } from "../../ui/Accordion";
 import { EmptyState } from "../../ui/EmptyState";
 import { PageHeader } from "../../ui/PageHeader";
 import { Toast } from "../../ui/Toast";
-import { checkRemoteWrite, dismissWrite, errorText, isTerminalWrite, readJournal, request, type Write } from "../../api/client";
+import { checkRemoteWrite, dismissWrite, errorText, isLocalDirectRead, isTerminalWrite, readJournal, request, type Write } from "../../api/client";
 import { branchesPath } from "../../api/directChats";
 import type { AnswerInput, Decision } from "../../api/types";
 import { useCatalog } from "../../api/queries";
@@ -78,14 +78,21 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
     inFlight.current = true;
     setBusy(write.key);
     setFailure("");
+    const read = isLocalDirectRead(write);
+    const verifyOnly = read || isTerminalWrite(write);
+    const unconfirmed = () => {
+      if (!read) return t("尚未确认终端操作，请核对运行记录。");
+      return readJournal()?.some(item => JSON.stringify(item) === JSON.stringify(write)) ?
+        t("已读回执尚未确认，原记录已保留。") : t("原请求已变化，请重新核对本浏览器的暂存记录。");
+    };
     try {
-      if (isTerminalWrite(write)) {
+      if (verifyOnly) {
         const result = await checkRemoteWrite(write, new AbortController().signal);
         if (!result) {
-          setFailure(t("尚未确认终端操作，请核对运行记录。"));
+          setFailure(unconfirmed());
           return;
         }
-        setReceipt(t("已核对终端操作回执。"));
+        setReceipt(read ? t("已核对私聊已读回执。") : t("已核对终端操作回执。"));
         onRetry(write, result);
         return;
       }
@@ -96,7 +103,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
       setReceipt(t("已收到{0}请求的回执。", detail.resource));
       onRetry(write, result);
     } catch (error) {
-      setFailure(isTerminalWrite(write) ? t("尚未确认终端操作，请核对运行记录。") : `${detail.resource} ${detail.action}　${errorText(error)}`);
+      setFailure(verifyOnly ? unconfirmed() : `${detail.resource} ${detail.action}　${errorText(error)}`);
       if (detail.decision?.relay === "direct_chat" || write.path === branchesPath) onRefreshQuestions?.();
     }
     finally { inFlight.current = false; setBusy(""); }
@@ -114,7 +121,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
         refresh();
       } }} /> : !writes.length ? <EmptyState size="sm" headingAs="p" className="write-empty" announce={false}
         title={t("本浏览器暂无待确认的写入")} description={<small>{t("断线后可在这里核对本浏览器已暂存的请求。")}</small>} /> : <>
-      <p className="muted">{t("本浏览器尚未收到系统回执。终端操作只查询结果。其他请求重试时会沿用原内容和请求标识。")}</p>
+      <p className="muted">{t("本浏览器尚未收到系统回执。私聊已读和终端操作只查询结果。其他请求重试时会沿用原内容和请求标识。")}</p>
       <div className="write-list">
         {writes.map(write => <CheckWrite key={write.key} write={write} context={context} revision={revision + questionRevision}>
           {(detail, history) => <article className="write-row" aria-label={`${detail.target} ${detail.resource} ${detail.action}`}>
@@ -140,14 +147,15 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
                 {detail.evidence && <code>{detail.evidence}</code>}
               </Disclosure>
             </div>
-            {detail.blocked ? <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
+            {detail.blocked && !isLocalDirectRead(write) ? <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
               dismissWrite(write.key);
               setFailure("");
               setReceipt("");
               refresh();
             }}>{t("清除失效记录")}</Button> : <Button type="button" variant={detail.danger ? "destructive" : "secondary"}
-              disabled={!!busy || !!detail.unavailable} onClick={() => void retry(write, history)}>
-              {busy === write.key ? t("确认中…") : isTerminalWrite(write) ? t("核对终端回执") : detail.verified ? t("核对已答回执") : t("重试原请求")}
+              disabled={!!busy || !!detail.unavailable || !!detail.blocked} onClick={() => void retry(write, history)}>
+              {busy === write.key ? t("确认中…") : isLocalDirectRead(write) ? t("核对已读回执") :
+                isTerminalWrite(write) ? t("核对终端回执") : detail.verified ? t("核对已答回执") : t("重试原请求")}
             </Button>}
           </article>}
         </CheckWrite>)}

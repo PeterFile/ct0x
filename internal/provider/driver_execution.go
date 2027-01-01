@@ -25,6 +25,15 @@ func (r *DriverRegistry) execution(ctx context.Context, req *domain.RunRequest) 
 	if err := validateRunBoundary(req.Boundary); err != nil {
 		return nil, err
 	}
+	if req.Boundary != nil && req.Boundary.Relay != nil {
+		adapter, ok := d.driver.(*adapterDriver)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		if err := adapter.validateRelayWorkspace(*req); err != nil {
+			return nil, err
+		}
+	}
 	caps := d.spec.Capabilities
 	if req.Boundary != nil && len(req.Boundary.WorktreeMarkers) != 0 && (!caps.Workspace || req.CWD != req.Boundary.ProjectWorkDir) {
 		return nil, domain.Invalid

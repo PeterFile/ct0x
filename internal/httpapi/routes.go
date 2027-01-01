@@ -731,6 +731,12 @@ func restRoutes(s domain.Service) []Route {
 			in.LocalInput = localPromptRequest(q.r)
 			return s.SendDirectMessage(q.ctx, q.id("chat"), in, m)
 		})),
+		localAccountRoute(read(directChatPath+"/bot-lookups/{message}", "", func(q request) (domain.DirectLookup, error) {
+			if forwardedOrAuthorized(q.r) {
+				return domain.DirectLookup{}, domain.Forbidden
+			}
+			return s.DirectLookup(q.ctx, q.id("chat"), q.id("message"))
+		})),
 		localAccountRoute(read(directChatPath+"/team-plans/{message}", "", func(q request) (domain.DirectTeamPlan, error) {
 			return s.DirectTeamPlan(q.ctx, q.id("chat"), q.id("message"))
 		})),
@@ -742,6 +748,12 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(change(http.MethodPost, directChatPath+"/read", "", http.StatusOK, func(q request, in domain.DirectReadInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.ReadDirectChat(q.ctx, q.id("chat"), in, m)
+		})),
+		localAccountRoute(receiptWithInput(s, http.MethodPost, directChatPath+"/read", receiptTarget[domain.DirectReadInput]("read_direct_chat", "chat"), func(q request, in domain.DirectReadInput, c domain.DirectChat) (map[string]domain.ID, error) {
+			if c.ID != q.id("chat") || c.ThroughMessageID == "" || in.ThroughMessageID == "" {
+				return nil, domain.PreconditionFailed
+			}
+			return map[string]domain.ID{"id": c.ID, "through_message_id": in.ThroughMessageID}, nil
 		})),
 		localAccountRoute(change(http.MethodPost, directChatPath+"/reconcile", "", http.StatusOK, func(q request, in domain.DirectReconcileInput, m domain.Mutation) (domain.DirectReconcileResult, error) {
 			return s.ReconcileDirectChat(q.ctx, q.id("chat"), in, m)

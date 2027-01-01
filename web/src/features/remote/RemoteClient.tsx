@@ -22,7 +22,7 @@ type Status = {
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
 
-type Access = { workspace: boolean; team_workspace?: boolean; team_host_id?: string; team_groups?: boolean; team_name?: string };
+type Access = { workspace: boolean; team_workspace?: boolean; team_host_id?: string; team_groups?: boolean; team_group_authors?: boolean; team_name?: string };
 
 async function readAccess(signal: AbortSignal): Promise<Access> {
   try {
@@ -62,7 +62,7 @@ function Workspace({ host, status, checking, onHosts }: {
 }) {
   const { data, error, refresh } = useForeground(readAccess, 0, true);
   const team = data?.team_groups && data.team_host_id
-    ? { id: data.team_host_id, label: [data.team_name, host].filter(Boolean).join(" · ") } : undefined;
+    ? { id: data.team_host_id, authors: data.team_group_authors, label: [data.team_name, host].filter(Boolean).join(" · ") } : undefined;
   const renderHost = (offline: boolean) => <div className="client-host">
     <Icon name="providers" size={14} /><span>{host}</span>
     <Connection status={status} checking={checking || offline || !!error} />

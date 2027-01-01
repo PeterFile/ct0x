@@ -150,6 +150,7 @@ func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Me
 	var rosterBytes int
 	p.WorkspaceBots, rosterBytes = contextpack.FitBotRoster(roster, remaining)
 	remaining -= rosterBytes
+	plan.roster = prepared.roster(next, p.WorkspaceBots)
 	history, err := r.DirectContext(j.chat.ID, next.afterSequence, msg.Sequence)
 	if err != nil {
 		return "", err
@@ -183,6 +184,7 @@ func directRef(c domain.DirectChat) botSessionRef {
 }
 
 type directPlan struct {
+	roster     botRoster
 	references []domain.MemoryReferenceKey
 	req        domain.RunRequest
 	action     directAction
@@ -218,6 +220,9 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 		return data, nil
 	})
 	if err != nil {
+		return prepared, sessionContinuation{}, err
+	}
+	if err := prepared.restoreRoster(r, j.chat.BotID, j.chat.Session.BotRosterJSON); err != nil {
 		return prepared, sessionContinuation{}, err
 	}
 	revision := routeIdentity([]any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()})

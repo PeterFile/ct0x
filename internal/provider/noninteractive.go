@@ -201,6 +201,9 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if err != nil {
 		return adapterResult{}, err
 	}
+	if req.Boundary != nil && req.Boundary.Relay != nil && receipt.NativeSessionID != nil {
+		return adapterResult{}, protocolError
+	}
 	var sessionID string
 	if inputSent {
 		sessionID, err = adapterSessionID(receipt.NativeSessionID, req)
