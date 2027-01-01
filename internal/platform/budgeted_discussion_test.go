@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -18,6 +19,12 @@ type budgetedDiscussionRun struct {
 	request domain.RunRequest
 	id      domain.ExecutionIdentity
 	finish  chan string
+}
+
+func discussionWithClock(run func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		synctest.Test(t, run)
+	}
 }
 
 func budgetedDiscussionProvider(f fixture) <-chan budgetedDiscussionRun {
@@ -431,7 +438,7 @@ func TestBudgetedDiscussionCannotRedispatchResolvedMessage(t *testing.T) {
 
 func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 	for _, names := range [][2]string{{"Yangjian", "codex"}, {"北辰", "白鹭"}} {
-		t.Run(names[0], func(t *testing.T) {
+		t.Run(names[0], discussionWithClock(func(t *testing.T) {
 			f := newFixture(t)
 			a := f.member(t, names[0], domain.Permanent)
 			b := f.member(t, names[1], domain.Permanent)
@@ -442,7 +449,7 @@ func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := f.message(t, domain.MessageInput{Content: "征求一下其他队友的意见"}, key("request"))
-			request := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+			request := takeDispatchedDiscussionRuns(t, f, ready, a)[a.ID]
 			invitation := mustBudgetedDiscussionPost(t, f, request, "relay", "请你本人回答", b.ID, b.ID)
 			checkBudgetedDiscussionAudience(t, invitation, b.ID)
 			if invitation.Message.ReplyToMessageID != source.Message.ID || !slices.Equal(invitation.Message.RecipientMemberIDs, []domain.ID{b.ID}) {
@@ -453,8 +460,11 @@ func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 				t.Fatal("重试重复投递")
 			}
 			request.finish <- ""
-			reply := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			reply := takeDispatchedDiscussionRuns(t, f, ready, b)[b.ID]
 			reply.finish <- "我是" + b.Name
+			if run := waitProviderRun(t, f, b.ID, domain.RunSucceeded); run.ID != reply.id.TurnID {
+				t.Fatal("引用回复没有对应到受邀成员的执行回执")
+			}
 			awaitBudgetedDiscussionLedger(t, f, invitation.Message, 1)
 			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
 			if err != nil || len(history.Items) != 3 {
@@ -478,20 +488,20 @@ func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
 			if !slices.Equal(got.Route.RecipientMemberIDs, []domain.ID{b.ID}) {
 				t.Fatal(got.Route)
 			}
-			direct := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			direct := takeDispatchedDiscussionRuns(t, f, ready, b)[b.ID]
 			consult := mustBudgetedDiscussionPost(t, f, direct, "consult", "请帮我核实一下", c.ID)
 			checkBudgetedDiscussionAudience(t, consult, c.ID)
 			direct.finish <- ""
-			member := takeBudgetedDiscussionRuns(t, ready, f.scope, c)[c.ID]
+			member := takeDispatchedDiscussionRuns(t, f, ready, c)[c.ID]
 			follow := mustBudgetedDiscussionPost(t, f, member, "second", "请说明范围", b.ID)
 			checkBudgetedDiscussionAudience(t, follow, b.ID)
 			member.finish <- ""
-			final := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			final := takeDispatchedDiscussionRuns(t, f, ready, b)[b.ID]
 			stopped := mustBudgetedDiscussionPost(t, f, final, "stop", "请帮我核实一下", c.ID)
 			checkBudgetedDiscussionAudience(t, stopped)
 			final.finish <- ""
 			awaitBudgetedDiscussionLedger(t, f, consult.Message, 2)
-		})
+		}))
 	}
 }
 

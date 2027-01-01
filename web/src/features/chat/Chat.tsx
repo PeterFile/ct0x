@@ -14,11 +14,11 @@ import { ScrollRail, type ScrollMark } from "../../ui/ScrollRail";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
-import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { api, ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directMemoryCandidate, previewDirectMemory } from "../../api/directMemory";
 import { DirectMemoryCard, type MemoryNotice } from "./DirectMemory";
 import { confirmedAnswer } from "../../api/answers";
-import type { BranchSource, DirectChat } from "../../api/types";
+import type { BotConversation, BranchSource, DirectChat } from "../../api/types";
 import { NewDirectChat, type DirectList } from "../workspace/DirectChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -32,7 +32,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
-import { BotLink, BotText } from "./BotLink";
+import { BotLink, BotLinks, BotText } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -214,22 +214,22 @@ function MemberNoticeText({ content, created, creator }: {
 }) {
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    {t("新建的管理员「")}<BotLink member={created}>{administrator[1]}</BotLink>{t("」已加入频道")}
+    {t("新建的管理员「")}<BotLink member={created} hoverCard>{administrator[1]}</BotLink>{t("」已加入频道")}
     {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
   for (const event of [" 已加入频道", " 加入了群聊", " 退出了群聊"] as const) {
     if (content.length <= event.length || !content.endsWith(event)) continue;
     const name = content.slice(0, -event.length);
-    return <><BotLink member={created}>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
+    return <><BotLink member={created} hoverCard>{name}</BotLink>{event === " 已加入频道" ? t("已加入频道") : t(event)}</>;
   }
   const temporary = content.match(/^(.+?)创建了临时成员「(.+?)」(.*)$/su);
-  if (!temporary) return <BotText text={content} />;
+  if (!temporary) return <BotText text={content} hoverCard />;
   const [, author, name, suffix] = temporary;
   const joined = "，已加入频道";
   const details = suffix.endsWith(joined) ? suffix.slice(0, -joined.length) : suffix;
   const role = created?.role && `（角色：${created.role}）`;
   return <>
-    <BotLink member={creator}>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created}>{name}</BotLink>{t("」")}
+    <BotLink member={creator} hoverCard>{author}</BotLink>{t("创建了临时成员「")}<BotLink member={created} hoverCard>{name}</BotLink>{t("」")}
     {details && details !== role ? suffix : suffix.endsWith(joined) && t(joined)}
   </>;
 }
@@ -239,6 +239,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 type Props = {
   channelName?: string;
   botGroup?: boolean;
+  botLinks?: { bots?: BotConversation[]; onOpen: (id: string) => void };
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
@@ -295,7 +296,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, botGroup, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
+  channelName, botGroup, botLinks, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
   experienceShares, onOpenExperience, directCheck, browserSharing, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
@@ -311,6 +312,8 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
+  const openingBot = useRef(false);
+  const [botError, setBotError] = useState("");
   const openArtifacts = useOpenArtifacts();
   const fileMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileMenuScope = `${path}\0${subareaId ?? ""}`;
@@ -879,6 +882,36 @@ export function Chat({
     textarea.current?.focus();
   }
 
+  function mentionFromMessage(member: Member) {
+    const input = textarea.current;
+    if (!input || readOnly || pending || sending.current || composing.current !== null) return;
+    if (!eligible.some(item => item.id === member.id)) return;
+    if (inlineMemberIds.has(member.id)) {
+      input.focus();
+      return;
+    }
+    const caret = input.selectionStart;
+    const start = tokens.find(token => token.start < caret && token.end > caret)?.end ?? caret;
+    chooseMember(member, atPicker?.trigger ?? { kind: "at", start, end: start, query: "" }, atPicker?.reopenTokenId);
+  }
+
+  async function messageBot(bot: BotConversation) {
+    if (!branchList || openingBot.current || bot.primary_unavailable || readOnly) return;
+    setBotError("");
+    if (bot.primary_chat_id) return branchList.open(bot.primary_chat_id);
+    openingBot.current = true;
+    try {
+      const chat = await request<DirectChat>(api + "/bots/" + encodeURIComponent(bot.id) + "/primary-chat", { method: "POST", body: {} });
+      if (!alive.current) return;
+      branchList.refresh();
+      branchList.open(chat.id);
+    } catch (err) {
+      if (alive.current) setBotError(t("打开私聊失败：{0}", errorText(err)));
+    } finally {
+      openingBot.current = false;
+    }
+  }
+
   function chooseTask(task: Task, trigger: ComposerTrigger, prefix: "@" | "#", reopenTokenId?: string) {
     if (composing.current !== null) return;
     const unbound = unbindReplacedToken(draft, reopenTokenId, "task", task.id);
@@ -1292,7 +1325,7 @@ export function Chat({
     </div>
     <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
-  return <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
+  const discussion = <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
     data-time-dividers={timeDividers || undefined} style={direct ? {
       "--direct-tint": identity.tint.color,
       "--direct-intensity": ["yellow", "cyan", "green"].includes(identity.tint.id) ? "58%" : "75%",
@@ -1302,6 +1335,8 @@ export function Chat({
       {copyStatus !== undefined && copyFeedback?.id === undefined &&
         <span className="selection-feedback" role="status">{copyStatus ? t("消息已复制") : t("复制失败，重试")}</span>}
     </>}
+    {botError && <AlertBanner size="sm" variant="danger" className="history-state" title={botError}
+      dismissible onOpenChange={() => setBotError("")} />}
     {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
       title={<>{t("私聊问题读取失败，暂时无法核对答复。")}{questionError}</>} action={{ label: t("重新读取问题"), onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
@@ -1427,23 +1462,19 @@ export function Chat({
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
-            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")}
-              data-tip={t("更多")}
-              aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
-              <Icon name="more" size={16} />
-            </Button>;
+            const expanded = messageMenu?.id === message.id;
             if (entry) return <Fragment key={message.id}>
               {separators}
               <div className="message-subarea" aria-description={sentAt} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 onContextMenu={openMessageMenu} onKeyDown={menuKey} aria-current={timeline.located === message.id ? "location" : undefined}>
                 {entry}
-                {branchAction && trigger}
+                {branchAction && messageMenuTrigger(expanded, openMessageMenu)}
               </div>
             </Fragment>;
             const actions = <MessageActions
               copied={copyFeedback?.id === message.id ? copyStatus : undefined}
               onCopy={() => void copyMessage(message.id, message.content)}
-              onReply={replyAction}>{trigger}</MessageActions>;
+              onReply={replyAction} expanded={expanded} onMenu={openMessageMenu} />;
             if (!direct && !inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
@@ -1502,7 +1533,7 @@ export function Chat({
                     share && onOpenExperience ? <ExperienceNotice item={share} open={onOpenExperience} /> :
                     notice && notice.area && linkedTask ? <div className="message-brief">
                       {combined ? references : notice.result ? <span className="brief-result">
-                        <StatusMark state={notice.result} /><BotText text={notice.text} />
+                        <StatusMark state={notice.result} /><BotText text={notice.text} hoverCard={!inherited && !filesUnavailable} />
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
                         onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}
@@ -1875,6 +1906,10 @@ export function Chat({
     {collectMessage && !readOnly && createPortal(<ExperienceSelection key={collectKey} message={collectMessage} items={feed.items} label={label}
       returnFocus={() => focusMessageAction(collectMessage.id)} close={() => setCollectMessage(undefined)} />, document.body)}
   </div>;
+  return botLinks ? <BotLinks {...botLinks} members={direct ? undefined : members}
+    outgoingTint={direct ? identity.tint.id : "blue"}
+    onMention={!direct && !readOnly ? mentionFromMessage : undefined}
+    onMessage={direct && !readOnly && branchList ? messageBot : undefined}>{discussion}</BotLinks> : discussion;
 }
 
 function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
@@ -1898,19 +1933,33 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   </button>;
 }
 
-function MessageActions({ copied, onCopy, onReply, children }: {
-  copied?: boolean; onCopy: () => void; onReply?: () => void; children: ReactNode;
+type OpenMessageMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => void;
+
+function messageMenuTrigger(expanded: boolean, open: OpenMessageMenu) {
+  return <Button type="button" variant="icon" className="message-menu-trigger" onClick={open} aria-label={t("消息操作")}
+    data-tip={t("更多")} aria-haspopup="menu" aria-expanded={expanded}
+    onKeyDown={event => { if (event.key === "ArrowDown") open(event); }}>
+    <Icon name="more" size={16} />
+  </Button>;
+}
+
+function MessageActions({ copied, onCopy, onReply, expanded, onMenu }: {
+  copied?: boolean; onCopy: () => void; onReply?: () => void; expanded: boolean; onMenu: OpenMessageMenu;
 }) {
-  return <>
+  const locale = useLocale();
+  const handlers = useRef({ onCopy, onReply, onMenu });
+  useLayoutEffect(() => { handlers.current = { onCopy, onReply, onMenu }; });
+  const canReply = !!onReply;
+  return useMemo(() => <>
     {copied !== undefined && <span role="status">{copied ? t("消息已复制") : t("复制失败，重试")}</span>}
-    {onReply && <Button type="button" variant="icon" onClick={onReply} aria-label={t("回复")} data-tip={t("回复")}>
+    {canReply && <Button type="button" variant="icon" onClick={() => handlers.current.onReply?.()} aria-label={t("回复")} data-tip={t("回复")}>
       <Icon name="reply" size={16} />
     </Button>}
-    <Button type="button" variant="icon" onClick={onCopy} aria-label={t("复制消息")} data-tip={t("复制")}>
+    <Button type="button" variant="icon" onClick={() => handlers.current.onCopy()} aria-label={t("复制消息")} data-tip={t("复制")}>
       <Icon name={copied ? "check" : "copy"} size={16} />
     </Button>
-    {children}
-  </>;
+    {messageMenuTrigger(expanded, event => handlers.current.onMenu(event))}
+  </>, [locale, copied, canReply, expanded]);
 }
 
 function MessageRouting({ message, recovery, hasDecision, action, members, memberNames, path, readOnly, onRerouted, onDeadLetters }: {

@@ -46,10 +46,12 @@ export function MemberNameTrigger({ member, onRecipient, children, className, di
   return <MemberMenu member={member} onRecipient={onRecipient} nameTrigger={children} className={className} displayName={displayName} recipientTarget={recipientTarget} />;
 }
 
-export function MemberProfileTrigger({ member, children, label, author }: { member: Member; children: ReactNode; label?: string; author?: ChatAuthor }) {
+export function MemberProfileTrigger({ member, children, label, author, onMenuOpenChange }: {
+  member: Member; children: ReactNode; label?: string; author?: ChatAuthor; onMenuOpenChange?: (open: boolean) => void;
+}) {
   const work = useContext(MemberWork);
   return <MemberMenu member={member} author={author} onRecipient={() => work?.onMention(member.id)} nameTrigger={children}
-    profileLabel={label ?? t("查看成员 {0}", member.name)} />;
+    profileLabel={label ?? t("查看成员 {0}", member.name)} onMenuOpenChange={onMenuOpenChange} />;
 }
 
 type MenuProps = {
@@ -62,9 +64,10 @@ type MenuProps = {
   live?: { hint: string; tip: string; size?: number };
   nameTrigger?: ReactNode;
   className?: string;
+  onMenuOpenChange?: (open: boolean) => void;
 };
 
-function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName, recipientTarget, author }: MenuProps) {
+function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, className, profileLabel, displayName, recipientTarget, author, onMenuOpenChange }: MenuProps) {
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
@@ -83,6 +86,12 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const hoverActive = hoverable && hovered;
   const mood = activity?.mood ?? (hoverActive ? "idle" : undefined);
   const hoverPointer = hoverActive ? pointer.current : undefined;
+  const menuOpen = (open && enabled) || (!!contextMenu && canMention);
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  useLayoutEffect(() => { onMenuOpenChangeRef.current = onMenuOpenChange; });
+  useLayoutEffect(() => {
+    onMenuOpenChangeRef.current?.(menuOpen);
+  }, [menuOpen]);
 
   function close() {
     setOpen(false);
