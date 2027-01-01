@@ -1,8 +1,9 @@
 import { t } from "../../i18n/members";
+import { getLocale } from "../../i18n";
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus, SkillSnapshot } from "../../api/types";
+import type { AgentProfile, Bot, BotCreation, BotInput, ProfileInput, ProviderStatus, SkillSnapshot } from "../../api/types";
 import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { Button } from "../../ui/Button";
@@ -43,7 +44,7 @@ function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProf
 }
 
 type EditorProps = {
-  providers: ProviderStatus[]; close: () => void; saved: () => void; blocked?: ReactNode;
+  providers: ProviderStatus[]; close: () => void; saved: (chatId?: string) => void; blocked?: ReactNode;
 } & ({ kind: "template"; record?: AgentProfile; template?: never } |
   { kind: "bot"; record?: Bot; template?: AgentProfile });
 
@@ -107,7 +108,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || exit || composing.current || (blocked && !pending)) return;
-    let body = pending?.body as ProfileInput | (BotInput & { template_profile_id?: string }) | undefined;
+    let body = pending?.body as ProfileInput | BotCreation | undefined;
     if (!body) {
       const data = new FormData(event.currentTarget);
       const input = peopleInput(data);
@@ -121,17 +122,18 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
         const { shape, tint } = resolveAppearance(avatar ?? original);
         const { model, thinking_level, skills } = input;
         const summary = String(data.get("public_role") ?? "").trim();
-        body = { name, role, public_role: summary !== (publicRole ?? "") ? summary : undefined, provider_id, model, thinking_level, skills,
-          avatar: { shape: shape.id, tint: tint.id }, template_profile_id: template?.id };
+        const details: BotInput = { name, role, public_role: summary !== (publicRole ?? "") ? summary : undefined,
+          provider_id, model, thinking_level, skills, avatar: { shape: shape.id, tint: tint.id } };
+        body = record ? details : { ...details, template_profile_id: template?.id, greeting_locale: getLocale() };
       } else body = { ...input, name, role, provider_id };
     }
     const content = body;
     setFailure("");
     setBusy(true);
     try {
-      await request(path, { method, body, key: pending?.key,
+      const savedProfile = await request<Bot | AgentProfile>(path, { method, body, key: pending?.key,
         confirmReceipt: bot ? undefined : value => matchesTemplate(value, content, record) });
-      saved();
+      saved(bot && !record && "primary_chat_id" in savedProfile ? savedProfile.primary_chat_id : undefined);
     } catch (error) {
       setPending(pendingWrites().find(write => write.path === path && write.method === method &&
         JSON.stringify(write.body) === JSON.stringify(content)));

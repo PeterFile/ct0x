@@ -367,6 +367,45 @@ func TestBotPreservesArchivedMembersUntilRestore(t *testing.T) {
 	check("最终名称")
 }
 
+func TestBotCreationGreeting(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	for _, tc := range []struct{ name, locale, greeting string }{
+		{"小林", "zh-CN", "你好，有什么我能帮忙的吗？"},
+		{"小叶", "en-US", "Hi, how can I help?"},
+	} {
+		input := domain.BotInput{Name: tc.name, Role: "私有角色", ProviderID: "offline", GreetingLocale: tc.locale}
+		create := func() domain.Bot {
+			t.Helper()
+			return libraryResponse[domain.Bot](t, libraryRequest(t, api, "POST", "/api/v1/bots", tc.name, "", input), 201)
+		}
+		bot := create()
+		if replay := create(); replay.ID != bot.ID || replay.PrimaryChatID != bot.PrimaryChatID {
+			t.Fatal("重试创建了新 Bot")
+		}
+		if bot.Primary {
+			checkinsFor(t, f, bot.ID)
+		}
+		if _, err := f.s.SaveBot(f.ctx, bot.ID, input, key("invalid"+tc.name)); !errors.Is(err, domain.Invalid) {
+			t.Fatal("编辑 Bot 不应允许再次发送问候", err)
+		}
+		if _, err := f.s.SaveBot(f.ctx, bot.ID, domain.BotInput{Name: tc.name, Role: "新角色", ProviderID: "test"}, key("edit"+tc.name)); err != nil {
+			t.Fatal(err)
+		}
+		chat, err := f.s.OpenPrimaryChat(f.ctx, bot.ID, key("open"+tc.name))
+		if err != nil || chat.BotID != bot.ID || chat.ID != bot.PrimaryChatID || chat.ProjectID != "" {
+			t.Fatal("新 Bot 主私聊不符", chat, err)
+		}
+		history, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{})
+		if err != nil || len(history.Items) != 1 {
+			t.Fatal("创建后应只有一条问候", history, err)
+		}
+		if msg := history.Items[0]; msg.SourceKind != domain.SourceMember || msg.SenderID != bot.ID || msg.Content != tc.greeting {
+			t.Fatal("问候身份或内容不符", msg)
+		}
+	}
+}
+
 func TestWorkspacePrimaryBot(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
@@ -378,6 +417,10 @@ func TestWorkspacePrimaryBot(t *testing.T) {
 	first, second := create("周报"), create("安全")
 	if !first.Primary || second.Primary {
 		t.Fatalf("应自动选定首个 Bot，收到 %+v 和 %+v", first, second)
+	}
+	chats, err := f.s.DirectChats(f.ctx, domain.PageQuery{})
+	if err != nil || len(chats.Items) != 0 || first.PrimaryChatID != "" || second.PrimaryChatID != "" {
+		t.Fatal("未请求问候时不应自动创建私聊", chats, err)
 	}
 	chat := f.directChat(t, first.ID, "", "主会话")
 	path := func(id domain.ID) string { return "/api/v1/bots/" + string(id) + "/primary" }

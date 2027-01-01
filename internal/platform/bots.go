@@ -129,12 +129,38 @@ func copyBotTemplate(r domain.Reader, in *domain.BotInput) error {
 }
 
 func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput, m domain.Mutation) (domain.Bot, error) {
+	if in.GreetingLocale != "" && (id != "" || in.GreetingLocale != "zh-CN" && in.GreetingLocale != "en-US") {
+		return domain.Bot{}, domain.Invalid
+	}
 	key := id
 	if key == "" {
 		key = "workspace"
 	}
 	saved, err := mutate(ctx, s, "save_bot", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Bot, error) {
-		return s.saveBot(tx, events, id, in)
+		bot, err := s.saveBot(tx, events, id, in)
+		if err != nil || in.GreetingLocale == "" {
+			return bot, err
+		}
+		chat, err := s.createPrimaryChat(tx, events, bot.ID)
+		if err != nil {
+			return domain.Bot{}, err
+		}
+		text := "你好，有什么我能帮忙的吗？"
+		if in.GreetingLocale == "en-US" {
+			text = "Hi, how can I help?"
+		}
+		greeting := quotedMessage(domain.Scope{}, bot.ID, domain.SourceMember, text, domain.Message{})
+		greeting.DirectChatID = chat.ID
+		if _, err := tx.InsertDirectMessage(greeting); err != nil {
+			return domain.Bot{}, err
+		}
+		if bot.Primary {
+			if err := tx.DismissBotCheckin(domain.BotCheckinKey{Kind: "welcome", ID: bot.WorkspaceID, Version: 1}); err != nil {
+				return domain.Bot{}, err
+			}
+		}
+		bot.PrimaryChatID = chat.ID
+		return bot, nil
 	})
 	if err == nil && id == "" {
 		s.ensureBotDocuments(ctx, []domain.Bot{saved}, true)

@@ -84,7 +84,7 @@ export type BotTarget = { kind: "new" | "copy" } | { kind: "edit" | "documents" 
 export function Bots({ target, providers, revision, templateRevision, workRevision, onMessageJump, onMutation, onManageTemplates, close }: {
   target: BotTarget; providers: ProviderStatus[]; revision: number; templateRevision: number;
   workRevision?: number; onMessageJump?: (source: BranchSource) => void;
-  onMutation: () => void; onManageTemplates?: () => void; close: () => void;
+  onMutation: (chatId?: string) => void; onManageTemplates?: () => void; close: () => void;
 }) {
   const [refresh, retry] = useReducer(n => n + 1, 0);
   const [record, setRecord] = useState<Bot>();
@@ -144,6 +144,6 @@ export function Bots({ target, providers, revision, templateRevision, workRevisi
           retry={retry} onChoose={setSource} /> : status ?? <p role="alert">{t("未找到此 Bot，请重新选择。")}</p>}
       </div> :
       <ProfileEditor kind="bot" record={record} template={source} providers={providers}
-        blocked={blocked} close={close} saved={() => { onMutation(); close(); }} />}
+        blocked={blocked} close={close} saved={onMutation} />}
   </div>;
 }

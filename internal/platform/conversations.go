@@ -54,14 +54,18 @@ func (s *Service) OpenPrimaryChat(ctx context.Context, bot domain.ID, m domain.M
 		if chat.ID != "" {
 			return chat, nil
 		}
-		in := domain.DirectChatInput{BotID: bot}
-		target, err := s.directTarget(tx, in)
-		if err != nil {
-			return chat, err
-		}
-		in.Title = target.bot.Name
-		chat = newDirectChat(in, target)
-		emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
-		return chat, tx.InsertDirectChat(chat)
+		return s.createPrimaryChat(tx, events, bot)
 	})
+}
+
+func (s *Service) createPrimaryChat(tx domain.Transaction, events *[]domain.Event, bot domain.ID) (domain.DirectChat, error) {
+	in := domain.DirectChatInput{BotID: bot}
+	target, err := s.directTarget(tx, in)
+	if err != nil {
+		return domain.DirectChat{}, err
+	}
+	in.Title = target.bot.Name
+	chat := newDirectChat(in, target)
+	emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
+	return chat, tx.InsertDirectChat(chat)
 }

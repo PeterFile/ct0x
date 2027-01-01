@@ -60,6 +60,19 @@ async page => {
     await button(picker, "应用选择").click();
   };
 
+  const checkGreeting = async (bot, width) => {
+    await by(page, "heading", bot.name).waitFor();
+    const timeline = by(page, "region", "消息时间线");
+    await timeline.getByText("你好，有什么我能帮忙的吗？", { exact: true }).waitFor();
+    await capture("bot-greeting", width, timeline);
+    const chat = new URLSearchParams(new URL(page.url()).hash.slice(4)).get("direct");
+    if (!chat || chat !== bot.primary_chat_id) throw Error("创建 Bot 后没有进入主私聊");
+    const { items } = await read("direct-chats/" + chat + "/messages");
+    if (items.length !== 1 || items[0].sender_id !== bot.id || items[0].source_kind !== "member" ||
+        await timeline.getByRole("article").count() !== 1 || await by(page, "region", "主 Bot 跟进").count()) {
+      throw Error("新 Bot 的私聊应只有它发出的一条问候");
+    }
+  };
   const name = "林星";
   const role = "核对原文和页码";
   const localRole = "复核引用日期";
@@ -115,6 +128,8 @@ async page => {
   if (!bot.id || !bot.workspace_id || !bot.template_profile_id || bot.name !== name || bot.role !== role || bot.public_role !== "核对引用" ||
       bot.provider_id !== "test" || bot.model !== "proofread" || bot.skills?.join() !== "review" ||
       bot.avatar?.shape !== "star" || bot.avatar.tint !== "blue") throw Error("模板创建的 Bot 身份或资料不符");
+  await checkGreeting(bot, 390);
+  await button(page, "展开侧栏").click();
   await button(sidebar, name).waitFor();
   if (!bot.primary || await firstBot.count()) throw Error("首个 Bot 未自动成为主 Bot，或首次创建入口未收起");
   await button(sidebar, name).locator(".tree-primary-star").waitFor();
@@ -127,6 +142,7 @@ async page => {
   const blank = await save(saveBot, "POST", "/api/v1/bots");
   if (!blank.id || blank.id === bot.id || blank.name !== "小叶" || blank.role !== "汇总审阅意见" || blank.template_profile_id ||
       blank.provider_id !== "test" || blank.model || blank.skills?.length) throw Error("空白 Bot 混入模板资料");
+  await checkGreeting(blank, 1440);
   await button(sidebar, "小叶").waitFor();
   if (blank.primary) throw Error("后建的 Bot 取代了主 Bot");
   await button(sidebar, "管理 小叶").click();
@@ -162,6 +178,8 @@ async page => {
   await button(home, "返回 Bot 列表").click();
   await button(sidebar, "会话").click();
   await button(sidebar, "项目").click();
+  await button(sidebar, "测试").click();
+  await button(sidebar, "群").click();
 
   const dialog = page.getByRole("dialog", { name: /^(选用已有 Bot|将 Bot 加入频道)$/ });
   const selectBot = async label => {
