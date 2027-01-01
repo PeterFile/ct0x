@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,9 +86,22 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 	return r, err
 }
 
+func newCodexProfile(root string, session domain.ID) (string, error) {
+	if session != "" {
+		sum := sha256.Sum256([]byte(session))
+		dir := filepath.Join(root, fmt.Sprintf("codex-%x", sum[:16]))
+		if err := os.Mkdir(dir, 0700); err == nil {
+			return dir, nil
+		} else if !os.IsExist(err) {
+			return "", err
+		}
+	}
+	return os.MkdirTemp(root, "codex-")
+}
+
 func (p *codexDriver) prepareCodex(turn *sessionTurn[codexProtocol], req domain.RunRequest) (*exec.Cmd, error) {
 	binary, binding := turn.scope.binary, turn.scope.binding
-	profile, err := os.MkdirTemp(p.runtimeDir, "codex-")
+	profile, err := newCodexProfile(p.runtimeDir, req.SessionID)
 	if err != nil {
 		return nil, err
 	}
