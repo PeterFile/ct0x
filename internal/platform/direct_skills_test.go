@@ -58,8 +58,11 @@ func TestDirectChatSkillDelivery(t *testing.T) {
 	f.applyBotMemory(t, f.readBotMemory(t, bot.ID), domain.MemoryAction{Action: "save", Content: secret, Private: &private}, "secret")
 	t.Run("首轮只装得下短技能", func(t *testing.T) {
 		c := f.directChat(t, bot.ID, "", "大报告")
-		directSkillTurn(t, f, c, strings.Repeat("甲", 18000), false, short)
-		directSkillTurn(t, f, c, "请复核", true, long)
+		first := directSkillTurn(t, f, c, strings.Repeat("甲", 18000), false, short)
+		next := directSkillTurn(t, f, c, "请复核", true, long)
+		if !strings.Contains(first.Prompt, secret) || !strings.Contains(next.Prompt, secret) || strings.Contains(next.SystemPrompt, secret) {
+			t.Fatal("补发技能时私密记忆应仅出现在当轮消息包中")
+		}
 		directSkillTurn(t, f, c, "继续", true)
 	})
 	t.Run("旧会话缺少技能交付记录", func(t *testing.T) {
@@ -94,6 +97,16 @@ func TestDirectChatSkillDelivery(t *testing.T) {
 		t.Fatal("技能更新后未更换会话")
 	}
 	directSkillTurn(t, f, c, "第四份", true)
+
+	a := save(short.Name, "检查全部标题", strings.Repeat("a", 36<<10))
+	b := save(long.Name, "检查全部正文", strings.Repeat("b", 36<<10))
+	if a.ID > b.ID {
+		a, b = b, a
+	}
+	directSkillTurn(t, f, c, "分别检查", false, a)
+	f = restartDirectFixture(t, f)
+	directSkillTurn(t, f, c, "检查其余内容", true, b)
+	directSkillTurn(t, f, c, "校对结束", true)
 }
 
 func TestDirectChatSkillPromotion(t *testing.T) {
