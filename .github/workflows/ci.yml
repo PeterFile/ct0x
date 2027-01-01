@@ -157,9 +157,6 @@ jobs:
           AW_REQUIRE_LINUX_SANDBOX: '1'
           AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
         run: |
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/localsandbox \
-            TestLinuxLandlockDenyVisiblePaths TestLinuxPinnedVerifierReadOnly TestLinuxPrivateLoopbackScope \
-            TestLinuxSandboxIsolatedCompanion TestLinuxSandboxScopeAndDrain
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/provider \
             TestNativeCodexControlKernelBoundary TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams \
             TestNativeCodexControlMCPURL TestNativeCodexControlModelOnlyKernelBoundary \
@@ -184,11 +181,6 @@ jobs:
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
             TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
             TestFifthDriverEndToEnd
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
-            TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
-            TestNativeInventoryRejectsReplacedRootsAndLimits
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/store \
-            TestRetiredNativeExecutionRequiresScopedPlatformRecord
           python3 .github/scripts/go_required.py --race --timeout 6m ./cmd/workspace \
             TestWorkspaceSchedulesRestrictedPTYAgent
 
@@ -209,6 +201,19 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
+      - name: Verify Linux sandbox and workspace recovery
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+          AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
+        run: |
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/localsandbox \
+            TestLinuxLandlockDenyVisiblePaths TestLinuxPinnedVerifierReadOnly TestLinuxPrivateLoopbackScope \
+            TestLinuxSandboxIsolatedCompanion TestLinuxSandboxScopeAndDrain
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
+            TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
+            TestNativeInventoryRejectsReplacedRootsAndLimits
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/store \
+            TestRetiredNativeExecutionRequiresScopedPlatformRecord
       - name: Verify offline setup and delivery for selected repositories
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'

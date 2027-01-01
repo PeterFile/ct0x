@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentworkspace/internal/contextpack"
@@ -14,6 +15,10 @@ import (
 )
 
 func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
+	synctest.Test(t, testOverbudgetSummaryReusesNativeDelta)
+}
+
+func testOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "协作成员", domain.Permanent)
 	scope := f.scope
@@ -80,6 +85,10 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 			text = msg.Content
 		}
 		m := target.message(t, msg, key(label)).Message
+		routed := routeMessage(t, target, m.ID, domain.MessageRouteResolved)
+		if len(routed.Route.RecipientMemberIDs) != 1 || routed.Route.RecipientMemberIDs[0] != member.ID {
+			t.Fatalf("%s: unexpected route target", label)
+		}
 		req := nextRun(t, f.p)
 		select {
 		case <-ready:

@@ -28,6 +28,48 @@ func isSQLiteBusyErr(err error) bool {
 		strings.Contains(msg, "database table is locked")
 }
 
+func TestWorkspaceSchemaExtensionsRollBackTogether(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "workspace.db")
+	requireOK(t, initializeFreshTargetDB(file, SyncFull))
+	raw, err := sql.Open("sqlite", file)
+	requireOK(t, err)
+	_, err = raw.Exec(`CREATE TABLE channel_naming(channel_id TEXT PRIMARY KEY);
+		INSERT INTO channel_naming VALUES('existing')`)
+	requireOK(t, err)
+	requireOK(t, raw.Close())
+
+	db, err := Open(file)
+	if db != nil {
+		requireOK(t, db.Close())
+	}
+	if err == nil || !strings.Contains(err.Error(), "初始化快捷会话失败") {
+		t.Fatalf("expected failure in the last schema group, got %v", err)
+	}
+	raw, err = sql.Open("sqlite", file)
+	requireOK(t, err)
+	defer raw.Close()
+	var existing string
+	requireOK(t, raw.QueryRow(`SELECT channel_id FROM channel_naming`).Scan(&existing))
+	if existing != "existing" {
+		t.Fatalf("existing data changed to %q", existing)
+	}
+	var partial int
+	requireOK(t, raw.QueryRow(`SELECT COUNT(*) FROM sqlite_schema
+		WHERE name IN ('idx_trace_decisions', 'project_repositories', 'bot_groups')`).Scan(&partial))
+	if partial != 0 {
+		t.Fatalf("partially committed schema objects: %d", partial)
+	}
+	_, err = raw.Exec(`DROP TABLE channel_naming`)
+	requireOK(t, err)
+	requireOK(t, raw.Close())
+	db, err = Open(file)
+	requireOK(t, err)
+	defer db.Close()
+	if !tableExists(db.readDB, "project_repositories") || !tableExists(db.readDB, "channel_naming") {
+		t.Fatal("reopening did not install all schema groups")
+	}
+}
+
 func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

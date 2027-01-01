@@ -2,6 +2,12 @@
   padding: 12px 14px;
 }
 
+@media (forced-colors: none) {
+  .msg-hover-surface.msg-hover-member {
+    border: 0;
+  }
+}
+
 .msg-hover-card {
   display: grid;
   gap: 8px;
@@ -20,6 +26,7 @@
 
 .msg-hover-head > .avatar-art {
   flex: none;
+  margin: -2px 0 -2px -2px;
 }
 
 .msg-hover-title-group {

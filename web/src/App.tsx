@@ -11,7 +11,6 @@ import { eventRevision, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
-import { BotLinks } from "./features/chat/BotLink";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
@@ -1096,7 +1095,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     const visible = !inbox && !page && !bot && (!mobile || (pane === "chat" && !panel));
-    const chat = direct ? <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
+    const botLinks = { bots: conversations.data?.bots, onOpen: (id: string) => openBot({ kind: "edit", id }) };
+    return direct ? <Chat botLinks={botLinks} key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
       messageRevision={directMessageRevision} browserSharing={browserSharing} resetRevision={changes.reset} activityFresh={status === "live"}
@@ -1108,7 +1108,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       uploads={chatUploads.uploads.filter(entry => entry.path === location)} onUpload={files => chatUploads.add(location, files)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
       onOpenTask={openTask} onDecision={reopenDecision} onSent={refreshDirect} /> :
-      <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      <Chat botLinks={botLinks} key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
       branchList={directNavigation}
       onDeadLetters={(trigger, messageId) => setDeadLetters({ path, trigger, messageId })}
       experienceShares={!areaId && !scopeArchived ? shares.items : undefined}
@@ -1145,8 +1145,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
       decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
-    return <BotLinks bots={conversations.data?.bots} members={direct ? undefined : members.data}
-      onOpen={id => openBot({ kind: "edit", id })}>{chat}</BotLinks>;
   };
   const journalItem = globalItems.find(item => item.id === "journal");
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
