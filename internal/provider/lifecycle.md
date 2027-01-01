@@ -92,13 +92,7 @@ Chrome 用可信 Enter 事件及视口内匹配正文的 Element Timing 记录�
 ```bash
 out=$(mktemp -d)
 go test -c -o "$out/driver.test" ./internal/provider
-env -i PATH=/usr/bin:/bin AW_NATIVE_CODEX_EXECU| 测量区间 | 基线中位数（范围） | 改后中位数（范围） |
-| --- | ---: | ---: |
-| 续轮，绑定进程到模型请求 | 687.6（667.9 至 713.6） | 28.9（22.9 至 43.1） |
-| 续轮，Enter 到平台首段正文 | 834.4（790.2 至 864.7） | 157.2（148.7 至 193.1） |
-| 续轮，Enter 到 Chrome 绘制正文 | 920.6（883.6 至 950.2） | 247.5（230.5 至 278.5） |
-| 续轮，驱动调用到首段正文，独立实验 | 704.7（674.3 至 744.2） | 30.7（27.7 至 43.5） |
-| 首轮，Enter 到 Chrome 绘制正文，每侧五轮 | 942.7（931.7 至 975.8） | 946.2（941.9 至 959.9） |="$(realpath "$(command -v codex)")" \
+env -i PATH=/usr/bin:/bin AW_NATIVE_CODEX_EXECUTABLE="$(realpath "$(command -v codex)")" \
   "$out/driver.test" -test.run '^TestInstalledCodexContinuation$' -test.v
 env -i PATH=/usr/bin:/bin HOME="$out" \
   AW_TEST_DIRECT_CLAUDE_BINARY="$(realpath "$(command -v claude)")" \
