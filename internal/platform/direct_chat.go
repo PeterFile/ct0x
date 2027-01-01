@@ -337,14 +337,16 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 					a.Handoffs[i].RecipientName = publicHandoffText(item.RecipientName)
 					continue
 				}
-				if err := verifyHandoffRecipient(r, c, item); err != nil {
-					if !errors.Is(err, domain.PreconditionFailed) {
+				h, err := r.BotHandoff(id, item.ID)
+				if err != nil {
+					return domain.DirectActivity{}, err
+				}
+				if _, err := s.pendingHandoffTarget(ctx, r, c, h); err != nil {
+					var code domain.Code
+					if !errors.As(err, &code) || code == domain.Internal {
 						return domain.DirectActivity{}, err
 					}
-					a.Handoffs[i].Blocked = true
-					a.Handoffs[i].RecipientChanged = true
-					a.Handoffs[i].Content = ""
-					a.Handoffs[i].RecipientName = ""
+					a.Handoffs[i] = domain.HandoffPreview{ID: item.ID, Blocked: true, RecipientChanged: true}
 				}
 			}
 		}

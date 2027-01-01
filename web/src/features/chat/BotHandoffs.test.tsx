@@ -1,5 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
+import { errorMessage } from "../../i18n/remote";
 import { BotMessaging, HandoffApproval } from "./BotHandoffs";
 
 afterEach(() => {
@@ -59,13 +61,23 @@ it("收件人无法核实时只允许取消，不展示旧名和正文", async (
     return Response.json({ id: item.id, state: "dismissed" });
   }));
   render(<HandoffApproval chat="source" item={{ ...item, recipient_changed: true }} fresh refresh={vi.fn()} />);
-  expect(screen.getByText("收件人无法核实，未发送。请取消后用完整名称和冒号重新填写。")).toBeVisible();
+  expect(screen.getByText("无法核实交接内容、收件人或当前权限，未发送。请取消后重新核对。")).toBeVisible();
   expect(screen.queryByText(item.content)).toBeNull();
   expect(screen.queryByText(/小圆/)).toBeNull();
   expect(screen.queryByRole("button", { name: "仅这一次" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "取消交接" }));
   await waitFor(() => expect(screen.queryByRole("group", { name: "确认交接" })).toBeNull());
   expect(writes).toEqual([{ action: "dismiss" }]);
+});
+
+it("英文界面说明整单没有发出", async () => {
+  await setLocale("en-US", false);
+  try {
+    expect(errorMessage("多人分工或共享文件需要整份确认，未发送。单人交接请只写一位收件人的文字任务。"))
+      .toBe("Multiple recipients or shared files require review of the whole request. Nothing was sent. Enter a text task for one recipient.");
+  } finally {
+    await setLocale("zh-CN", false);
+  }
 });
 
 it("工作区互发开关以服务端版本提交，写后重新读取", async () => {

@@ -10,7 +10,7 @@ export const t = translator({
   "你可以对单个 Bot 说「不要私下联系其他 Bot，先问我」「禁止联系其他 Bot」或「允许联系其他 Bot」。": "Tell a Bot “Ask me before contacting other Bots”, “Do not contact other Bots”, or “Allow contacting other Bots”.",
   "交接回执不符，请核对原消息。": "The handoff receipt did not match. Check the original message.",
   "确认交接": "Confirm handoff",
-  "收件人无法核实，未发送。请取消后用完整名称和冒号重新填写。": "The recipient could not be verified. Nothing was sent. Cancel and try again with the full name followed by a colon.",
+  "无法核实交接内容、收件人或当前权限，未发送。请取消后重新核对。": "The request, recipient or current permissions could not be verified. Nothing was sent. Cancel and review the handoff.",
   "交接含有敏感内容，已隐藏。请取消后重新填写。": "Sensitive handoff content is hidden. Cancel and enter a new message.",
   "发送给 {0}？": "Send to {0}?",
   "取消交接": "Cancel handoff",

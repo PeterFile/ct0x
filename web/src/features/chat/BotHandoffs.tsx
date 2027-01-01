@@ -77,7 +77,7 @@ export function HandoffApproval({ chat, item, fresh, refresh }: {
   if (resolved) return null;
   return <div className="handoff-approval" role="group" aria-label={t("确认交接")}>
     {blocked ? <AlertBanner size="sm" variant="danger" title={item.recipient_changed
-      ? t("收件人无法核实，未发送。请取消后用完整名称和冒号重新填写。") : t("交接含有敏感内容，已隐藏。请取消后重新填写。")} /> : <>
+      ? t("无法核实交接内容、收件人或当前权限，未发送。请取消后重新核对。") : t("交接含有敏感内容，已隐藏。请取消后重新填写。")} /> : <>
       <strong>{t("发送给 {0}？", item.recipient_name)}</strong>
       <p>{item.content}</p>
     </>}

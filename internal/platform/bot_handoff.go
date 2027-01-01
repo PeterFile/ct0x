@@ -20,7 +20,7 @@ var handoffReportedName = regexp.MustCompile(`(?:[\s\p{Zs}])(?:刚才|曾经?|�
 
 const handoffBreaks = "\r\n\v\f\u0085\u2028\u2029"
 
-const handoffAction = `(?:发(?:送|出|给|消息|信|起交接|这条|一条|[了呀吧啊哦。！!，,；;？?\s]|$)|转发|转交|转给|投递|交接|联系|执行|派工|委托)`
+const handoffAction = `(?:发(?:送|出|给|消息|信|起交接|这条|一条|[了呀吧啊哦。！!，,；;？?\s]|$)|转发|转交|转给|交给|交由|投递|交接|联系|执行|派工|委托)`
 
 var discussedHandoff = regexp.MustCompile(`(?i)^(?:>|＞|\x60|(?:刚才|曾经?|之前)?(?:说过|提到过|写道|说[：:]|回复[：:]))` +
 	`|(?:这|那|上面)(?:句|段|条)?(?:话|指令|消息|命令|说法).{0,16}(?:什么(?:意思|含义)|何意|怎么(?:理解|解释)|会不会(?:发|执行|交接))` +
@@ -138,6 +138,7 @@ func setContactRule(tx domain.Transaction, events *[]domain.Event, c domain.Dire
 		if err := tx.SetBotContactRule(c.BotID, domain.BotContactRule{Mode: mode, Version: current.Version + 1}); err != nil {
 			return err
 		}
+		emit(events, domain.EventBot, domain.Scope{}, c.BotID)
 	}
 	var text string
 	switch mode {
@@ -174,7 +175,11 @@ func (s *Service) directHandoffCommand(ctx context.Context, tx domain.Transactio
 var unclearRecipient = domain.Problem{Code: domain.Invalid, Message: "无法确定收件人，未发送。请在完整 Bot 名称后加冒号，例如「@小圆：请核对名单」。"}
 var withheldRequest = domain.Problem{Code: domain.Invalid, Message: "交接指令不明确，未发送。请单独写明现在要发送的内容。"}
 
-func handoffParts(r domain.Reader, text string) (string, string, error) {
+type handoffNames interface {
+	HandoffNameExtensions(string) ([]string, error)
+}
+
+func handoffParts(r handoffNames, text string) (string, string, error) {
 	for _, form := range []*regexp.Regexp{handoffAddress, handoffMessage} {
 		if match := form.FindStringSubmatchIndex(text); match != nil {
 			name := strings.TrimSpace(text[match[2]:match[3]])
@@ -209,7 +214,7 @@ func handoffParts(r domain.Reader, text string) (string, string, error) {
 	return handoffAddressParts(r, rest[:space], strings.TrimSpace(rest[space:]), rest)
 }
 
-func handoffAddressParts(r domain.Reader, name, body, original string) (string, string, error) {
+func handoffAddressParts(r handoffNames, name, body, original string) (string, string, error) {
 	if name == "" || body == "" || handoffReportedName.MatchString(name) {
 		return "", "", unclearRecipient
 	}
@@ -234,12 +239,17 @@ func handoffAddressParts(r domain.Reader, name, body, original string) (string, 
 func parseHandoff(r domain.Reader, chat domain.DirectChat, source domain.Message) (domain.HandoffPreview, error) {
 	var empty domain.HandoffPreview
 	if source.DirectChatID != chat.ID || source.SourceKind != domain.SourceUser || source.SenderID != chat.OwnerID || source.ReplyToMessageID != "" ||
-		source.InheritedAuthor != "" || strings.ContainsAny(source.Content, handoffBreaks) {
+		source.InheritedAuthor != "" || chat.Branch != nil || chat.Handoff || strings.ContainsAny(source.Content, handoffBreaks) {
 		return empty, nil
 	}
-	name, content, err := handoffParts(r, strings.TrimSpace(source.Content))
-	if err != nil || name == "" {
+	text := strings.TrimSpace(source.Content)
+	name, content, err := handoffParts(r, text)
+	if err != nil {
 		return empty, err
+	}
+	scope := classifyHandoff(text, content)
+	if name == "" && scope == ordinaryHandoff {
+		return empty, nil
 	}
 	if publicHandoffText(source.Content) != source.Content || publicHandoffText(content) != content {
 		return empty, sensitiveHandoff
@@ -247,11 +257,14 @@ func parseHandoff(r domain.Reader, chat domain.DirectChat, source domain.Message
 	if discussedHandoff.MatchString(content) {
 		return empty, nil
 	}
-	if withheldHandoff.MatchString(content) {
+	if scope == refusedHandoff {
 		return empty, withheldRequest
 	}
 	if reportedBotRequest(source.Content) || reportedBotRequest(content) {
 		return empty, nil
+	}
+	if scope == plannedHandoff {
+		return empty, handoffPlanRequired
 	}
 	recipient, err := r.HandoffRecipient(name)
 	if errors.Is(err, domain.NotFound) {
@@ -273,6 +286,13 @@ func verifyHandoffRecipient(r domain.Reader, chat domain.DirectChat, h domain.Ha
 	source, err := r.DirectMessage(chat.ID, h.ID)
 	if err != nil {
 		return err
+	}
+	files, err := r.DirectMessageFiles(chat.ID, h.ID)
+	if err != nil {
+		return err
+	}
+	if len(files) != 0 {
+		return staleHandoff
 	}
 	current, err := parseHandoff(r, chat, source)
 	if err != nil && !errors.Is(err, domain.Invalid) && !errors.Is(err, domain.NotFound) {
@@ -334,30 +354,35 @@ func (s *Service) DecideHandoff(ctx context.Context, chat, id domain.ID, input d
 			}
 			return domain.HandoffReceipt{ID: id, State: h.State}, handoffNotice(tx, events, source, "已取消发给 "+publicHandoffText(h.RecipientName)+" 的消息")
 		}
-		delivery, mode, grant, err := s.handoffTarget(ctx, tx, source, h)
+		delivery, err := s.pendingHandoffTarget(ctx, tx, source, h)
 		if err != nil {
 			return result, err
-		}
-		if grant != h.Grant || mode != domain.ContactAsk {
-			return result, staleHandoff
 		}
 		return domain.HandoffReceipt{ID: id, State: domain.HandoffSent}, enqueueHandoff(tx, events, source, delivery, h)
 	})
 }
 
-func (s *Service) handoffTarget(ctx context.Context, tx domain.Transaction, source domain.DirectChat, h domain.BotHandoff) (domain.DirectChat, domain.BotContactMode, string, error) {
+func (s *Service) pendingHandoffTarget(ctx context.Context, r domain.Reader, source domain.DirectChat, h domain.BotHandoff) (domain.DirectChat, error) {
+	delivery, mode, grant, err := s.handoffTarget(ctx, r, source, h)
+	if err == nil && (grant != h.Grant || mode != domain.ContactAsk) {
+		return domain.DirectChat{}, staleHandoff
+	}
+	return delivery, err
+}
+
+func (s *Service) handoffTarget(ctx context.Context, r domain.Reader, source domain.DirectChat, h domain.BotHandoff) (domain.DirectChat, domain.BotContactMode, string, error) {
 	in := domain.DirectChatInput{BotID: h.RecipientID, ProjectID: source.ProjectID, Title: "交接 · " + source.BotName + " → " + h.RecipientName}
-	target, err := s.newDirectTarget(tx, in)
+	target, err := s.newDirectTarget(r, in)
 	if err != nil {
 		return domain.DirectChat{}, "", "", err
 	}
 	delivery := newDirectChat(in, target)
-	a, err := s.admitDirectMessage(ctx, tx, delivery, newID(), false)
+	a, err := s.admitDirectMessage(ctx, r, delivery, newID(), false)
 	if err != nil {
 		return domain.DirectChat{}, "", "", err
 	}
 	delivery.Handoff = true
-	mode, grant, err := handoffGrant(tx, source, h, *a)
+	mode, grant, err := handoffGrant(r, source, h, *a)
 	return delivery, mode, grant, err
 }
 

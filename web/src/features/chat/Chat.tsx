@@ -1553,7 +1553,7 @@ export function Chat({
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
           {!direct.read_only && !directCheck && !archived && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
-            revision={messageRevision + Number(activityFresh)}
+            revision={messageRevision + (branchList?.botRevision ?? 0) + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
         {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title={t("本页消息的文件变更读取失败")}

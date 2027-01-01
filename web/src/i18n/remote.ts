@@ -1,6 +1,9 @@
 import { translator } from "./index";
 
 const errors = {
+  "多人分工或共享文件需要整份确认，未发送。单人交接请只写一位收件人的文字任务。": "Multiple recipients or shared files require review of the whole request. Nothing was sent. Enter a text task for one recipient.",
+  "交接指令不明确，未发送。请单独写明现在要发送的内容。": "The handoff is unclear. Nothing was sent. Enter only the message to send now.",
+  "交接对象、权限或执行配置已变化，请重新发起交接": "The recipient, permissions or runner settings have changed. Start a new handoff.",
   "无法连接本机客户端，请重新打开。": "Could not connect to the local client. Reopen it.",
   "无法完成配对操作。": "Could not complete pairing.",
   "无法恢复网络连接，请重新打开客户端。": "Could not reconnect. Reopen the client.",

@@ -420,15 +420,20 @@ it("团队只读设备明确标出共享范围且不显示 Bot 选择入口", as
   expect(app.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
 });
 
-it.each([true, false])("远端工作区模式 %s 按发送人区分交接回报，不把只读交接误报成项目删除", async workspace => {
-  const app = fixture(selected, workspace);
+it.each([
+  { workspace: true, team: { id: "team-a" } },
+  { workspace: true, team: undefined },
+  { workspace: false, team: undefined },
+])("远端工作区模式 %o 按发送人区分交接回报，不把只读交接误报成项目删除", async ({ workspace, team }) => {
+  const app = fixture(selected, workspace, false, team);
   const chats = [
     { id: "b", title: "原聊", bot_id: "bot", bot_name: "小林" },
     { id: "peer-chat", title: "交接记录", bot_id: "peer", bot_name: "小圆", read_only: true, handoff: true },
   ];
   vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
     if (url === "/api/v1/conversations") return Response.json({
-      bots: workspace ? chats.map(chat => ({ id: chat.bot_id, name: chat.bot_name })) : [],
+      team_host_id: team?.id,
+      bots: workspace ? chats.map(chat => ({ id: chat.bot_id, name: chat.bot_name, team_host_id: team?.id })) : [],
       items: chats.map(chat => ({ direct_chat_id: chat.id })),
     });
     if (url === "/api/v1/direct-chats?limit=100") return Response.json(page(chats));
