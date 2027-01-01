@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,12 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if got := read(""); len(got.Items) != 0 || got.Totals != (domain.UsageTotals{}) {
 		t.Fatalf("empty workspace = %+v", got)
 	}
-	for _, query := range []string{"?account_id=", "?from=bad", "?from=2026-09-10&to=2026-09-01", "?before=nope", "?channel_id=missing-project", "?limit=250", "?from=2026-09-10&from=2026-09-11"} {
+	for _, query := range []string{
+		"?summary=", "?summary=project", "?summary=model&limit=1", "?summary=agent&before=nope",
+		"?summary=agent&model=a", "?summary=model&agent_id=member:test", "?summary=model&task_id=task", "?summary=model&provider_id=pi", "?provider_id=pi",
+		"?summary=model&timezone=Unknown%2FZone", "?summary=agent&from=2026-03-10", "?agent_id=member:test",
+		"?account_id=", "?from=bad", "?from=2026-09-10&to=2026-09-01", "?before=nope", "?channel_id=missing-project", "?limit=250", "?from=2026-09-10&from=2026-09-11",
+	} {
 		if w := libraryRequest(t, server, "GET", "/api/v1/me/usage"+query, "", "", nil); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s returned %d", query, w.Code)
 		}
@@ -57,6 +63,42 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if first.Totals != expected || len(first.Items) != 1 || first.NextCursor == "" || len(first.Days) != 3 ||
 		first.Days[0].Calls != 0 || first.Days[1].Calls != 1 || first.Days[2].Calls != 1 {
 		t.Fatalf("first page = %+v", first)
+	}
+	summary := libraryRequest(t, server, http.MethodGet, "/api/v1/me/usage?summary=model&from=2026-10-11&to=2026-10-13", "", "", nil)
+	for _, field := range []string{"items", "next_cursor", "message_id", "session", "task", "channel", "project", "member", "run_id"} {
+		if strings.Contains(summary.Body.String(), `"`+field+`"`) {
+			t.Fatalf("摘要带入了 %s", field)
+		}
+	}
+	report := libraryResponse[domain.UsageReport](t, summary, http.StatusOK)
+	if report.Totals.CompletedTasks == nil || *report.Totals.CompletedTasks != 0 {
+		t.Fatal("聊天不能计入已完成任务")
+	}
+	report.Totals.CompletedTasks = nil
+	if !report.Totals.Incomplete || len(report.Days) != 3 || report.Days[0].Incomplete || !report.Days[1].Incomplete || !report.Days[2].Incomplete {
+		t.Fatalf("未保留回执缺口 %+v", report)
+	}
+	report.Totals.Incomplete = false
+	for i := range report.Days {
+		report.Days[i].Incomplete = false
+	}
+	if report.Totals != expected || !slices.Equal(report.Days, first.Days) ||
+		len(report.Rankings) != 2 || len(report.Rankings["model"]) != 2 ||
+		report.Rankings["model"][0].UsageTotals != first.Rankings["model"][0].UsageTotals ||
+		report.Rankings["model"][0].ProviderID != "test" || report.Rankings["model"][0].Model != "model-b" ||
+		!slices.Equal(report.Rankings["account"], first.Rankings["account"]) {
+		t.Fatalf("摘要与原账不符 %+v", report)
+	}
+	selected := read("?summary=model&account_id=host:test&model=model-b&provider_id=test")
+	if selected.Totals.Input != 20 || selected.Totals.SubscriptionUSD != 0.01 || len(selected.Rankings["model"]) != 2 ||
+		len(selected.Days) != 1 || selected.Days[0].Input != 20 {
+		t.Fatalf("模型选择改变了基础分布或没有过滤趋势 %+v", selected)
+	}
+	agents := read("?summary=agent&member_id=" + string(member.ID))
+	if len(agents.Rankings["member"]) != 1 || agents.Rankings["member"][0].Name != member.Name ||
+		len(agents.Rankings["agent"]) != 1 || agents.Rankings["agent"][0].Name != member.Name ||
+		agents.Rankings["agent"][0].Input != expected.Input || agents.Rankings["agent"][0].ID != "member:"+string(member.ID) {
+		t.Fatalf("成员链接未保留身份 %+v", agents)
 	}
 	row := first.Items[0]
 	if row.Kind != "call" || row.Model != "model-b" || row.MemberID != member.ID || row.MemberName != member.Name ||
@@ -109,6 +151,15 @@ func TestWorkspaceUsageHTTP(t *testing.T) {
 	if history.Totals != expected || history.Items[0].AccountName != "历史未分类" || read("?account_id=host:test").Totals.Calls != 0 {
 		t.Fatalf("历史记录归入了本机账号 %+v", history)
 	}
+	if _, err := db.Exec(`UPDATE turns SET receipt_json=json_set(receipt_json,'$.usage_calls[0].model',?,'$.usage_calls[1].model',?) WHERE id=?`,
+		"https://invalid.test/私有标识", "sk-syntheticsecretfortest", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	private := read("?summary=model&model=")
+	if private.Totals.Input != 24 || len(private.Rankings["model"]) != 1 || private.Rankings["model"][0].Name != "" ||
+		strings.Contains(private.Rankings["model"][0].ID, "synthetic") {
+		t.Fatalf("模型名没有隐藏或改变了原有统计值")
+	}
 }
 
 func TestWorkspaceUsageTurnAndCompaction(t *testing.T) {
@@ -142,5 +193,118 @@ func TestWorkspaceUsageTurnAndCompaction(t *testing.T) {
 	}
 	if got := read(replacement.ID); len(got.Items) != 0 {
 		t.Fatalf("successor counted previous session again: %+v", got)
+	}
+}
+
+func TestUsageSummaryCombinesBotMembershipAndChats(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	bot := f.documentBot(t, "用量助手")
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "测试"}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "群"}, key("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{BotID: bot}, key("member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := f.directChat(t, bot, "", "私聊")
+	f.directSend(t, direct.ID, "私聊用量")
+	nextRun(t, f.p)
+	f.directState(t, direct.ID, domain.RunSucceeded)
+	m := f.message(t, domain.MessageInput{Content: "群聊用量", RecipientMemberIDs: []domain.ID{member.ID}}, key("message"))
+	nextRun(t, f.p)
+	waitForContextRun(t, f, f.scope, member.ID, m.Message.ID)
+	server := libraryAPI(t, f)
+	read := func(query string) domain.UsageSummaryReport {
+		return libraryResponse[domain.UsageSummaryReport](t, libraryRequest(t, server, http.MethodGet, "/api/v1/me/usage?summary=agent"+query, "", "", nil), http.StatusOK)
+	}
+	summary := read("&agent_id=bot:" + string(bot))
+	agents := summary.Rankings["agent"]
+	if len(agents) != 1 || agents[0].Name != "用量助手" || agents[0].ID != "bot:"+string(bot) || agents[0].Input != 200 || summary.Totals.Output != 40 || summary.Totals.Input != 200 ||
+		agents[0].ProjectName != "" || agents[0].ChannelName != "" {
+		t.Fatalf("私聊与成员没有归入同一 Bot %+v", summary)
+	}
+	old := read("&member_id=" + string(member.ID))
+	if old.Totals.Input != 100 || old.Totals.Output != 20 || len(old.Rankings["member"]) != 1 || old.Rankings["member"][0].ID != string(member.ID) {
+		t.Fatalf("旧成员链接改变了范围 %+v", old)
+	}
+}
+
+func TestUsageSummaryCompletedTasks(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	question := consoleQuestion(t, f.fixture, owner.identity, f.task.ID, "需要哪种格式", "usage")
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	check := func(query string, want int) {
+		t.Helper()
+		got := libraryResponse[domain.UsageSummaryReport](t, f.request("GET", "/api/v1/me/usage?summary=agent&timezone=UTC"+query, "", "", ""), http.StatusOK)
+		if got.Totals.CompletedTasks == nil || *got.Totals.CompletedTasks != want {
+			t.Fatalf("%s 完成任务数=%v，期望 %d", query, got.Totals.CompletedTasks, want)
+		}
+	}
+	check("", 0)
+	if _, err := f.s.AnswerDecision(f.ctx, question.ID, domain.AnswerInput{Version: question.Version, Text: "CSV"}, key("answer")); err != nil {
+		t.Fatal(err)
+	}
+	next := f.next(t)
+	close(next.release)
+	f.waitForSettled(t, next.identity.TurnID)
+	expectCompletion(t, f, next.identity.AttemptID)
+	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := task.CompletedAt.UTC().Format(time.DateOnly)
+	prev := task.CompletedAt.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	check("&from="+day+"&to="+day, 1)
+	check("&from="+prev+"&to="+prev, 0)
+	check("&agent_id=member:"+string(f.owner.ID), 1)
+	check("&agent_id=member:"+string(f.child.ID), 0)
+	check("&account_id=host:test", 1)
+	check("&account_id=another-account", 0)
+}
+
+func TestUsageSummaryTaskAndTokensShareMidnightBoundary(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	expectCompletion(t, f, owner.identity.AttemptID)
+	db, err := f.openFixtureWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE tasks SET completed_at='2026-09-07T02:30:00.000000000Z' WHERE id=?", f.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := `[
+        {"time":"2026-09-06T03:59:59.999999999Z","input":1},
+        {"time":"2026-09-06T04:00:00Z","input":2},
+        {"time":"2026-09-07T02:30:00Z","input":4},
+        {"time":"2026-09-07T03:00:00Z","input":8}
+    ]`
+	if _, err := db.Exec(`UPDATE turns SET receipt_json=json_set(receipt_json,'$.usage_calls',json(?)) WHERE id=?`, calls, owner.identity.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		date      string
+		input     int64
+		completed int
+	}{
+		{"2026-09-05", 1, 0}, {"2026-09-06", 6, 1}, {"2026-09-07", 8, 0},
+	} {
+		path := "/api/v1/me/usage?summary=model&timezone=America%2FSantiago&from=" + tc.date + "&to=" + tc.date
+		got := libraryResponse[domain.UsageSummaryReport](t, f.request("GET", path, "", "", ""), http.StatusOK)
+		if got.Totals.CompletedTasks == nil || *got.Totals.CompletedTasks != tc.completed || got.Totals.Input != tc.input ||
+			len(got.Days) != 1 || got.Days[0].Date != tc.date || got.Days[0].Input != tc.input {
+			t.Errorf("%s 日期范围与完成任务不符 %+v", tc.date, got)
+		}
 	}
 }

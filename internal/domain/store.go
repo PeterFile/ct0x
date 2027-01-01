@@ -289,6 +289,7 @@ type Reader interface {
 	SessionLogs(SessionLogQuery) (Page[SessionLog], error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	UsageReceipts(UsageQuery, func(UsageReceipt)) error
+	UsageSummarySources(UsageQuery) (UsageSummarySources, error)
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
 	AgentRunTrace(ID) (RunTrace, error)

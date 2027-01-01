@@ -1,6 +1,12 @@
 package store
 
-import "agentworkspace/internal/domain"
+import (
+	"strings"
+	"unicode"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/usage"
+)
 
 const usageSources = `
 	JOIN projects p ON p.id = s.project_id
@@ -49,6 +55,18 @@ const directUsage = `SELECT COALESCE(s.project_id,h.project_id,''),COALESCE(p.na
 	WHERE s.workspace_id=? AND s.owner_id=? AND r.receipt_json<>'null'`
 
 func (r repository) UsageReceipts(q domain.UsageQuery, visit func(domain.UsageReceipt)) error {
+	names := make(map[string]string)
+	modelName := func(name string) string {
+		if value, ok := names[name]; ok {
+			return value
+		}
+		value := name
+		if len(name) > 512 || strings.Contains(name, "://") || strings.HasPrefix(name, "/") || strings.Contains(name, `\`) || strings.IndexFunc(name, unicode.IsControl) >= 0 || domain.ContainsHistorySecret(name) {
+			value = ""
+		}
+		names[name] = value
+		return value
+	}
 	read := func(query string, args ...any) error {
 		if query == directUsage {
 			query, args = optionalFilter(query, "COALESCE(s.project_id,h.project_id)", q.ProjectID, args)
@@ -84,7 +102,16 @@ func (r repository) UsageReceipts(q domain.UsageQuery, visit func(domain.UsageRe
 			default:
 				u.AccountID = domain.ID(*account)
 				if u.AccountName == "" {
-					u.AccountName = "已移除账号 · " + (*account)[:min(8, len(*account))]
+					u.AccountName = "已移除账号"
+					if q.Summary == "" {
+						u.AccountName += " · " + (*account)[:min(8, len(*account))]
+					}
+				}
+			}
+			if q.Summary == domain.UsageByModel {
+				u.Model = modelName(u.Model)
+				for i := range u.Calls {
+					u.Calls[i].Model = modelName(u.Calls[i].Model)
 				}
 			}
 			visit(u)
@@ -103,4 +130,48 @@ func (r repository) UsageReceipts(q domain.UsageQuery, visit func(domain.UsageRe
 		return err
 	}
 	return read(compactionUsage, domain.Platform)
+}
+
+func (r repository) UsageSummarySources(q domain.UsageQuery) (domain.UsageSummarySources, error) {
+	var sources domain.UsageSummarySources
+	if q.Summary == domain.UsageByAgent {
+		rows, err := r.tx.QueryContext(r.ctx, `SELECT bm.member_id,b.id,b.name FROM bot_members bm
+			JOIN bots b ON bm.bot_id=b.id WHERE b.workspace_id=?`, defaultWorkspaceID)
+		if err != nil {
+			return sources, dbError(err)
+		}
+		defer rows.Close()
+		sources.Agents = make(map[domain.ID]domain.UsageAgent)
+		for rows.Next() {
+			var member domain.ID
+			var agent domain.UsageAgent
+			if err := rows.Scan(&member, &agent.BotID, &agent.Name); err != nil {
+				return sources, dbError(err)
+			}
+			sources.Agents[member] = agent
+		}
+		if err := rows.Err(); err != nil {
+			return sources, dbError(err)
+		}
+	}
+	query := `SELECT t.assignee_member_id,COALESCE(a.turn_id,'') FROM tasks t
+		JOIN attempts a ON a.id=t.completed_attempt_id AND a.task_id=t.id
+		JOIN projects p ON p.id=t.project_id
+		WHERE t.status='completed' AND p.workspace_id=?`
+	query, args := optionalFilter(query, "t.assignee_member_id", q.MemberID, []any{defaultWorkspaceID})
+	period := usage.CalendarPeriod(q)
+	if !period.Start.IsZero() {
+		query += " AND t.completed_at>=?"
+		args = append(args, stamp(period.Start))
+	}
+	if !period.End.IsZero() {
+		query += " AND t.completed_at<?"
+		args = append(args, stamp(period.End))
+	}
+	completions, err := readList(r, func(row scanner) (task domain.UsageCompletion, err error) {
+		err = row.Scan(&task.MemberID, &task.TurnID)
+		return
+	}, query, args...)
+	sources.Completions = completions
+	return sources, err
 }

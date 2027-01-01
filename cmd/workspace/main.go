@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"agentworkspace/internal/browserdevice"
 	"agentworkspace/internal/domain"
