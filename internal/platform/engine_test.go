@@ -490,6 +490,20 @@ func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
 	return tx.Transaction.InsertAudit(a)
 }
 
+func waitForAttemptWorktree(t *testing.T, f fixture, id domain.ID) string {
+	t.Helper()
+	var path string
+	waitFor(t, func() bool {
+		a := readSetupAttempt(t, f, id)
+		if a.Worktree == nil || a.Worktree.BaseCommit == "" {
+			return false
+		}
+		path = a.Worktree.Path
+		return path != ""
+	})
+	return path
+}
+
 func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	testReviewedWorktreeApplication(t, "current")
 }
@@ -566,10 +580,14 @@ func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	registered := waitForAttemptWorktree(t, f, a.ID)
 	var request domain.RunRequest
 	for {
 		request = nextRun(t, f.p)
 		if strings.Contains(request.CWD, "/worktrees/") {
+			if request.CWD != registered {
+				t.Fatal("执行目录与登记的工作树不符")
+			}
 			break
 		}
 	}

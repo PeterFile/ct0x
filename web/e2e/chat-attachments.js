@@ -50,6 +50,7 @@ async entryPage => {
     const menu = page.getByRole("menu", { name: "文件操作" });
     const attach = menu.getByRole("menuitem", { name: "添加附件" });
     const reference = menu.getByRole("menuitem", { name: "引用文件或任务" });
+    const artifacts = menu.getByRole("menuitem", { name: "频道产物" });
     const focused = locator => locator.evaluate(node => node === document.activeElement);
     const activeItem = locator => locator.evaluate(item => {
       const menu = item.closest('[role="menu"]');
@@ -58,7 +59,9 @@ async entryPage => {
     await menuTrigger.press("Space");
     if (!await activeItem(attach)) throw new Error("空格打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("End");
-    if (!await activeItem(reference)) throw new Error("End 没有定位到引用入口");
+    if (!await activeItem(artifacts)) throw new Error("End 没有定位到频道产物");
+    await page.keyboard.press("ArrowUp");
+    if (!await activeItem(reference)) throw new Error("从频道产物向上没有定位到引用入口");
     await page.keyboard.press("Home");
     if (!await activeItem(attach)) throw new Error("Home 没有回到添加附件");
     await page.keyboard.press("Escape");
