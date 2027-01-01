@@ -23,7 +23,7 @@ export function recipientNames(members: Member[]): RecipientNames {
   }));
 }
 
-function protectedWords(text: string) {
+export function protectedWords(text: string) {
   const ranges: { start: number; end: number }[] = [];
   let end = 0;
   for (const match of text.matchAll(/[^\s，。！？；：、（）「」『』【】《》“”‘’,;!?()[\]{}"']+/gu)) {

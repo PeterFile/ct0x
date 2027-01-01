@@ -338,7 +338,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const sidebarPage = panel === "decisions" ? "tasks" : panel;
   const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
-  const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
+  const workspaceRevision = (local.reset ?? 0) + (local.workspace ?? 0);
+  const workspace = useQuery<Workspace>(`${api}/workspace`, workspaceRevision);
   const browserSharing = !isClient && !workspace.error && !!workspace.data?.id && !workspace.data.team_host_id;
   const workspaceName = workspace.data?.team_host_id ? t("团队工作区") : workspace.data?.id === "workspace-default" && workspace.data.name === "默认工作空间"
     ? t("默认工作空间") : workspace.data?.name;
@@ -1095,7 +1096,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     const visible = !inbox && !page && !bot && (!mobile || (pane === "chat" && !panel));
-    const botLinks = { bots: conversations.data?.bots, onOpen: (id: string) => openBot({ kind: "edit", id }) };
+    const boundChat = direct && status === "live" && directReady && !isClient && !workspace.error &&
+      workspace.revision === workspaceRevision && workspace.data?.id && !workspace.data.team_host_id &&
+      conversations.revision === conversationRevision && !conversations.error && !conversations.data?.team_host_id ? direct.id : undefined;
+    const botLinks = { bots: conversations.data?.bots, boundChat, onOpen: (id: string) => openBot({ kind: "edit", id }) };
     return direct ? <Chat botLinks={botLinks} key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}

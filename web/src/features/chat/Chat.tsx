@@ -87,6 +87,12 @@ type Picker =
   | { kind: "at"; trigger?: ComposerTrigger; selected?: string; reopenTokenId?: string }
   | { kind: "hash"; trigger: ComposerTrigger; selected?: string; reopenTokenId?: string };
 
+function applyComposerEdit(input: HTMLTextAreaElement | null, edit: { value: string; caret: number }) {
+  if (!input) return;
+  input.value = edit.value;
+  input.setSelectionRange(edit.caret, edit.caret);
+}
+
 function fileDirectoryLabel(item: FileRef): string {
   const slash = item.path.lastIndexOf("/");
   if (slash <= 0) return item.copy_name;
@@ -239,7 +245,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 type Props = {
   channelName?: string;
   botGroup?: boolean;
-  botLinks?: { bots?: BotConversation[]; onOpen: (id: string) => void };
+  botLinks?: { bots?: BotConversation[]; boundChat?: string; onOpen: (id: string) => void };
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
@@ -816,7 +822,7 @@ export function Chat({
     const input = textarea.current;
     const prevContent = input?.value ?? draft.content;
     const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, replacement);
-    if (input) input.setRangeText(replacement, trigger.start, trigger.end, "end");
+    applyComposerEdit(input, replaced);
     const tokenId = reopenTokenId ?? `tok-${++tokenCounterRef.current}`;
     const token: ComposerToken = {
       id: tokenId,
@@ -830,7 +836,7 @@ export function Chat({
     const shifted = reconcileTokens(prevContent, replaced.value, baseTokens);
     setTokens([...shifted, token]);
     setCompletion({ tokenId, prefixLength: trigger.end - trigger.start, startedAt: performance.now() });
-    return { content: input?.value ?? replaced.value, token };
+    return { content: replaced.value, token };
   }
 
   function unbindReplacedToken(
@@ -948,7 +954,7 @@ export function Chat({
     const input = textarea.current;
     const prevContent = input?.value ?? draft.content;
     const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, "");
-    if (input) input.setRangeText("", trigger.start, trigger.end, "end");
+    applyComposerEdit(input, replaced);
     setTokens(current => {
       const remaining = reopenTokenId ? current.filter(item => item.id !== reopenTokenId) : current;
       return reconcileTokens(prevContent, replaced.value, remaining);
@@ -956,7 +962,7 @@ export function Chat({
     const references = exists ? baseRefs : [...baseRefs, file];
     storeDraft({
       ...draft,
-      content: input?.value ?? replaced.value,
+      content: replaced.value,
       recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
@@ -971,8 +977,9 @@ export function Chat({
     const previous = input?.value ?? draft.content;
     let content = previous;
     if (trigger) {
-      content = replaceTextRange(previous, trigger.start, trigger.end, "").value;
-      input?.setRangeText("", trigger.start, trigger.end, "end");
+      const replaced = replaceTextRange(previous, trigger.start, trigger.end, "");
+      applyComposerEdit(input, replaced);
+      content = replaced.value;
       setTokens(current => reconcileTokens(previous, content, current));
     }
     const recipients = [...new Set([...draft.recipients, ...activeMembers.map(member => member.id)])];
@@ -1159,7 +1166,7 @@ export function Chat({
         if (atomic) {
           event.preventDefault();
           const removed = removeTokenRange(input.value, tokens, atomic);
-          input.setRangeText("", atomic.start, atomic.end, "end");
+          applyComposerEdit(input, removed);
           setTokens(removed.tokens);
           setCompletion(null);
           const nextRecipients = atomic.kind === "member" &&
@@ -1400,7 +1407,9 @@ export function Chat({
             const references = <MessageReferences message={message} latest={taskId} task={linkedTask}
               subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
             const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
-            const body = <MessageContent content={notice ? notice.text : message.content} path={path}
+            const directText = direct && (message.direct_bot_parts !== undefined || message.has_team_plan)
+              ? { direct, message, fresh: activityFresh && feed.ready && !feed.failure && !filesUnavailable && !inherited && !notice } : undefined;
+            const body = <MessageContent content={notice ? notice.text : message.content} path={path} directText={directText}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
               groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&

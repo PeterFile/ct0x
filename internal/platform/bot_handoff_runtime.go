@@ -70,7 +70,7 @@ func returnHandoff(tx domain.Transaction, events *[]domain.Event, t domain.Direc
 		if err := tx.AdvanceBotHandoff(h, prior); err != nil {
 			return err
 		}
-		return handoffNotice(tx, events, source, h.RecipientName+" 的交接结果未知，请在交接会话核对原执行")
+		return handoffNotice(tx, events, source, contactParts("", h.RecipientID, h.RecipientName, " 的交接结果未知，请在交接会话核对原执行")...)
 	}
 	original, err := tx.DirectMessage(source.ID, h.ID)
 	if err != nil {
@@ -85,7 +85,7 @@ func returnHandoff(tx domain.Transaction, events *[]domain.Event, t domain.Direc
 		if reply.SourceKind != domain.SourceMember || reply.SenderID != h.RecipientID || reply.Scope != t.Scope {
 			return domain.PreconditionFailed
 		}
-		if err := handoffNotice(tx, events, source, "收到 "+h.RecipientName+" 的回复"); err != nil {
+		if err := handoffNotice(tx, events, source, contactParts("收到 ", h.RecipientID, h.RecipientName, " 的回复")...); err != nil {
 			return err
 		}
 		report = quotedMessage(t.Scope, h.RecipientID, domain.SourceMember, reply.Content, original)
@@ -95,6 +95,11 @@ func returnHandoff(tx domain.Transaction, events *[]domain.Event, t domain.Direc
 	report.DirectChatID = source.ID
 	if _, err := tx.InsertDirectMessage(report); err != nil {
 		return err
+	}
+	if report.SourceKind == domain.SourcePlatform {
+		if err := recordDirectBotParts(tx, report, contactParts("", h.RecipientID, h.RecipientName, " 未完成交接，"+t.Reason)...); err != nil {
+			return err
+		}
 	}
 	h.State, h.ReportID = domain.HandoffReported, report.ID
 	emit(events, domain.EventDirectChat, domain.Scope{}, source.ID)

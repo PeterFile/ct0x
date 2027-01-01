@@ -265,6 +265,26 @@ it("同一成员连续发言时合并头像，跨日和引用消息重新展示�
   expect(within(rows[3]).getByRole("button", { name: message.content })).toHaveTextContent("@林青");
 });
 
+it("把草稿还原成提及前的文字后，再点同名成员只插入一次", async () => {
+  const members = [
+    { ...member, id: "writer", name: "双人校对", role: "文字" },
+    { ...member, id: "reviewer", name: "双人校对", role: "表格" },
+  ];
+  const item: Message = { ...message, source_kind: "local_user_chat", content: "请分别核对", recipient_member_ids: ["writer", "reviewer"] };
+  vi.stubGlobal("fetch", vi.fn(async () => page(item)));
+  render(<Chat {...chat(members).props} botLinks={{ bots: [], onOpen: vi.fn() }} />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  for (const role of ["文字", "表格"]) {
+    const link = await screen.findByRole("button", { name: "提及 双人校对 " + role });
+    fireEvent.change(input, { target: { value: "请 " } });
+    expect(input).toHaveValue("请 ");
+    fireEvent.click(link);
+    expect(input).toHaveValue("请 @双人校对");
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(input).toHaveFocus();
+  }
+});
+
 it("点击正文 Bot 在频道草稿光标处提及当前成员，不重复收件人或直接发送", async () => {
   const bot = { id: "writer", name: "林青", avatar: { shape: "star", tint: "blue" } };
   const members = [{ ...member, bot_id: bot.id }, { ...member, id: "former", bot_id: bot.id, status: "left" as const }];

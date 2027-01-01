@@ -505,6 +505,7 @@ export interface Message extends Scope {
   has_bot_lookup?: boolean;
   has_team_plan?: boolean;
   handoff_request?: boolean;
+  direct_bot_parts?: { start: number; length: number; bot_id: string }[];
   direct_chat_id?: ID;
   inherited_author?: string;
   subarea_id?: ID;
