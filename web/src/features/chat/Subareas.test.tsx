@@ -445,6 +445,11 @@ it("子区仅选第二仓，重开后按标识识别改名仓库，并在明确�
   render(<Subareas context={context} onBrowse={vi.fn()} />);
   open();
   fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "核对导航" } });
+  const budget = screen.getByLabelText("任务消费上限（美元，可选）");
+  fireEvent.change(budget, { target: { value: "0.0000001" } });
+  expect(button("创建并开始")).toBeDisabled();
+  fireEvent.change(budget, { target: { value: "0.125001" } });
+  expect(button("创建并开始")).toBeEnabled();
   fireEvent.click(await screen.findByText("工作仓库"));
   fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
   expect(button("创建并开始")).toBeDisabled();
@@ -452,13 +457,14 @@ it("子区仅选第二仓，重开后按标识识别改名仓库，并在明确�
   fireEvent.click(button("关闭子区"));
   second.name = "前端";
   open();
+  expect(screen.getByLabelText("任务消费上限（美元，可选）")).toHaveValue("0.125001");
   expect(await screen.findByRole("checkbox", { name: "前端" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "主仓" })).not.toBeChecked();
   fireEvent.click(button("创建并开始"));
   await screen.findByText(/再次创建将原样重试/);
   fireEvent.click(button("重试创建并开始"));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith("a"));
-  expect(JSON.parse(String(calls[0].body))).toEqual({ title: "核对导航", repository_ids: ["b"], assignee_member_id: "m" });
+  expect(JSON.parse(String(calls[0].body))).toEqual({ title: "核对导航", repository_ids: ["b"], assignee_member_id: "m", initial_budget_usd: 0.125001 });
   expect(calls[1].body).toBe(calls[0].body);
   expect(new Headers(calls[1].headers).get("Idempotency-Key")).toBe(new Headers(calls[0].headers).get("Idempotency-Key"));
   expect(localStorage.getItem("aw:v1:create:" + path)).toBeNull();
@@ -570,6 +576,11 @@ it("只清理已收到回执且未再编辑的创建草稿", () => {
   clearSentSubarea(path + "/subareas", { title: "追加目标" });
   expect(localStorage.getItem(key)).toContain("已编辑");
   clearSentSubarea(path + "/subareas", { title: "追加目标", description: "已编辑" });
+  expect(localStorage.getItem(key)).toBeNull();
+  localStorage.setItem(key, JSON.stringify({ title: "追加目标", budgetUSD: "0.25" }));
+  clearSentSubarea(path + "/subareas", { title: "追加目标", initial_budget_usd: 1 });
+  expect(localStorage.getItem(key)).toContain("0.25");
+  clearSentSubarea(path + "/subareas", { title: "追加目标", initial_budget_usd: 0.25 });
   expect(localStorage.getItem(key)).toBeNull();
 });
 

@@ -14,6 +14,7 @@ import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
 import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
+import { TaskBudgetField, taskBudgetUSD } from "../operations/TaskBudgetField";
 import { TaskDependencyField } from "../operations/TaskDependencyField";
 import { TaskRepositoryField, useTaskRepositories, type TaskProject } from "../operations/TaskRepositoryField";
 import { useWrite } from "../operations/shared";
@@ -57,23 +58,27 @@ function subareaFallback(context: SubareaContext) {
   return context.error || (context.tasks ? t("无法找到子区") : t("正在读取子区…"));
 }
 
-function creationBody(draft: SubareaInput) {
-  return { ...draft, title: draft.title.trim(), description: draft.description?.trim() || undefined };
+type SubareaDraft = Omit<SubareaInput, "initial_budget_usd"> & { budgetUSD?: string };
+
+function creationBody({ budgetUSD, ...draft }: SubareaDraft) {
+  return { ...draft, title: draft.title.trim(), description: draft.description?.trim() || undefined,
+    initial_budget_usd: taskBudgetUSD(budgetUSD) ?? undefined };
 }
 
 export function clearSentSubarea(path: string, body: unknown) {
   const key = "aw:v1:create:" + path.slice(0, -"/subareas".length);
-  const draft = readLocal<SubareaInput | null>(key, null);
-  if (draft && typeof draft.title === "string" && JSON.stringify(creationBody(draft)) === JSON.stringify(body)) removeLocal(key);
+  const draft = readLocal<SubareaDraft | null>(key, null);
+  if (draft && typeof draft.title === "string" && taskBudgetUSD(draft.budgetUSD) !== null &&
+      JSON.stringify(creationBody(draft)) === JSON.stringify(body)) removeLocal(key);
 }
 
 function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: () => void }) {
   const key = "aw:v1:create:" + context.path;
   const path = context.path + "/subareas";
   const field = useId();
-  const [draft, setDraft] = useState(() => readLocal<SubareaInput>(key, { title: "" }));
+  const [draft, setDraft] = useState(() => readLocal<SubareaDraft>(key, { title: "" }));
   const [restored] = useState(() => !!(draft.title.trim() || draft.description?.trim() || draft.assignee_member_id ||
-    draft.references?.length || draft.depends_on?.length || draft.repository_ids?.length));
+    draft.references?.length || draft.depends_on?.length || draft.repository_ids?.length || draft.budgetUSD));
   const [unknown, setUnknown] = useState(false);
   const write = useWrite(request, context.onRefresh);
   const names = recipientNames(context.members);
@@ -87,11 +92,11 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   }, [write.busy, unknown]);
   const body = creationBody(draft);
   const repositories = useTaskRepositories(context.taskProject, path, request, draft);
-  const canSubmit = !context.readOnly && !missing && !!draft.title.trim() && !write.busy && !repositories.blocked;
+  const canSubmit = !context.readOnly && !missing && !!draft.title.trim() && !write.busy && !repositories.blocked && taskBudgetUSD(draft.budgetUSD) !== null;
   const previous = pendingWrites().filter(write => write.path === path && write.method === "POST");
   const same = previous.some(write => JSON.stringify(write.body) === JSON.stringify(body));
   const changed = write.busy && JSON.stringify(submitted.current) !== JSON.stringify(body);
-  function change(fields: Partial<SubareaInput>) {
+  function change(fields: Partial<SubareaDraft>) {
     const next = { ...draft, ...fields };
     setDraft(next);
     writeLocal(key, next);
@@ -136,6 +141,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     <TaskRepositoryField choices={repositories} disabled={write.busy} onChange={repository_ids => change({ repository_ids })} />
     <TaskDependencyField path={context.path} request={request} selected={draft.depends_on ?? []}
       disabled={write.busy} onChange={ids => change({ depends_on: ids.length ? ids : undefined })} />
+    {!context.readOnly && <TaskBudgetField value={draft.budgetUSD} disabled={write.busy} onChange={budgetUSD => change({ budgetUSD })} />}
     <ReferenceList items={draft.references} onRemove={item => change({ references: draft.references?.filter(other => other !== item) })} />
     <ReferencePicker path={context.path} selected={draft.references} label={t("引用文件或任务")}
       onSelect={item => change({ references: [...draft.references ?? [], item] })} />

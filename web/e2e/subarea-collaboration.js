@@ -95,7 +95,8 @@ async page => {
   const task = button(done, "订单导出 已完成");
   await task.waitFor();
   if (await list.getByRole("combobox").count()) throw Error("任务状态选单仍然可见");
-  const search = list.getByRole("searchbox");
+  await button(list, "筛选任务").click();
+  const search = list.getByRole("searchbox", { name: "筛选任务" });
   await search.fill("核对订单导出");
   await task.waitFor();
   if (await list.getByRole("button", { name: /订单导出.*已完成/ }).count() !== 1) throw Error("关联待办与任务重复显示");

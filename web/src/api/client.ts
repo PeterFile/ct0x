@@ -11,7 +11,7 @@ import { matchesExecutorSwitch } from "./executorSwitch";
 import { matchesOwner, matchesSyncReceipt, releasedWorktree, validSyncRequest, worktreeCopies, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
-  AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  SubareaInput, AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillAccessInput, SkillDraftJob, SkillDraftRequest, SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
@@ -224,6 +224,10 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   }
   if (!response.ok || receipt && response.status !== 200) {
     const envelope = await response.json().catch(() => null) as ErrorResponse | null;
+    if (response.status === 400 && /\/subareas(?:\/receipt)?$/.test(path) &&
+        envelope?.error?.message === "请求体必须是有效的单个 JSON 对象，且不得含有未知或重复字段") {
+      throw new ApiError(400, { code: "invalid", message: "主机无法识别任务请求，请确认主机已更新后重试。" });
+    }
     if (isClient && !readLike && response.status >= 500 && !envelope?.error) {
       throw new ApiError(response.status, { code: "unavailable", message: unknown });
     }
@@ -670,16 +674,16 @@ function checkTaskCreationReceipt(write: Write, result: unknown) {
   const target = write.path.match(/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/(subareas|tasks)$/)?.[1];
   if (write.method !== "POST" || !target) return;
   const task = result as Task | undefined;
-  const body = write.body as TaskInput | undefined;
+  const body = write.body as SubareaInput | undefined;
   const ids = body?.repository_ids;
   const received = task?.repository_ids;
   const sameRepositories = ids === undefined ? received === undefined :
     Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length && Array.isArray(received) &&
     ids.length === received.length && ids.every((id, index) => !!id && id === received[index]);
   if (!task?.id || !body?.title || channelPath(task) + "/" + target !== write.path || task.title !== body.title || !sameRepositories ||
-      !sameDependencies(task.depends_on, body.depends_on) ||
+      task.initial_budget_usd !== body.initial_budget_usd || !sameDependencies(task.depends_on, body.depends_on) ||
       (body.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
-    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道、任务目标和仓库。" });
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道、任务目标、仓库和消费上限。" });
   }
 }
 
@@ -690,8 +694,13 @@ export function isLocalDirectRead({ method, path }: Pick<Write, "method" | "path
   return !isClient && method === "POST" && directReadPath.test(path);
 }
 
-function directReadSnapshot({ path, method, key, body, ...metadata }: Write) {
+function writeSnapshot({ path, method, key, body, ...metadata }: Write) {
   return JSON.stringify([path, method, key, body, metadata]);
+}
+
+function matchesStoredWrite(write: Write) {
+  const matching = pendingWrites().filter(item => item.key === write.key);
+  return matching.length === 1 && writeSnapshot(matching[0]) === writeSnapshot(write);
 }
 
 export async function restoreDirectReadReceipts(signal: AbortSignal) {
@@ -782,10 +791,10 @@ export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHo
   if (!teamWriteMatchesHost(original, teamHostID)) return;
   if ((path === branchesPath || path.endsWith("/primary-chat")) &&
       (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
-  const snapshot = localRead ? directReadSnapshot(write) : undefined;
+  const snapshot = localRead ? writeSnapshot(write) : undefined;
   const unchanged = () => {
     const saved = unconfirmedWrites().filter(item => item.key === key);
-    if (localRead) return saved.length === 1 && directReadSnapshot(saved[0]) === snapshot;
+    if (localRead) return saved.length === 1 && writeSnapshot(saved[0]) === snapshot;
     return saved.some(item => JSON.stringify(item) === JSON.stringify(write));
   };
   if (!unchanged()) return;
@@ -904,10 +913,15 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
     }
+    if (previous && path.endsWith("/subareas") && !matchesStoredWrite(write)) {
+      throw new ApiError(0, { code: "unavailable", message: "原请求已变化，请在「写入待确认」重新核对。" });
+    }
     await dismissWrite(write.key);
     return value;
   }, async error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (previous && path.endsWith("/subareas") && !matchesStoredWrite(write)) throw error;
+      if (previous && error.status === 400 && path.endsWith("/subareas") && (body as SubareaInput)?.initial_budget_usd !== undefined) throw error;
       if (sync && write.worktreeOwner) {
         if (error.status === 404) {
           if (error.problem.code === "not_found" && error.problem.message === "该请求的原始结果已随项目或频道永久删除") {

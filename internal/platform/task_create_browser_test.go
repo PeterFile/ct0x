@@ -27,6 +27,11 @@ func TestTaskCreateBrowser(t *testing.T) {
 		task.Description != text || task.Kind != domain.GeneralTask || task.OriginMessageID == source.Message.ID {
 		t.Fatalf("任务范围、内容或负责人错误 %+v %v", task, err)
 	}
+	budget, err := f.s.Budgets(f.ctx)
+	if err != nil || budget.Revision != 1 || len(budget.Limits) != 1 || budget.Limits[0].Scope != domain.TaskBudget ||
+		budget.Limits[0].TargetID != task.ID || budget.Limits[0].LimitUSD != 0.125001 {
+		t.Fatalf("任务消费上限不符 %+v %v", budget, err)
+	}
 	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &task.ID})
 	if err != nil {
 		t.Fatal(err)

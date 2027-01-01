@@ -625,7 +625,7 @@ func restRoutes(s domain.Service) []Route {
 			return s.RestoreTask(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
-			if body.RepositoryIDs != nil && !localUserRequest(q.r) || !localPromptRequest(q.r) && publication.Task(body.TaskInput).Requested() {
+			if (body.RepositoryIDs != nil || body.InitialBudgetUSD != nil) && !localUserRequest(q.r) || !localPromptRequest(q.r) && publication.Task(body.TaskInput).Requested() {
 				return domain.Task{}, domain.Forbidden
 			}
 			return s.CreateSubarea(q.ctx, q.scope, body, mutation)

@@ -479,6 +479,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
+  if (last === "subareas" && typeof input.initial_budget_usd === "number") {
+    scope = [scope, t("任务消费上限 {0} 美元", input.initial_budget_usd)].filter(Boolean).join("\n");
+  }
   if ((last === "subareas" || last === "tasks") && Array.isArray(input.repository_ids)) {
     scope = [scope, t("仓库顺序　") + input.repository_ids.join(t("、"))].filter(Boolean).join("\n");
   }

@@ -202,6 +202,80 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   expect(screen.queryByLabelText("任务目标")).toBeNull();
 });
 
+it("首轮任务上限保留完整金额，拒绝无效值，断线不丢失原限额", async () => {
+  const fixture = await start();
+  const field = "任务消费上限（美元，可选）";
+  for (const value of ["0", "-1", "0.0000001", "1000001", "1e3", "1.2.3"]) {
+    change(field, value);
+    expect(screen.getByLabelText(field)).toBeInvalid();
+    expect(submit()).toBeDisabled();
+  }
+  change(field, "0.125001");
+  click("成员");
+  click("详情");
+  expect(screen.getByLabelText(field)).toHaveValue("0.125001");
+  fixture.fail = true;
+  click("创建并开始");
+  await screen.findByText(/写入结果未知/);
+  fixture.fail = false;
+  click("重试创建并开始");
+  await screen.findByText(/子区已创建/);
+  expect(fixture.writes).toHaveLength(2);
+  expect(fixture.writes[0]).toMatchObject({ body: { title: goal, initial_budget_usd: 0.125001 } });
+  expect(fixture.writes[1]).toEqual(fixture.writes[0]);
+  expect(pendingWrites()).toHaveLength(0);
+});
+
+it("旧主机拒收任务上限时不降级重发，回滚前结果未知的原请求仍可核对", async () => {
+  localStorage.clear();
+  const path = "/api/v1/projects/p/channels/c/subareas";
+  const body = { title: goal, initial_budget_usd: 0.2 };
+  const old = () => Response.json({ error: { code: "invalid", message: "请求体必须是有效的单个 JSON 对象，且不得含有未知或重复字段" } }, { status: 400 });
+  const task = { ...body, id: "task", project_id: "p", channel_id: "c" };
+  const calls = vi.fn().mockResolvedValueOnce(old()).mockRejectedValueOnce(new TypeError("connection reset"))
+    .mockResolvedValueOnce(old()).mockResolvedValueOnce(Response.json(task));
+  vi.stubGlobal("fetch", calls);
+  await expect(request(path, { method: "POST", body })).rejects.toThrow(/主机/);
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(pendingWrites()).toHaveLength(0);
+  await expect(request(path, { method: "POST", body })).rejects.toMatchObject({ status: 0 });
+  const [original] = pendingWrites();
+  await expect(request(path, original)).rejects.toMatchObject({ status: 400 });
+  expect(pendingWrites()).toEqual([original]);
+  await expect(request(path, original)).resolves.toEqual(task);
+  expect(pendingWrites()).toHaveLength(0);
+  for (const [, options] of calls.mock.calls) expect(JSON.parse(options.body)).toEqual(body);
+});
+
+it.each([201, 409])("任务重试期间同一标识的暂存金额变化，收到 %i 后保留变化的记录", async status => {
+  localStorage.clear();
+  const path = "/api/v1/projects/p/channels/c/subareas";
+  const body = { title: goal, initial_budget_usd: 0.2 };
+  const calls = vi.fn().mockRejectedValueOnce(new TypeError("connection reset"));
+  vi.stubGlobal("fetch", calls);
+  await expect(request(path, { method: "POST", body })).rejects.toMatchObject({ status: 0 });
+  const [original] = pendingWrites();
+  const changed = { ...original, body: { ...body, initial_budget_usd: 0.4 } };
+  await expect(request(path, changed)).rejects.toMatchObject({ status: 409 });
+  expect(calls).toHaveBeenCalledTimes(1);
+  calls.mockImplementationOnce(async () => {
+    localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+    return Response.json({ ...body, id: "task", project_id: "p", channel_id: "c" }, { status });
+  });
+  await expect(request(path, original)).rejects.toMatchObject({ status: status === 201 ? 0 : 409 });
+  expect(pendingWrites()).toEqual([changed]);
+});
+
+it.each([undefined, 0.01])("创建回执的任务上限为 %s 时保留待核对记录", async amount => {
+  localStorage.clear();
+  const path = "/api/v1/projects/p/channels/c/subareas";
+  const body = { title: goal, initial_budget_usd: 0.2 };
+  const task = { title: goal, id: "task", project_id: "p", channel_id: "c", initial_budget_usd: amount };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(task)));
+  await expect(request(path, { method: "POST", body })).rejects.toMatchObject({ status: 0 });
+  expect(pendingWrites()).toMatchObject([{ path, body }]);
+});
+
 it("跨面板保留多项前置任务，断线后按原选择和原键重试创建", async () => {
   const fixture = await start();
   fireEvent.click(screen.getByText("前置任务"));
@@ -227,6 +301,7 @@ it("跨面板保留多项前置任务，断线后按原选择和原键重试创�
 
 it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的选仓", async () => {
   const fixture = await start();
+  change("任务消费上限（美元，可选）", "5.15");
   fireEvent.click(await screen.findByText("工作仓库"));
   fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "接口仓" }));
@@ -246,6 +321,7 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   fixture.fail = false;
   click("写入待确认");
   expect(await screen.findByText(/仓库顺序.*web.*studio/)).toBeVisible();
+  expect(screen.getByText("任务消费上限 5.15 美元", { exact: false })).toBeVisible();
   click("重试原请求");
   await screen.findByText("已收到子区请求的回执。");
   expect(fixture.writes[0]).toMatchObject({ body: { kind: "coding", assignee_member_id: "one",

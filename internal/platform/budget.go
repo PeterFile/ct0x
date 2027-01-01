@@ -63,6 +63,27 @@ func checkBudget(r domain.Reader, c domain.BudgetConfig) error {
 	return nil
 }
 
+func persistBudget(tx domain.Transaction, events *[]domain.Event, c domain.BudgetConfig) error {
+	c.Revision++
+	if err := tx.SaveBudgetConfig(c); err != nil {
+		return err
+	}
+	emit(events, domain.EventProvider, domain.Scope{}, "")
+	return nil
+}
+
+func setInitialTaskBudget(tx domain.Transaction, events *[]domain.Event, id domain.ID, limit float64) error {
+	c, err := tx.BudgetConfig()
+	if err != nil {
+		return err
+	}
+	c.Limits = append(c.Limits, domain.BudgetLimit{Scope: domain.TaskBudget, TargetID: id, LimitUSD: limit})
+	if err := checkBudget(tx, c); err != nil {
+		return err
+	}
+	return persistBudget(tx, events, c)
+}
+
 func (s *Service) SaveBudgets(ctx context.Context, c domain.BudgetConfig, m domain.Mutation) (domain.BudgetReport, error) {
 	_, err := mutate(ctx, s, "save_budgets", domain.LocalUser, "", m, func(tx domain.Transaction, events *[]domain.Event) (struct{}, error) {
 		current, err := tx.BudgetConfig()
@@ -80,12 +101,7 @@ func (s *Service) SaveBudgets(ctx context.Context, c domain.BudgetConfig, m doma
 		} else if err := s.checkSelections(tx, c, current); err != nil {
 			return struct{}{}, err
 		}
-		c.Revision++
-		if err := tx.SaveBudgetConfig(c); err != nil {
-			return struct{}{}, err
-		}
-		emit(events, domain.EventProvider, domain.Scope{}, "")
-		return struct{}{}, nil
+		return struct{}{}, persistBudget(tx, events, c)
 	})
 	if err != nil {
 		return domain.BudgetReport{}, err
