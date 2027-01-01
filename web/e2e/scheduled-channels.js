@@ -3,11 +3,11 @@ async page => {
   let client = page;
   const errors = [];
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
-  const settings = () => by(client, "region", "工作区设置");
-  const button = (name, root = settings()) => by(root, "button", name);
-  const field = name => settings().getByLabel(name, { exact: true });
-  const select = name => by(settings(), "combobox", name);
-  const row = title => by(settings(), "article", title);
+  const automation = () => by(client, "region", "自动化");
+  const button = (name, root = automation()) => by(root, "button", name);
+  const field = name => automation().getByLabel(name, { exact: true });
+  const select = name => by(automation(), "combobox", name);
+  const row = title => by(automation(), "article", title);
   const press = control => client === page ? control.click() : control.tap();
   const focused = control => control.evaluate(node => node === document.activeElement);
   const visit = async () => {
@@ -22,8 +22,7 @@ async page => {
     await client.setViewportSize({ width: 1440, height: 900 });
     await press(button("项目", client));
     await press(button("群", client));
-    await press(button("工作区设置", client));
-    await press(button("定时工作"));
+    await press(button("自动化", client));
     await button("新建计划").waitFor();
   };
   const capture = async (name, target, width) => {
@@ -76,7 +75,7 @@ async page => {
     await choose(kind);
   };
   const create = async (title, kind) => {
-    await settings().getByText(/预计执行时间/).waitFor();
+    await automation().getByText(/预计执行时间/).waitFor();
     const plan = await post(base, button("创建计划"));
     const target = plan.target;
     if (plan.title !== title || plan.state !== "active" || !plan.next_at || target.kind !== kind ||
@@ -128,10 +127,10 @@ async page => {
   await begin(existing, "subarea");
   const task = select("任务子区").locator("option").filter({ hasText: "核查导出格式" });
   await select("任务子区").selectOption(await task.getAttribute("value"));
-  await settings().getByText(/追加给当前负责人「阮楠」/).waitFor();
+  await automation().getByText(/追加给当前负责人「阮楠」/).waitFor();
   await field("追加内容").fill("请核查日期列的时区");
   await choose("channel");
-  await settings().getByText(/只发送给「夏青」/).waitFor();
+  await automation().getByText(/只发送给「夏青」/).waitFor();
   await field("频道消息").fill("保留频道草稿");
   await select("收件人").selectOption({ label: "白露" });
   if (await field("频道消息").inputValue()) throw Error("切换成员时带入了其他收件人的草稿");
@@ -152,7 +151,7 @@ async page => {
     client.waitForResponse(response => /\/members$/.test(new URL(response.url()).pathname) && response.ok()),
     client.evaluate(() => window.dispatchEvent(new Event("focus"))),
   ]);
-  await settings().getByText(/只发送给「白露」/).waitFor();
+  await automation().getByText(/只发送给「白露」/).waitFor();
   if (await field("频道消息").inputValue() !== "核对月度发票") throw Error("目标刷新丢失频道草稿");
   const channel = await create(monthly, "channel");
   await row(monthly).getByText(/收件人「白露」/).waitFor();
@@ -163,7 +162,7 @@ async page => {
 
   const weekly = "独立简报频道";
   await begin(weekly, "new_channel");
-  await settings().getByText(/每次执行都会在所选项目新建频道/).waitFor();
+  await automation().getByText(/每次执行都会在所选项目新建频道/).waitFor();
   await field("频道消息").fill("整理本周简报");
   const fresh = await create(weekly, "new_channel");
   const one = await execute(fresh, "本周简报已整理。");
@@ -182,7 +181,7 @@ async page => {
     await client.setViewportSize({ width: 390, height: 844 });
     await begin(report, "new_subarea");
     await select("任务负责人").selectOption({ label: "白露" });
-    await settings().getByText(/每次执行都会新建任务子区/).waitFor();
+    await automation().getByText(/每次执行都会新建任务子区/).waitFor();
     await field("任务内容").fill("汇总本周订单");
     await capture("touch-create", button("创建计划"), 390);
     const work = await create(report, "new_subarea");

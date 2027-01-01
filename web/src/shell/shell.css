@@ -292,6 +292,20 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   text-align: center;
   font-size: var(--text-compact);
 }
+.ws-automation {
+  grid-area: 2 / 1 / -1 / -1;
+  display: grid;
+  grid-template-rows: var(--header-height) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--color-panel);
+}
+.ws-automation > header {
+  display: flex;
+  align-items: center;
+  padding-inline: var(--space-2);
+  border-bottom: var(--border-rule);
+}
+.ws-automation > .ws-global { grid-column: 1; }
 .ws-settings {
   --settings-nav-width: clamp(204px, 18vw, 220px);
   position: relative;

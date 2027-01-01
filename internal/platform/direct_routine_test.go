@@ -112,6 +112,17 @@ func TestNaturalRoutineTargetVersionAndReceipt(t *testing.T) {
 	for _, m := range h.Items {
 		if m.RoutineNotice {
 			count++
+			notice, err := f.s.DirectRoutine(f.ctx, c.ID, m.ID)
+			if err != nil || notice.NoticeID != m.ID || notice.Saved == nil || notice.Saved.ID != first.Saved.ID {
+				t.Fatal("通知没有定位到原私聊的同名计划", notice, err)
+			}
+			if _, err := f.s.DirectRoutine(f.ctx, other.ID, m.ID); !errors.Is(err, domain.NotFound) {
+				t.Fatal("跨聊天读取通知", err)
+			}
+			notice.MessageID = m.ID
+			if _, err := routineDecision(f, notice, "update", "notice-"+string(m.ID)); !errors.Is(err, domain.Forbidden) {
+				t.Fatal("通知不能代替提案提交决定", err)
+			}
 			if m.SourceKind != domain.SourcePlatform || !strings.Contains(m.Content, "销售日报") {
 				t.Fatal(m)
 			}

@@ -9,6 +9,7 @@ import { t } from "../../i18n/routines";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { pushView } from "../../viewLink";
 import { BotPortrait } from "../members/Bots";
 import { localZone, ruleSummary } from "../schedules/RuleFields";
 import { BotLink, useBotDirectory } from "./BotLink";
@@ -93,12 +94,51 @@ function summary(rule: ScheduleRule) {
   return rule.kind === "weekly" && rule.weekdays.join() === "1,2,3,4,5" ? t("周一至周五 {0}", rule.time) : ruleSummary(rule);
 }
 
-export function RoutineNotice({ content }: { content: string }) {
+function openSchedule(chat: DirectChat, saved: Schedule) {
+  pushView(new URLSearchParams({ page: "schedules", direct: chat.id, schedule: saved.id }));
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+export function RoutineNotice({ content, chat, message }: { content: string; chat?: DirectChat; message?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => pending.current?.abort(), [chat?.id, message]);
   const parts = /^已(创建|更新)定时工作「(.+)」$/.exec(content);
-  return parts ? <span className="direct-routine-notice">
+  if (!parts) return <>{content}</>;
+
+  async function open() {
+    if (!chat || !message || busy) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const origin = location.href;
+    setError("");
+    setBusy(true);
+    try {
+      const p = await request<Routine>(directPath(chat.id) + "/routines/" + encodeURIComponent(message), { signal: controller.signal });
+      if (controller.signal.aborted || origin !== location.href) return;
+      if (p?.notice_id !== message || !validId(p.message_id) || !p.saved || !verified(p, chat, p.message_id)) {
+        setError(t("定时方案与当前私聊不符。"));
+        return;
+      }
+      openSchedule(chat, p.saved);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      if (reason instanceof ApiError && [401, 403].includes(reason.status)) setError(t("你没有查看此计划的权限。"));
+      else if (reason instanceof ApiError && reason.status === 404) setError(t("找不到原计划，请到「自动化」查看现有计划。"));
+      else setError(t("暂时无法读取计划，请重试。"));
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <span className="direct-routine-notice">
     {parts[1] === "创建" ? t("已创建定时工作") : t("已更新定时工作")}
-    <Icon name="schedules" size={14} /><span>{parts[2]}</span>
-  </span> : <>{content}</>;
+    <Icon name="schedules" size={14} />
+    {chat && message ? <Button variant="link" loading={busy} aria-label={t("查看计划「{0}」", parts[2])}
+      onClick={() => void open()}>{parts[2]}</Button> : <span>{parts[2]}</span>}
+    {error && <span role="alert">{error}</span>}
+  </span>;
 }
 
 export function DirectRoutineCard({ chat, message, revision, refresh }: {
@@ -157,6 +197,7 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
   if (!p || p.target.kind !== "direct_chat") return <span role="status">{t("正在读取定时方案…")}</span>;
   const expired = p.state === "expired" || p.state === "pending" && expires <= Date.now();
   const open = p.state === "pending" || p.state === "expired";
+  const saved = p.saved;
   const action = expired ? "refresh" : p.previous ? "update" : "add";
   const locked = !!busy || result.revision !== revision + attempt;
   const paused = p.previous && p.previous.state !== "active";
@@ -171,6 +212,9 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
       <strong>{p.title}</strong>
       <span role="status">{status}</span>
     </div>
+    {saved && <div className="direct-routine-actions">
+      <Button variant="link" onClick={() => openSchedule(chat, saved)}>{t("查看计划")}</Button>
+    </div>}
     {open && <>
       <p>{p.target.content}</p>
       <dl>

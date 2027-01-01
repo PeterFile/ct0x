@@ -186,7 +186,18 @@ export function AppShell({
           <Badge size="sm" tone="warning" className="ws-connection-pill" data-status={status} role="status">{t(connection[status])}</Badge>}
       </div>
     </aside>
-    {pageId && <section className="ws-settings" aria-label={t("工作区设置")} ref={settings} tabIndex={-1}>
+    {pageId === "schedules" ? <section className="ws-automation" aria-label={t("自动化")} ref={settings}>
+      {skip}
+      <header>
+        <Button type="button" variant="ghost" size="sm" className="settings-back" onClick={returnToChat}>
+          <Icon name="back" size={14} />{t("返回工作区")}
+        </Button>
+      </header>
+      <div id="workspace-page" className="ws-global" tabIndex={-1}>
+        {status === "offline" && <p className="connection-warning" role="status">{t(connection.offline)}</p>}
+        <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
+      </div>
+    </section> : pageId && <section className="ws-settings" aria-label={t("工作区设置")} ref={settings} tabIndex={-1}>
       {skip}
       <header>
         {narrow ? <div className="settings-mobile-bar">

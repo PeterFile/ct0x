@@ -10,7 +10,7 @@
 | `usage` | 用量分析，`features/usage` 和 `internal/usage` | 同原账核对日期、账号、模型、Agent、费用和任务去重。只读摘要和分布。旧预算链接须仍能编辑对应对象。 |
 | `skills` | 技能，`features/operations/library` 和 `internal/skills` | 保留搜索、预览和原有版本保护。抽屉关闭后还原焦点。单独验证停用和越域调用确实被拒绝。频道技能沿用 `panel=skills`。 |
 | `remote` | 设备与访问，`features/workspace/RemoteAccess` 和 `internal/remote` | 保留扫码与导入。验证默认只读、撤销旧配对、重新授权及独立终端控制。 |
-| `schedules` | 工作区自动化，`features/schedules` | 复用计划和历史。验证通知直达、失败筛选、返回原消息及失效目标限制。 |
+| `schedules` | 工作区「自动化」`page=automation`，`features/schedules` | 保留计划、失败筛选与历史。通知仅按本机确认的原计划定位。目标读取失败可重查，目标失效时禁止执行或恢复。更换目标先暂停旧计划，再新建并确认授权。 |
 | `profiles` | 新建 Bot 和添加成员，`features/members` | 复用模板编辑器。验证 `page=bots&tab=profiles`、草稿保护、绑定复制与归档。 |
 | `runs` | 成员工作记录、对话和任务，`features/members` 与 `features/operations` | 保留取消、定位原文、交付和文件复核。检查找不到原记录时仍有可用操作。 |
 | `reconcile` | 任务、消息及收件箱，`features/chat` 与 `internal/platform` | 由后台核实执行身份，用户确认文件变化。验证身份未知时保留保护，文件变化后旧确认失效。 |

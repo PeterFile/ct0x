@@ -91,7 +91,7 @@ func TestScheduleDirectREST(t *testing.T) {
 		t.Fatal(p)
 	}
 	plans := libraryResponse[domain.Page[domain.Schedule]](t, libraryRequest(t, server, "GET", schedulesPath, "", "", nil), 200)
-	if len(plans.Items) != 1 || plans.Items[0].ID != p.ID {
+	if len(plans.Items) != 1 || plans.Items[0].ID != p.ID || plans.Items[0].LastRunState != "" {
 		t.Fatal(plans)
 	}
 	changed := in
@@ -135,6 +135,10 @@ func TestScheduleDirectREST(t *testing.T) {
 	wg.Wait()
 	close(block)
 	done := f.waitSchedule(t, p.ID, 1, domain.ScheduleSucceeded)
+	plans = libraryResponse[domain.Page[domain.Schedule]](t, libraryRequest(t, server, "GET", schedulesPath, "", "", nil), 200)
+	if len(plans.Items) != 1 || plans.Items[0].ID != p.ID || plans.Items[0].LastRunState != done.State {
+		t.Fatal("工作区计划最近结果与执行记录不符", plans)
+	}
 	if done.ID != run.ID || done.DirectChatID != chat.ID || done.TurnID == "" || done.MessageID == "" || done.FinishedAt == nil || request().ID != run.ID {
 		t.Fatal(done)
 	}

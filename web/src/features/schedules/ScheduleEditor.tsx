@@ -225,6 +225,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
           authorize(false);
         }} /></label>
       </div>
+      {plan && <p className="schedule-hint">{t("编辑会保留原目标。更换目标时，请先暂停原计划，再新建计划。")}</p>}
       {channel.fields ?? inspection.fields ?? <>
         <div className="schedule-fields">
           <label className={kind === "memory" ? "schedule-full" : ""}>{t("执行 Bot")}<Select value={botId} disabled={fixed} options={botOptions} onChange={event => {

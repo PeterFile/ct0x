@@ -83,7 +83,7 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
           plan.active_run_id ? t("未结束的运行") : "";
         const rule = ruleSummary(plan.rule) + " · " + ruleTimezone(plan.rule);
         return <article key={plan.id} aria-label={plan.title} data-state={plan.state}>
-          <ScheduleDetails plan={plan} bot={bot} targetRevision={revision} revision={revision} disabled={locked}
+          <ScheduleDetails plan={plan} bot={bot} choices={choices} targetRevision={revision} revision={revision} disabled={locked}
             refresh={refresh} refreshTarget={() => { refresh(); choices.refresh(); }} openSource={onMessageJump}
             openMemory={onMemory} onOpenReport={() => onPlan(plan.id)}
             edit={trigger => setEdit({ trigger, plan })} compact={{ expanded, summary: control => <div className="direct-plan">

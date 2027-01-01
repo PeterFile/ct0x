@@ -143,6 +143,7 @@ function setup(providers: unknown[] = []) {
       (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id"))));
     if (path === `${base}/agent-profiles`) return page(profiles);
     if (path === `${base}/providers`) return response(providers);
+    if ([`${base}/schedules`, `${base}/schedule-failures`, `${base}/bots`].includes(path)) return page([]);
     if (path.endsWith("/channels")) {
       const project_id = path.split("/").at(-2);
       return page([{ id: "c1", name: "告警", project_id, default_chat_member_id: channelDefaults.get(path + "/c1") },
@@ -3506,4 +3507,40 @@ it.each([
     localStorage.removeItem("aw:v1:locale");
     restoreLocale();
   }
+});
+
+it("自动化从工作区单独打开，保留草稿并在返回时还原焦点", async () => {
+  const { writes } = setup();
+  render(<App />);
+  const draft = await openChannel();
+  fireEvent.change(draft, { target: { value: "保留这条草稿" } });
+  const entry = screen.getByRole("button", { name: "自动化" });
+  fireEvent.click(entry);
+  const view = within(screen.getByRole("region", { name: "自动化" }));
+  expect(await view.findByText("暂无定时工作")).toBeVisible();
+  expect(view.getAllByRole("heading", { name: "自动化" })).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
+  expect(location.hash).toBe("#aw?page=automation");
+  fireEvent.click(view.getByRole("button", { name: "返回工作区" }));
+  expect(entry).toHaveFocus();
+  expect(draft).toHaveValue("保留这条草稿");
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
+  expect(settings.queryByRole("button", { name: /自动化|定时工作/ })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("定时工作历史链接原地迁到自动化，保留失败筛选与历史位置", async () => {
+  const { writes } = setup();
+  history.replaceState({ awIndex: 7 }, "", "/#aw?page=schedules&tab=failures&state=archived");
+  const length = history.length;
+  render(<App />);
+  const view = within(await screen.findByRole("region", { name: "自动化" }));
+  expect(await view.findByText("暂无已归档的失败记录")).toBeVisible();
+  expect(location.hash).toBe("#aw?page=automation&tab=failures&state=archived");
+  expect(history.state.awIndex).toBe(7);
+  expect(history.length).toBe(length);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.getByRole("button", { name: "自动化" })).toHaveFocus();
+  expect(writes).toEqual([]);
 });
