@@ -157,6 +157,12 @@ func (s *Service) DirectHistory(ctx context.Context, id domain.ID, q domain.Hist
 		if err == nil && remote.DeviceID(ctx) == "" && !c.ReadOnly && c.Branch == nil {
 			err = r.DirectBotParts(id, page.Items)
 		}
+		if remote.DeviceID(ctx) != "" || c.ReadOnly || c.Branch != nil {
+			for i := range page.Items {
+				page.Items[i].RelayID = ""
+				page.Items[i].RelayRequest = false
+			}
+		}
 		return page, err
 	})
 }

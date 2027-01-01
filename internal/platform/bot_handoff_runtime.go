@@ -1,12 +1,13 @@
 package platform
 
 import (
+	"context"
 	"errors"
 
 	"agentworkspace/internal/domain"
 )
 
-func authorizeDelivery(r domain.Reader, delivery domain.DirectChat, turn domain.ID, a directAdmission) error {
+func (s *Service) authorizeDelivery(ctx context.Context, r domain.Reader, delivery domain.DirectChat, turn domain.ID, a *directAdmission) error {
 	h, err := r.DeliveryHandoff(turn)
 	if err != nil {
 		return err
@@ -19,7 +20,10 @@ func authorizeDelivery(r domain.Reader, delivery domain.DirectChat, turn domain.
 	if err != nil {
 		return err
 	}
-	_, grant, err := handoffGrant(r, source, h, a)
+	if a.relay != nil {
+		return s.authorizeRelay(ctx, r, source, h, a, *a.relay)
+	}
+	_, grant, err := handoffGrant(r, source, h, *a)
 	if err != nil {
 		return err
 	}
@@ -64,6 +68,13 @@ func returnHandoff(tx domain.Transaction, events *[]domain.Event, t domain.Direc
 	if source.BotID != h.SenderID || source.ProjectID != t.ProjectID || source.Handoff || h.DeliveryChatID != t.ChatID ||
 		prior != domain.HandoffSent && prior != domain.HandoffUnknown {
 		return domain.PreconditionFailed
+	}
+	plan, err := tx.RelayForHandoff(source.ID, h.ID)
+	if err == nil {
+		return failedRelay(tx, events, source, plan, h, t)
+	}
+	if !errors.Is(err, domain.NotFound) {
+		return err
 	}
 	if t.State == domain.RunUnknown {
 		h.State = domain.HandoffUnknown

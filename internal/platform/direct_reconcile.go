@@ -28,6 +28,13 @@ func recordDirectFailure(tx domain.Transaction, t *domain.DirectTurn) error {
 }
 
 func saveDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.DirectTurn) error {
+	if err := commitDirectOutcome(tx, events, t); err != nil {
+		return err
+	}
+	return returnHandoff(tx, events, t)
+}
+
+func commitDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.DirectTurn) error {
 	withdrawn, err := tx.WithdrawDirectQuestions(t.ID, "", t.UpdatedAt)
 	if err != nil {
 		return err
@@ -42,10 +49,7 @@ func saveDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.D
 		}
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-	if err := updateDirectOutcome(tx, t); err != nil {
-		return err
-	}
-	return returnHandoff(tx, events, t)
+	return updateDirectOutcome(tx, t)
 }
 
 func updateDirectOutcome(tx domain.Transaction, t domain.DirectTurn) error {

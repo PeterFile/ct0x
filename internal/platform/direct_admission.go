@@ -11,6 +11,7 @@ import (
 )
 
 type directAdmission struct {
+	relay *domain.BotRelay
 	directTarget
 	status          domain.ProviderStatus
 	route           domain.ExecutionRoute
@@ -21,6 +22,10 @@ type directAdmission struct {
 }
 
 func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain.DirectChat, turn domain.ID, files bool) (a directAdmission, err error) {
+	return s.directAdmissionFor(ctx, r, c, turn, files, false)
+}
+
+func (s *Service) directAdmissionFor(ctx context.Context, r domain.Reader, c domain.DirectChat, turn domain.ID, files, relayFile bool) (a directAdmission, err error) {
 	a.directTarget, err = s.directTarget(r, c.DirectChatInput)
 	if err != nil {
 		return a, err
@@ -60,6 +65,28 @@ func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain
 	if err != nil {
 		return a, err
 	}
+	if c.Handoff {
+		h, err := r.DeliveryHandoff(turn)
+		if err != nil {
+			return a, err
+		}
+		plan, err := r.RelayForHandoff(h.SourceChatID, h.ID)
+		if err == nil {
+			index := len(plan.Dispatches) - 1
+			if index < 0 || index >= len(plan.Tasks) || plan.Dispatches[index].ProgressID != h.ID {
+				return a, staleRelay
+			}
+			relayFile = plan.Tasks[index].Output != ""
+			a.relay = &plan
+		} else if !errors.Is(err, domain.NotFound) {
+			return a, err
+		}
+	}
+	if relayFile {
+		if files || c.Branch != nil || checkRelayFileDriver(a.node.Transport, status, route) != nil {
+			return a, domain.Problem{Code: domain.Invalid, Message: "文件接力需要为每位收件人选择支持独立工作目录的本机离线执行器"}
+		}
+	}
 	if route.AccountID != "" {
 		account, err := r.ProviderAccount(route.AccountID)
 		if err != nil {
@@ -86,7 +113,7 @@ func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain
 	}
 	a.status, a.route, a.boot = status, route, gatedLaunchBootPrefix+s.nodeLaunchBootID(a.node)
 	if c.Handoff {
-		err = authorizeDelivery(r, c, turn, a)
+		err = s.authorizeDelivery(ctx, r, c, turn, &a)
 		return a, err
 	}
 	if c.Branch != nil && c.Branch.Worktree != nil {

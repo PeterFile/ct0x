@@ -715,6 +715,10 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.DecideHandoff(q.ctx, q.id("chat"), q.id("handoff"), in, m)
 		})),
+		botRelayPreviewRoute(s),
+		botRelayDecisionRoute(s),
+		botRelayReceiptRoute(s),
+		botRelayFileRoute(s),
 		localAccountRoute(read(directChatsPath, pageFields, func(q request) (domain.Page[domain.DirectChat], error) {
 			return s.DirectChats(q.ctx, q.page)
 		})),

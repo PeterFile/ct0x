@@ -133,6 +133,7 @@ type DirectTurn struct {
 
 type DirectChatService interface {
 	BotHandoffService
+	BotRelayService
 	BrowserDevice(context.Context, BrowserControl) (BrowserState, error)
 	SendBrowserMessage(context.Context, ID, BrowserMessage, Mutation) (MessageResult, error)
 	DirectLookup(context.Context, ID, ID) (DirectLookup, error)
@@ -159,6 +160,7 @@ type DirectChatService interface {
 type DirectChatReader interface {
 	DirectBotParts(ID, []Message) error
 	BotHandoffReader
+	BotRelayReader
 	DirectLookupNames(ID) ([]BotRosterEntry, error)
 	DirectLookup(ID, ID) (DirectLookup, error)
 	DirectTeamPlan(ID, ID) (DirectTeamPlan, error)
@@ -188,6 +190,7 @@ type DirectChatReader interface {
 type DirectChatTransaction interface {
 	RecordDirectBotParts(Message, []DirectBotSpan) error
 	BotHandoffTransaction
+	BotRelayTransaction
 	InsertBrowserRead(BrowserRead) error
 	GrantBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
 	ConsumeBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error

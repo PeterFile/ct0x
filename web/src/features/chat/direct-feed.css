@@ -87,6 +87,16 @@
   color: var(--color-muted);
 }
 .discussion-feed[data-direct] .message[data-system] .chat-markdown { line-height: 20px; }
+.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) {
+  width: min(100%, 548px);
+  max-width: 100%;
+}
+.discussion-feed[data-direct] .message[data-system] > .message-body:has(> .bot-relay) > .chat-markdown {
+  padding-inline: var(--action-space);
+  min-height: 36px;
+  display: grid;
+  align-items: center;
+}
 
 .discussion-feed[data-direct] .message[data-outgoing] > .message-actions:not(:has([role=status], [role=alert], .reply-progress)) {
   grid-area: 2 / 2;

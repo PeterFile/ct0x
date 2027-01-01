@@ -394,6 +394,8 @@ type DirectBotSpan struct {
 }
 
 type Message struct {
+	RelayRequest    bool               `json:"relay_request,omitempty"`
+	RelayID         ID                 `json:"relay_id,omitempty"`
 	DirectBotParts  []DirectBotSpan    `json:"direct_bot_parts,omitempty"`
 	HasBotLookup    bool               `json:"has_bot_lookup,omitempty"`
 	HasTeamPlan     bool               `json:"has_team_plan,omitempty"`
