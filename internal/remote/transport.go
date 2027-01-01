@@ -54,9 +54,18 @@ func (e *endpoint) stop(except *peer) {
 	e.Close()
 }
 
+func (e *endpoint) connections(ids map[string]bool) {
+	for _, p := range e.peers {
+		if p.id != "" {
+			ids[p.id] = true
+		}
+	}
+}
+
 func (e *endpoint) revoke(id string) {
 	for _, p := range e.peers {
 		if p.id == id {
+			p.id = ""
 			p.close()
 		}
 	}

@@ -127,7 +127,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   return <div className="terminal-layout">
     {context.readOnly ? <p className="muted" role="status">{t("已归档，终端只读，无法启动、操作或输入。")}</p> :
       <Data data={catalog.data} error={catalog.error} label={t("终端程序")} retry={catalog.retry} loading={catalog.loading}>
-        {!catalog.data?.can_control ? <p className="muted" role="status">{t("当前仅可旁观。请在主机的远程访问设置中允许控制终端。")}</p> :
+        {!catalog.data?.can_control ? <p className="muted" role="status">{t("当前仅可旁观。请在主机的「设备与访问」中允许控制终端。")}</p> :
           !options.length ? <EmptyState compact announce={false} variant="no-results" title={t("暂无可用的终端程序。")} /> :
             (!pending || another) && <Form onSubmit={start}>
               {another && <Check name="review" label={t("我已核对终端运行记录，确认需要另启一个终端")} required />}

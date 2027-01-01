@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -96,6 +97,11 @@ func (n network) enroll(ctx context.Context, e *enrollment) (host, error) {
 		return host{}, invalidCode
 	}
 	req.Header.Set("Content-Type", "application/json")
+	kind := "computer"
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		kind = "mobile"
+	}
+	req.Header.Set("X-CT0X-Device-Type", kind)
 	roots := x509.NewCertPool()
 	roots.AddCert(e.root)
 	transport := &http.Transport{

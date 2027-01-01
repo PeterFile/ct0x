@@ -411,7 +411,7 @@ export const t = translator({
   "取消配对": "Cancel pairing",
   "正在切换主机…": "Switching host…",
   "连接主机": "Connect to a host",
-  "在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。": "On a host on the same LAN, open Remote access and select Add device. After pairing, the host can allow you to send and receive messages, manage tasks, review requests and view the terminal. Taking control of the terminal and running commands require separate permission from the host.",
+  "在同一局域网的主机上打开「设备与访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。": "On a host on the same LAN, open Devices and access and select Add device. After pairing, the host can allow you to send and receive messages, manage tasks, review requests and view the terminal. Taking control of the terminal and running commands require separate permission from the host.",
   "本机名称": "Device name",
   "例如，随身平板": "For example, my tablet",
   "扫码配对": "Scan to pair",

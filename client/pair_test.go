@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -122,6 +123,10 @@ func (r testRoot) code(server *httptest.Server, confirm <-chan bool, seen chan<-
 		if req.URL.Path != "/pair" || req.Method != "POST" || req.Host != shell.ServerName || req.TLS.ServerName != shell.ServerName || json.NewDecoder(req.Body).Decode(&body) != nil || body.Ticket != ticket || body.Name != "我的手机" {
 			r.t.Error("配对请求错误")
 			return
+		}
+		mobile := runtime.GOOS == "ios" || runtime.GOOS == "android"
+		if kind := req.Header.Get("X-CT0X-Device-Type"); mobile && kind != "mobile" || !mobile && kind != "computer" {
+			r.t.Error("配对类型与设备不符")
 		}
 		csr, err := x509.ParseCertificateRequest(body.CSR)
 		if err != nil || csr.CheckSignature() != nil || csr.Subject.CommonName != fingerprint([]byte(ticket)) || csr.PublicKeyAlgorithm != x509.Ed25519 {

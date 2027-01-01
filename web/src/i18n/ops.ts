@@ -654,7 +654,7 @@ export const t = translator({
   "启动终端": "Start terminal",
   "未取得启动许可，请检查主机设置和连接。": "Could not obtain permission to start. Check the host settings and connection.",
   "已归档，终端只读，无法启动、操作或输入。": "Archived. This terminal is read-only. You cannot start a terminal, control it, or enter text.",
-  "当前仅可旁观。请在主机的远程访问设置中允许控制终端。": "View only. Allow terminal control in Remote access on the host.",
+  "当前仅可旁观。请在主机的「设备与访问」中允许控制终端。": "View only. Allow terminal control in Devices and access on the host.",
   "暂无可用的终端程序。": "No terminal programs available.",
   "我已核对终端运行记录，确认需要另启一个终端": "I checked the terminal history and need to start another terminal",
   "另启新终端": "Start another terminal",

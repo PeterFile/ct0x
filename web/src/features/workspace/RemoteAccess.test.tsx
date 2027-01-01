@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { stubDialogMethods } from "../../test/dialog";
 import { RemoteAccess } from "./RemoteAccess";
+
+stubDialogMethods();
 
 const interfaces = [{ name: "en0", address: "192.168.0.8" }, { name: "en1", address: "10.0.0.5" }];
 const device = { name: "随身电脑", id: "b".repeat(64) };
@@ -10,11 +13,19 @@ const idle = { enabled: false, interfaces, interface: "", devices: [] };
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 const confirmed = () => new Response(null, { status: 204 });
-const privateOnly = { ...enabled, public: { enabled: false } };
+const privateOnly = { ...enabled, devices: [{ ...device, workspace: true }], public: { enabled: false } };
 const bootstrap = "tcp://203.0.113.10:11010";
 const stun = "198.51.100.3:3478,198.51.100.4:3478";
 const relay = "tcp://203.0.113.11:11010";
-const direct = { ...enabled, terminal_control: false, public: { enabled: true, bootstrap, stun, epoch: "first" } };
+const direct = { ...privateOnly, terminal_control: false, public: { enabled: true, bootstrap, stun, epoch: "first" } };
+
+const openInternet = async () => fireEvent.click(await screen.findByRole("button", { name: "管理在外访问" }));
+const openPair = async () => fireEvent.click(await screen.findByRole("button", { name: "继续配对" }));
+const foreground = () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+const manage = (name: string) => {
+  click("管理 随身电脑");
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -23,7 +34,7 @@ afterEach(() => {
 });
 
 it("自动直连只提交单独确认，显示同步地址且不开放中继，关闭后保留配对和终端权限", async () => {
-  const local = { ...privateOnly, devices: [device], terminal_control: false };
+  const local = { ...privateOnly, terminal_control: false };
   const address = "[2001:db8::1]:48000";
   const opened = { ...local, public: { enabled: true, direct: address, epoch: "auto" } };
   const send = vi.fn().mockResolvedValueOnce(Response.json(local))
@@ -31,10 +42,11 @@ it("自动直连只提交单独确认，显示同步地址且不开放中继，�
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(local));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "设置公网直连" }));
   expect(screen.getByText(/公网 IPv6/)).toHaveTextContent("允许入站连接");
-  click("使用自动直连");
   expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("dialog")).toHaveTextContent("网络接口 · en1");
   expect(screen.getByText(/仅允许已配对设备/)).toHaveTextContent("同步直连地址");
   expect(button("开启自动直连")).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: /开放公网直连端口/ }));
@@ -47,8 +59,8 @@ it("自动直连只提交单独确认，显示同步地址且不开放中继，�
   click("关闭公网直连");
   await screen.findByRole("button", { name: "设置公网直连" });
   expect(screen.queryByText(address)).toBeNull();
-  expect(button("移除 随身电脑")).toBeEnabled();
-  expect(screen.getByRole("switch", { name: "局域网访问" })).toBeChecked();
+  expect(button("管理 随身电脑")).toBeEnabled();
+  expect(screen.getByText("可通过局域网访问")).toBeVisible();
   expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "enable_auto", interface: "en1", acknowledge: true }, { action: "disable_public" },
@@ -57,11 +69,13 @@ it("自动直连只提交单独确认，显示同步地址且不开放中继，�
 
 it("自动直连和引导节点不共用确认，失败后不重发且允许退回手动配置", async () => {
   const send = vi.fn().mockResolvedValueOnce(Response.json(privateOnly))
-    .mockResolvedValueOnce(Response.json({ error: { message: "所选接口没有公网地址" } }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "所选接口没有可用的公网 IPv6 或 IPv4 地址，请检查网络或改用引导节点" } }, { status: 409 }))
     .mockResolvedValueOnce(Response.json(privateOnly));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "设置公网直连" }));
+  click("改用引导节点");
   fireEvent.change(screen.getByLabelText("引导节点"), { target: { value: bootstrap } });
   fireEvent.click(screen.getByRole("checkbox", { name: /同意共享/ }));
   click("使用自动直连");
@@ -73,9 +87,10 @@ it("自动直连和引导节点不共用确认，失败后不重发且允许退�
   click("使用自动直连");
   fireEvent.click(screen.getByRole("checkbox"));
   click("开启自动直连");
-  expect(await screen.findByText("所选接口没有公网地址")).toBeVisible();
+  expect(await screen.findByText(/此网络暂不支持自动直连/)).toBeVisible();
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(button("开启自动直连")).toBeDisabled();
+  await waitFor(() => expect(button("改用引导节点")).toBeEnabled());
   click("改用引导节点");
   expect(screen.getByLabelText("引导节点")).toHaveValue(bootstrap);
   expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
@@ -89,12 +104,13 @@ it("自动直连等待恢复时不展示旧地址，刷新后只显示新地址"
     .mockResolvedValueOnce(Response.json({ ...enabled, public: active }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   const panel = await screen.findByRole("region", { name: "公网直连" });
   expect(panel).toHaveTextContent("等待恢复");
   expect(panel).not.toHaveTextContent(waiting.direct);
   expect(button("关闭公网直连")).toBeEnabled();
   expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
-  click("刷新");
+  await foreground();
   expect(await screen.findByText(active.direct)).toBeVisible();
   await waitFor(() => expect(panel).not.toHaveTextContent("等待恢复"));
   expect(send.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
@@ -110,11 +126,16 @@ it("公网直连要先开启局域网，填写节点并单独确认网络信息�
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...privateOnly, ...invitation }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
-  expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeDisabled();
-  click("刷新");
-  fireEvent.click(await screen.findByRole("button", { name: "添加设备" }));
+  await screen.findByText("远程访问已关闭");
+  expect(screen.queryByRole("button", { name: "管理在外访问" })).toBeNull();
+  await foreground();
+  click("添加设备");
+  click("生成一次性二维码");
   await screen.findByAltText("设备配对二维码");
+  click("关闭");
+  await openInternet();
   click("设置公网直连");
+  click("改用引导节点");
   const node = screen.getByLabelText("引导节点");
   const discovery = screen.getByLabelText("自管 STUN（可选）");
   const consent = screen.getByRole("checkbox", { name: /同意共享/ });
@@ -137,6 +158,8 @@ it("公网直连要先开启局域网，填写节点并单独确认网络信息�
   expect(screen.getByText(stun)).toBeVisible();
   click("关闭公网直连");
   await screen.findByRole("button", { name: "设置公网直连" });
+  click("关闭");
+  await openPair();
   expect(screen.getByAltText("设备配对二维码")).toBeVisible();
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "invite" }, { action: "enable_public", bootstrap, stun, acknowledge: true }, { action: "disable_public" },
@@ -150,7 +173,9 @@ it("不向主机提交带凭证的节点或多余的 STUN 地址，失败后不�
     .mockResolvedValueOnce(Response.json(privateOnly));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "设置公网直连" }));
+  click("改用引导节点");
   const node = screen.getByLabelText("引导节点");
   const discovery = screen.getByLabelText("自管 STUN（可选）");
   const consent = screen.getByRole("checkbox");
@@ -164,7 +189,7 @@ it("不向主机提交带凭证的节点或多余的 STUN 地址，失败后不�
   fireEvent.change(discovery, { target: { value: "" } });
   fireEvent.click(consent);
   click("开启公网直连");
-  await screen.findByText("引导节点必须使用公网地址");
+  await screen.findByText(/无法完成操作/);
   expect(consent).not.toBeChecked();
   expect(node).toHaveValue(bootstrap);
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
@@ -179,6 +204,7 @@ it("单独授权自管中继只提交指定节点，撤销时关闭公网，保�
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...privateOnly, terminal_control: false }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
   const node = screen.getByLabelText("自管中继地址");
   const consent = screen.getByRole("checkbox", { name: /我确认该节点由我管理/ });
@@ -211,7 +237,7 @@ it("单独授权自管中继只提交指定节点，撤销时关闭公网，保�
   click("撤销中继并关闭公网");
   expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeEnabled();
   expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
-  expect(screen.getByRole("switch", { name: "局域网访问" })).toBeChecked();
+  expect(screen.getByText("可通过局域网访问")).toBeVisible();
   expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "allow_relay", relay, epoch: "first", acknowledge: true },
@@ -226,16 +252,17 @@ it("缺少配置版本时不提供中继授权，刷新失败时禁止提交，�
     .mockResolvedValueOnce(Response.json({ ...direct, public: { ...direct.public, epoch: "replacement" } }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   await screen.findByText(bootstrap);
   expect(screen.queryByRole("button", { name: "设置自管中继" })).toBeNull();
-  click("刷新");
+  await foreground();
   fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
   fireEvent.change(screen.getByLabelText("自管中继地址"), { target: { value: relay } });
   fireEvent.click(screen.getByRole("checkbox"));
   expect(button("允许自管中继")).toBeEnabled();
-  click("刷新");
+  await foreground();
   await waitFor(() => expect(button("允许自管中继")).toBeDisabled());
-  click("刷新");
+  await foreground();
   fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
   expect(screen.getByLabelText("自管中继地址")).toHaveValue("");
   expect(screen.getByRole("checkbox")).not.toBeChecked();
@@ -248,6 +275,7 @@ it("拒绝夹带凭证或多节点的中继地址，授权结果未知时只读�
     .mockResolvedValueOnce(Response.json(direct));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
   const node = screen.getByLabelText("自管中继地址");
   const consent = screen.getByRole("checkbox");
@@ -272,7 +300,8 @@ it("局域网中断时显示公网故障并允许单独关闭公网", async () =
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(privateOnly));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
-  await waitFor(() => expect(screen.getByText(/公网节点不可用/)).toBeVisible());
+  await openInternet();
+  expect(screen.getByRole("region", { name: "公网直连" })).toHaveTextContent("请检查主机的网络和访问设置");
   expect(button("添加设备")).toBeDisabled();
   click("关闭公网直连");
   await screen.findByRole("button", { name: "设置公网直连" });
@@ -285,6 +314,7 @@ it("中继暂停时提示重启恢复和费用，无需开启局域网即可撤�
     .mockResolvedValueOnce(Response.json({ ...idle, public: { enabled: false } }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   const panel = await screen.findByRole("region", { name: "自管中继" });
   expect(panel).toHaveTextContent("已暂停");
   expect(panel).toHaveTextContent("下次启动时会自动尝试恢复自管中继");
@@ -306,12 +336,13 @@ it("主机恢复失败且局域网未运行时仍可单独取消公网自动开�
     .mockResolvedValueOnce(Response.json({ ...paused, public: { enabled: false } }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   const panel = await screen.findByRole("region", { name: "公网直连" });
   expect(panel).toHaveTextContent("已暂停");
   expect(panel).not.toHaveTextContent(/已关闭|已开启/);
   expect(panel).toHaveTextContent("下次启动时会自动尝试开启");
   expect(screen.queryByRole("button", { name: "设置公网直连" })).toBeNull();
-  expect(button("移除 随身电脑")).toBeEnabled();
+  expect(button("管理 随身电脑")).toBeEnabled();
   click("取消公网自动开启");
   expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeDisabled();
   expect(screen.getByRole("region", { name: "公网直连" })).toHaveTextContent("已关闭");
@@ -325,20 +356,21 @@ it("关闭公网后未能清除自动开启记录，保留重试入口和局域�
   const paired = { ...enabled, devices: [device] };
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...paired, public: { enabled: true, bootstrap } }))
     .mockResolvedValueOnce(Response.json({ error: { message: "无法保存设置，请再次关闭公网。" } }, { status: 500 }))
-    .mockResolvedValueOnce(Response.json({ ...paired, public: { enabled: false, restart_pending: true, error: "仍有自动开启记录" } }))
+    .mockResolvedValueOnce(Response.json({ ...paired, public: { enabled: false, restart_pending: true, error: "公网访问已暂停，关闭设置未保存，重启前请再次关闭" } }))
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...paired, public: { enabled: false } }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openInternet();
   fireEvent.click(await screen.findByRole("button", { name: "关闭公网直连" }));
   expect(await screen.findByRole("button", { name: "取消公网自动开启" })).toBeEnabled();
   expect(screen.getByRole("region", { name: "公网直连" })).toHaveTextContent("已暂停");
-  expect(screen.getByText("仍有自动开启记录")).toBeInTheDocument();
+  expect(screen.getByText(/未能保存关闭设置/)).toBeInTheDocument();
   expect(button("添加设备")).toBeEnabled();
-  expect(button("移除 随身电脑")).toBeEnabled();
+  expect(button("管理 随身电脑")).toBeEnabled();
   click("取消公网自动开启");
   expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeEnabled();
   expect(screen.getByRole("region", { name: "公网直连" })).toHaveTextContent("已关闭");
-  expect(button("移除 随身电脑")).toBeEnabled();
+  expect(button("管理 随身电脑")).toBeEnabled();
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "disable_public" }, { action: "disable_public" },
   ]);
@@ -352,11 +384,15 @@ it("先选择网络，再开启、生成和取消一次性邀请，不把管理�
     .mockResolvedValueOnce(Response.json(enabled));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
-  const toggle = await screen.findByRole("switch", { name: "局域网访问" });
-  expect(toggle).toBeDisabled();
+  await screen.findByText("远程访问已关闭");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("region", { name: "访问权限" })).toBeNull();
+  expect(screen.queryByText(/192.168/)).toBeNull();
+  click("添加设备");
+  expect(button("开启局域网访问")).toBeDisabled();
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "en1" } });
-  fireEvent.click(toggle);
-  fireEvent.click(await screen.findByRole("button", { name: "添加设备" }));
+  click("开启局域网访问");
+  fireEvent.click(await screen.findByRole("button", { name: "生成一次性二维码" }));
   expect(await screen.findByAltText("设备配对二维码")).toHaveAttribute("src", issued.qr);
   expect(screen.getByRole("link", { name: "保存二维码图片" })).toHaveAttribute("download", "ct0x-pair.png");
   click("取消邀请");
@@ -378,17 +414,18 @@ it("同名申请替换旧邀请时撤销勾选，确认只绑定当前指纹与�
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...enabled, devices: [next] }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openPair();
   await screen.findByText(device.id);
   expect(button("允许只读访问")).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
   expect(button("允许只读访问")).toBeEnabled();
-  click("刷新");
+  await foreground();
   await screen.findByText(next.id);
   expect(screen.getByRole("checkbox")).not.toBeChecked();
   expect(button("允许只读访问")).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
   click("允许只读访问");
-  await screen.findByRole("button", { name: "移除 随身电脑" });
+  await screen.findByRole("button", { name: "管理 随身电脑" });
   expect(JSON.parse(send.mock.calls[2][1].body)).toEqual({ action: "approve", id: next.id, invitation_id: "next" });
 });
 
@@ -399,12 +436,17 @@ it("只有核对指纹后才能授予工作区操作权限，并区分旧只读�
     ] }));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
-  expect(await screen.findByRole("button", { name: "允许操作工作区" })).toBeDisabled();
+  await openPair();
+  expect(button("仅查看")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "允许操作工作区" })).toBeNull();
+  click("允许操作");
+  expect(button("允许操作工作区")).toBeDisabled();
   expect(screen.getByText(/批准单次命令/)).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox"));
   click("允许操作工作区");
-  expect(await screen.findByText("可操作工作区")).toBeVisible();
-  expect(screen.getByText("只读")).toBeVisible();
+  expect(await screen.findByText("旧设备")).toBeVisible();
+  expect(screen.getByText("允许操作")).toBeVisible();
+  expect(screen.getByText("仅查看")).toBeVisible();
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "approve_workspace", id: device.id, invitation_id: "first" });
 });
 
@@ -418,10 +460,14 @@ it("允许远控需主机单独开启，随时可关闭且保留配对", async (
   const toggle = await screen.findByRole("switch", { name: "允许远程控制终端" });
   expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog")).toHaveTextContent(device.name);
+  click("允许控制");
   await waitFor(() => expect(toggle).toBeChecked());
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).not.toBeChecked());
-  expect(screen.getByText(device.id)).toBeVisible();
+  expect(button("管理 随身电脑")).toBeEnabled();
+  expect(screen.queryByText(device.id)).toBeNull();
   expect(send.mock.calls.filter(([, init]) => init.method === "POST").map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "allow_terminal" }, { action: "deny_terminal" },
   ]);
@@ -434,17 +480,20 @@ it("拒绝申请后关闭网络仍能查看设备，只有二次确认后才移�
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(idle));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openPair();
   fireEvent.click(await screen.findByRole("button", { name: "拒绝" }));
   await screen.findByText("已配对设备");
   await screen.findByRole("button", { name: "添加设备" });
-  fireEvent.click(screen.getByRole("switch", { name: "局域网访问" }));
-  await screen.findByRole("combobox");
-  click("移除 随身电脑");
+  click("关闭远程访问");
+  expect(screen.getByRole("dialog")).toHaveTextContent("保留已配对的设备");
+  click("确认关闭");
+  await screen.findByText("远程访问已关闭");
+  manage("移除设备");
   click("取消");
   expect(send).toHaveBeenCalledTimes(5);
-  click("移除 随身电脑");
+  manage("移除设备");
   click("确认移除");
-  await screen.findByText("暂无已配对设备");
+  await waitFor(() => expect(screen.queryByText(device.name)).toBeNull());
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "reject", id: device.id, invitation_id: "first" }, { action: "disable" }, { action: "remove", id: device.id },
   ]);
@@ -458,11 +507,12 @@ it("到期立即清除二维码，在主机确认邀请失效后才能重扫", a
     .mockResolvedValueOnce(Response.json({ ...enabled, ...short })).mockResolvedValueOnce(Response.json(enabled));
   vi.stubGlobal("fetch", send);
   await act(async () => { render(<RemoteAccess />); });
-  await act(async () => { click("添加设备"); });
+  click("添加设备");
+  await act(async () => { click("生成一次性二维码"); });
   expect(screen.getByAltText("设备配对二维码")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(510); });
   expect(screen.queryByAltText("设备配对二维码")).toBeNull();
-  expect(button("添加设备")).toBeEnabled();
+  expect(button("生成一次性二维码")).toBeEnabled();
   expect(screen.getByText(/邀请已过期/)).toBeVisible();
 });
 
@@ -472,10 +522,11 @@ it("刷新失败不能批准过期视图，恢复后允许拒绝并保留未确�
     .mockResolvedValueOnce(Response.json(state)).mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(Response.json(enabled));
   vi.stubGlobal("fetch", send);
   render(<RemoteAccess />);
+  await openPair();
   fireEvent.click(await screen.findByRole("checkbox"));
-  click("刷新");
+  await foreground();
   await waitFor(() => expect(button("允许只读访问")).toBeDisabled());
-  click("刷新");
+  await foreground();
   await waitFor(() => expect(button("拒绝")).toBeEnabled());
   click("拒绝");
   await screen.findByText(/操作结果未知/);
@@ -489,8 +540,10 @@ it("等待网络恢复时禁止发起配对，但主机可以关闭远程访问"
   render(<RemoteAccess />);
   await screen.findByText("等待恢复");
   expect(button("添加设备")).toBeDisabled();
-  fireEvent.click(screen.getByRole("switch", { name: "局域网访问" }));
-  await screen.findByRole("combobox");
+  click("关闭远程访问");
+  expect(screen.getByRole("dialog")).toHaveTextContent("保留已配对的设备");
+  click("确认关闭");
+  await screen.findByText("远程访问已关闭");
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "disable" });
 });
 
@@ -498,17 +551,99 @@ it("团队主机在批准配对前明确整个工作区的共享范围，仍需�
   const send = vi.fn(async () => Response.json({ ...enabled, ...invitation, pending: device }));
   vi.stubGlobal("fetch", send);
   const view = render(<RemoteAccess teamWorkspace={null} />);
+  await openPair();
   await screen.findByText(device.id);
   expect(screen.getByText(/尚未确认工作区的共享范围/)).toBeVisible();
   expect(screen.getByRole("checkbox")).toBeDisabled();
   expect(button("拒绝")).toBeEnabled();
-  expect(button("允许操作工作区")).toBeDisabled();
+  expect(button("允许操作")).toBeDisabled();
   view.rerender(<RemoteAccess teamWorkspace />);
   expect(screen.getByText("这是团队专用主机")).toBeVisible();
   expect(screen.getByText(/共享整个工作区/)).toHaveTextContent("全部 Bot、频道和私聊记录");
   expect(button("允许只读访问")).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
   expect(button("允许只读访问")).toBeEnabled();
+  click("允许操作");
   expect(button("允许操作工作区")).toBeEnabled();
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("断开在线设备保留配对，确认撤销后再重新选择权限，不自动发起邀请", async () => {
+  const online = { ...device, connected: true, kind: "mobile", workspace: true };
+  const offline = { ...online, connected: false, last_seen: "2026-10-19T01:12:00Z" };
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, devices: [online] }))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...enabled, devices: [offline] }))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(enabled));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  expect(await screen.findByText(/移动设备.*已连接/)).toBeVisible();
+  manage("断开连接");
+  expect(screen.getByRole("dialog")).toHaveTextContent("设备可能自动重连");
+  expect(send).toHaveBeenCalledTimes(1);
+  click("断开连接");
+  await screen.findByText(/最近连接/);
+  expect(screen.getByText("允许操作")).toBeVisible();
+  manage("重新配对并修改权限");
+  expect(screen.getByRole("dialog")).toHaveTextContent("取消配对也不会恢复旧授权");
+  expect(send).toHaveBeenCalledTimes(3);
+  click("撤销并重新配对");
+  await waitFor(() => expect(button("生成一次性二维码")).toBeEnabled());
+  expect(screen.queryByText(device.name)).toBeNull();
+  expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "disconnect", id: device.id }, { action: "remove", id: device.id },
+  ]);
+});
+
+it("旧登记无设备类型时保留操作入口，拒绝访问后隐藏上次设备和邀请", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...direct, devices: [device], ...invitation, pending: device }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "internal path" } }, { status: 403 }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  await screen.findByText(device.name);
+  for (const text of [device.id, bootstrap, stun, invitation.invitation_id, interfaces[1].address]) {
+    expect(document.body).not.toHaveTextContent(text);
+  }
+  await openPair();
+  expect(screen.getByText(device.id)).toBeVisible();
+  await foreground();
+  expect(await screen.findByText("请在主机上管理远程访问。")).toBeVisible();
+  expect(document.body).not.toHaveTextContent(device.name);
+  expect(document.body).not.toHaveTextContent("internal path");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("终端权限变化使待批准申请回到仅查看，需重新核对新增影响", async () => {
+  const pending = { ...enabled, ...invitation, pending: device };
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...pending, terminal_control: false }))
+    .mockResolvedValueOnce(Response.json({ ...pending, terminal_control: true }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  await openPair();
+  click("允许操作");
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(button("允许操作工作区")).toBeEnabled();
+  await foreground();
+  expect(button("仅查看")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  click("允许操作");
+  expect(screen.getByText(/远程终端已开启/)).toBeVisible();
+  expect(button("允许操作工作区")).toBeDisabled();
+  expect(send.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+});
+
+it("授权回执丢失时只读取当前申请，重新核对前不能提交，错误不暴露连接信息", async () => {
+  const state = { ...enabled, ...invitation, pending: device };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(state))
+    .mockRejectedValueOnce(new Error("internal path")).mockResolvedValueOnce(Response.json(state));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  await openPair();
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("允许只读访问");
+  await screen.findByText(/操作结果未知/);
+  await waitFor(() => expect(button("拒绝")).toBeEnabled());
+  expect(button("允许只读访问")).toBeDisabled();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(document.body).not.toHaveTextContent("internal path");
+  expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
 });
