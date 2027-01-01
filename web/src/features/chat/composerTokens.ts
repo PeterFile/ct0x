@@ -18,6 +18,8 @@ export interface ComposerToken {
   entityId: string;
 }
 
+export type ComposerTokenInput = Pick<ComposerToken, "kind" | "text" | "entityId">;
+
 export type ComposerSegment =
   | { kind: "text"; start: number; end: number; text: string }
   | { kind: "token"; token: ComposerToken };
@@ -200,13 +202,39 @@ export function replaceTextRange(
   return { value: next, caret: start + replacement.length };
 }
 
+export function insertComposerTokens(
+  value: string,
+  tokens: readonly ComposerToken[],
+  range: Pick<ComposerTrigger, "start" | "end"> | number,
+  items: ComposerTokenInput[],
+) {
+  const start = typeof range === "number"
+    ? tokens.find(token => token.start < range && token.end > range)?.end ?? range
+    : range.start;
+  let end = typeof range === "number" ? start : range.end;
+  let replacement = items.length && start > 0 && !/[\s\p{P}]/u.test(value[start - 1]) ? " " : "";
+  const added = items.map(item => {
+    const offset = start + replacement.length;
+    replacement += item.text + " ";
+    return { ...item, id: crypto.randomUUID(), start: offset, end: offset + item.text.length };
+  });
+  if (items.length && value[end] === " ") end++;
+  const edit = replaceTextRange(value, start, end, replacement);
+  const delta = edit.caret - end;
+  const before = tokens.filter(token => token.end <= start);
+  const after = tokens.filter(token => token.start >= end)
+    .map(token => ({ ...token, start: token.start + delta, end: token.end + delta }));
+  return { ...edit, tokens: [...before, ...added, ...after], added };
+}
+
 export function removeTokenRange(
   value: string,
   tokens: readonly ComposerToken[],
   target: ComposerToken,
 ): { value: string; caret: number; tokens: ComposerToken[] } {
-  const delta = target.end - target.start;
-  const nextValue = value.slice(0, target.start) + value.slice(target.end);
+  const end = value[target.end] === " " ? target.end + 1 : target.end;
+  const delta = end - target.start;
+  const nextValue = value.slice(0, target.start) + value.slice(end);
   const shifted = tokens
     .filter(token => token.id !== target.id)
     .map(token => token.start >= target.end

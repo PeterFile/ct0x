@@ -125,7 +125,7 @@ async page => {
   };
   await message.fill("@");
   await button("研究员 研究员").click();
-  await send(" 请查找相关论文", ["研究员"]);
+  await send("请查找相关论文", ["研究员"]);
   const quote = replies.first();
   await checkMenu(quote, "group-reply-time");
   await quote.hover();
@@ -135,13 +135,15 @@ async page => {
   if (!followup.reply_to_message_id || first.some(row => row.sender_id !== ids["研究员"])) throw Error("回复未回到被引用的 Bot");
   await message.fill("@");
   await button("编码助手 编码助手").click();
-  await page.keyboard.insertText(" @");
+  await page.keyboard.insertText("@");
   await button("文件检索员 文件检索员").click();
-  await send(" 请一起核对资料", ["编码助手", "文件检索员"]);
+  await send("请一起核对资料", ["编码助手", "文件检索员"]);
   await message.fill("@everyone");
   await page.getByRole("button", { name: /@everyone/ }).click();
-  const recipients = by("group", "指定成员");
-  if (await recipients.getByRole("button").count() !== 3) throw Error("群发未列出全体成员");
+  const mentions = await message.inputValue();
+  if (await by("group", "指定成员").count() || team.some(m => !mentions.includes("@" + m.name + " "))) {
+    throw Error("群发未在正文列出全体成员");
+  }
   await send("请各自确认", team.map(m => m.name));
   await message.fill("");
   await send("谁能复核计划？", []);
@@ -356,10 +358,10 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await message.fill("@ever");
   await page.getByRole("button", { name: /^everyone/ }).click();
-  if (await message.inputValue() !== "#everyone" || await page.getByText("将发送给群内全部 Bot").count()) {
+  if (await message.inputValue() !== "#everyone " || await page.getByText("将发送给群内全部 Bot").count()) {
     throw Error("引用 everyone 任务时错误提示群发");
   }
-  await page.keyboard.insertText(" 请看进度");
+  await page.keyboard.insertText("请看进度");
   const reference = await request(button("发送"), "/messages");
   if (reference.message.recipient_member_ids?.length || reference.message.references?.[0]?.task_id !== task.id) {
     throw Error("选择任务变成了群发或丢失原任务");

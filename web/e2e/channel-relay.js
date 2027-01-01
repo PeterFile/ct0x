@@ -272,7 +272,7 @@ async page => {
   }
   const more = page.getByRole("menu", { name: /^codex.*的更多操作$/ });
   await menu.getByRole("menuitem", { name: "设为「日常」的收件人" }).click();
-  await button("移除收件人 codex").waitFor();
+  if (await input.inputValue() !== "@codex " || await button("移除收件人 codex").count()) throw new Error("成员菜单未在正文提及 codex");
   await sender.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await more.getByRole("menuitem", { name: "成员工作记录" }).click();

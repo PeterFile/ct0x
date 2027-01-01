@@ -63,6 +63,8 @@ async page => {
   if (await recipients.getByRole("button", { pressed: true }).count() !== 4) throw Error("全员选择与当前群人数不符");
   await button(recipients, "完成选择").click();
   await recipients.waitFor({ state: "hidden" });
+  const mentions = await page.getByRole("textbox", { name: "消息内容" }).inputValue();
+  if (["编辑", "研究员", "校对员"].some(name => !mentions.includes("@" + name + " "))) throw Error("群内全员未在正文提及");
   await capture("team-everyone-mobile", button(page, "选择收件人"));
   await send("全员核对", 6);
   for (const i of [4, 5]) await page.getByText("团队回复 " + i, { exact: true }).waitFor();
@@ -77,7 +79,7 @@ async page => {
   await recipients.waitFor({ state: "hidden" });
   await page.getByLabel("选择附件", { exact: true }).setInputFiles({ name: "选题草稿.txt", mimeType: "text/plain", buffer: Buffer.from("仅原团队") });
   const file = button(page, "移除附件 选题草稿.txt");
-  const recipient = button(page, "移除收件人 编辑");
+  const recipient = page.locator(".message-composer .composer-token").filter({ hasText: "@编辑" });
   await file.waitFor();
   await recipient.waitFor();
   await button(page, "返回会话列表").click();
@@ -119,12 +121,15 @@ async page => {
   await switchHost("协作主机");
   if (!(await checked).ok()) throw Error("回到原主机后没有确认原操作");
   await page.getByText(/笔写入待确认/).waitFor({ state: "hidden" });
-  if (await button(page, /待确认群.*团队群聊/).count() !== 1) throw Error("结果未知时重复建群或漏建");
+  const confirmed = button(page, /待确认群.*团队群聊/);
+  await confirmed.waitFor();
+  if (await confirmed.count() !== 1) throw Error("结果未知时重复建群或漏建");
   await button(page, /团队选题.*团队群聊/).click();
   await file.waitFor();
   await recipient.waitFor();
   await capture("team-return-mobile", file);
   const composer = page.getByRole("textbox", { name: "消息内容" });
+  await composer.fill("");
   await page.route("**/api/v1/projects/*/channels/*/messages", async route => {
     const response = await route.fetch();
     if (response.status() !== 201) throw Error("未接收仅附件的团队消息");
@@ -135,6 +140,6 @@ async page => {
   await page.getByText("团队回复 7", { exact: true }).waitFor();
   await file.waitFor({ state: "hidden" });
   if (await composer.inputValue() !== "下一条保留") throw Error("附件确认覆盖了下一条文字");
-  await recipient.waitFor();
+  await button(page, "移除收件人 编辑").waitFor();
   return "team-group-e2e passed";
 }

@@ -69,10 +69,12 @@ import {
   extractChannelScope,
   findAtomicTokenAtCaret,
   findTokenReopenTrigger,
+  insertComposerTokens,
   reconcileTokens,
   removeTokenRange,
   replaceTextRange,
   type ComposerToken,
+  type ComposerTokenInput,
   type ComposerTrigger,
 } from "./composerTokens";
 import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
@@ -352,10 +354,9 @@ export function Chat({
   const reviewingMemory = memory && memory.chat_id === direct?.id && "original" in memory;
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
-  const [tokens, setTokens] = useState<ComposerToken[]>([]);
+  const tokens = useMemo(() => draft.tokens ?? [], [draft.tokens]);
   const [completion, setCompletion] = useState<ComposerCompletionAnimation | null>(null);
   const [popoverAnchorLeft, setPopoverAnchorLeft] = useState(0);
-  const tokenCounterRef = useRef(0);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh, subareaId, jump?.source && (direct?.project_id ?? jump.source.project_id ?? ""), resetRevision);
@@ -671,10 +672,7 @@ export function Chat({
   const plainMention = !direct && !atPicker && !taskAddress && !draft.recipients.length && (groupAddress || hasMention(plainMentionText));
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
-  const visibleRecipients = useMemo(
-    () => draft.recipients.filter(id => invalid.includes(id) || checkingRecipients || checkFailed || !inlineMemberIds.has(id)),
-    [checkFailed, checkingRecipients, draft.recipients, inlineMemberIds, invalid],
-  );
+  const visibleRecipients = draft.recipients.filter(id => invalid.includes(id) || !inlineMemberIds.has(id));
   const pickerBlocked = Boolean(slashPicker || atPicker?.trigger || hashPicker);
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || pickerBlocked;
   const label = (message: Quote) => {
@@ -701,7 +699,6 @@ export function Chat({
 
   useEffect(() => {
     setPicker(null);
-    setTokens([]);
     setCompletion(null);
     setReferenceOpen(undefined);
   }, [path, subareaId]);
@@ -725,13 +722,12 @@ export function Chat({
     };
   }, [draftKey, path, subareaId]);
   useEffect(() => {
-    if (!readOnly && mention && mention.ticket !== handledMention.current) {
-      handledMention.current = mention.ticket;
-      setPicker(null);
-      if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id] });
-      textarea.current?.focus();
-    }
-  }, [mention, readOnly, draft, storeDraft]);
+    if (!mention || readOnly || mention.ticket === handledMention.current) return;
+    const member = memberById.get(mention.id);
+    if (!member) return;
+    handledMention.current = mention.ticket;
+    mentionFromMessage(member);
+  }, [mention, readOnly, memberById]);
 
   useEffect(() => {
     if (readOnly || !taskReference || taskReference.ticket === handledTaskReference.current) return;
@@ -817,31 +813,13 @@ export function Chat({
     else openHashPicker(trigger);
   }
 
-  function commitInlineToken(
-    kind: ComposerToken["kind"],
-    entityId: string,
-    replacement: string,
-    trigger: ComposerTrigger,
-    reopenTokenId?: string,
-  ): { content: string; token: ComposerToken } {
+  function commitInlineTokens(items: ComposerTokenInput[], trigger?: ComposerTrigger) {
     const input = textarea.current;
-    const prevContent = input?.value ?? draft.content;
-    const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, replacement);
-    applyComposerEdit(input, replaced);
-    const tokenId = reopenTokenId ?? `tok-${++tokenCounterRef.current}`;
-    const token: ComposerToken = {
-      id: tokenId,
-      kind,
-      start: trigger.start,
-      end: trigger.start + replacement.length,
-      text: replacement,
-      entityId,
-    };
-    const baseTokens = reopenTokenId ? tokens.filter(item => item.id !== reopenTokenId) : tokens;
-    const shifted = reconcileTokens(prevContent, replaced.value, baseTokens);
-    setTokens([...shifted, token]);
-    setCompletion({ tokenId, prefixLength: trigger.end - trigger.start, startedAt: performance.now() });
-    return { content: replaced.value, token };
+    const edit = insertComposerTokens(draft.content, tokens, trigger ?? input?.selectionStart ?? draft.content.length, items);
+    applyComposerEdit(input, edit);
+    const prefixLength = trigger ? trigger.end - trigger.start : 0;
+    setCompletion(edit.added.length === 1 ? { tokenId: edit.added[0].id, prefixLength, startedAt: performance.now() } : null);
+    return { content: edit.value, tokens: edit.tokens };
   }
 
   function unbindReplacedToken(
@@ -877,37 +855,44 @@ export function Chat({
 
   function chooseSkill(skill: SkillSnapshot, trigger: ComposerTrigger, reopenTokenId?: string) {
     if (composing.current !== null) return;
-    const { content } = commitInlineToken("skill", skill.id, "/" + skill.name, trigger, reopenTokenId);
+    const edit = commitInlineTokens([{ kind: "skill", entityId: skill.id, text: "/" + skill.name }], trigger);
     const unbound = unbindReplacedToken(draft, reopenTokenId, "skill", skill.id);
-    storeDraft({ ...draft, ...unbound, content, ordinary: content ? draft.ordinary : undefined });
-    setPicker(null);
-    textarea.current?.focus();
+    storeDraft({ ...draft, ...unbound, ...edit });
+    closePicker();
+  }
+
+  function memberToken(member: Member): ComposerTokenInput {
+    return { kind: "member", entityId: member.id, text: "@" + (member.name || t("成员")) };
   }
 
   function chooseMember(member: Member, trigger?: ComposerTrigger, reopenTokenId?: string) {
     if (composing.current !== null) return;
-    let content = draft.content;
-    if (trigger) {
-      content = commitInlineToken("member", member.id, "@" + (member.name || "成员"), trigger, reopenTokenId).content;
+    const item = memberToken(member);
+    if (!trigger && atPicker) {
+      const { text } = item;
+      const start = draft.content.indexOf(text);
+      const end = start + text.length;
+      if (start >= 0 && (!start || /[\s\p{P}]/u.test(draft.content[start - 1])) &&
+          (end === draft.content.length || /\s/.test(draft.content[end])) &&
+          !tokens.some(token => token.start < end && token.end > start)) {
+        trigger = { kind: "at", start, end, query: text.slice(1) };
+      }
     }
+    const edit = commitInlineTokens([item], trigger);
     const unbound = unbindReplacedToken(draft, reopenTokenId, "member", member.id);
     const recipients = unbound.recipients.includes(member.id) ? unbound.recipients : [...unbound.recipients, member.id];
-    storeDraft({ ...draft, recipients, references: unbound.references, content });
-    setPicker(null);
-    textarea.current?.focus();
+    storeDraft({ ...draft, ...edit, recipients, references: unbound.references });
+    closePicker();
   }
 
   function mentionFromMessage(member: Member) {
-    const input = textarea.current;
-    if (!input || readOnly || pending || sending.current || composing.current !== null) return;
+    if (!textarea.current || readOnly || pending || sending.current || composing.current !== null) return;
     if (!eligible.some(item => item.id === member.id)) return;
-    if (inlineMemberIds.has(member.id)) {
-      input.focus();
-      return;
-    }
-    const caret = input.selectionStart;
-    const start = tokens.find(token => token.start < caret && token.end > caret)?.end ?? caret;
-    chooseMember(member, atPicker?.trigger ?? { kind: "at", start, end: start, query: "" }, atPicker?.reopenTokenId);
+    if (inlineMemberIds.has(member.id)) return closePicker();
+    const trigger = detectComposerTrigger(draft.content, textarea.current.selectionStart);
+    const incomplete = trigger?.kind === "at" && member.name?.startsWith(trigger.query) &&
+      !tokens.some(token => token.start < trigger.end && token.end > trigger.start);
+    chooseMember(member, atPicker?.trigger ?? (incomplete ? trigger : undefined), atPicker?.reopenTokenId);
   }
 
   async function messageBot(bot: BotConversation) {
@@ -933,13 +918,13 @@ export function Chat({
     const baseRefs = unbound.references ?? [];
     const exists = baseRefs.some(item => item.kind === "task" && item.task_id === task.id);
     if (!exists && baseRefs.length >= maxReferences) return;
-    const { content } = commitInlineToken("task", task.id, prefix + task.title, trigger, reopenTokenId);
+    const edit = commitInlineTokens([{ kind: "task", entityId: task.id, text: prefix + task.title }], trigger);
     const references = exists
       ? baseRefs
       : [...baseRefs, { kind: "task" as const, task_id: task.id, title: task.title, revision: task.revision }];
     storeDraft({
       ...draft,
-      content,
+      ...edit,
       recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
@@ -960,14 +945,12 @@ export function Chat({
     const prevContent = input?.value ?? draft.content;
     const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, "");
     applyComposerEdit(input, replaced);
-    setTokens(current => {
-      const remaining = reopenTokenId ? current.filter(item => item.id !== reopenTokenId) : current;
-      return reconcileTokens(prevContent, replaced.value, remaining);
-    });
+    const remaining = tokens.filter(item => item.id !== reopenTokenId);
     const references = exists ? baseRefs : [...baseRefs, file];
     storeDraft({
       ...draft,
       content: replaced.value,
+      tokens: reconcileTokens(prevContent, replaced.value, remaining),
       recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
@@ -978,19 +961,10 @@ export function Chat({
 
   function chooseEveryone(trigger?: ComposerTrigger) {
     if (composing.current !== null) return;
-    const input = textarea.current;
-    const previous = input?.value ?? draft.content;
-    let content = previous;
-    if (trigger) {
-      const replaced = replaceTextRange(previous, trigger.start, trigger.end, "");
-      applyComposerEdit(input, replaced);
-      content = replaced.value;
-      setTokens(current => reconcileTokens(previous, content, current));
-    }
+    const items = activeMembers.filter(member => !inlineMemberIds.has(member.id)).map(memberToken);
     const recipients = [...new Set([...draft.recipients, ...activeMembers.map(member => member.id)])];
-    storeDraft({ ...draft, content, recipients });
-    setPicker(null);
-    input?.focus();
+    storeDraft({ ...draft, ...commitInlineTokens(items, trigger), recipients });
+    closePicker();
   }
 
   const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile, chooseEveryone });
@@ -1000,17 +974,15 @@ export function Chat({
   }, []);
 
   function removeRecipient(id: string) {
-    setTokens(current => current.filter(token => !(token.kind === "member" && token.entityId === id)));
-    storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id) });
+    storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id),
+      tokens: tokens.filter(token => !(token.kind === "member" && token.entityId === id)) });
     setPicker(null);
     textarea.current?.focus();
   }
 
   function removeReferenceItem(target: MessageReference) {
-    if (target.kind === "task") {
-      setTokens(current => current.filter(token => !(token.kind === "task" && token.entityId === target.task_id)));
-    }
-    storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== target) });
+    storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== target),
+      tokens: target.kind === "task" ? tokens.filter(token => !(token.kind === "task" && token.entityId === target.task_id)) : draft.tokens });
     textarea.current?.focus();
   }
 
@@ -1172,7 +1144,6 @@ export function Chat({
           event.preventDefault();
           const removed = removeTokenRange(input.value, tokens, atomic);
           applyComposerEdit(input, removed);
-          setTokens(removed.tokens);
           setCompletion(null);
           const nextRecipients = atomic.kind === "member" &&
             !removed.tokens.some(item => item.kind === "member" && item.entityId === atomic.entityId)
@@ -1185,6 +1156,7 @@ export function Chat({
           const nextDraft = {
             ...draft,
             content: removed.value,
+            tokens: removed.tokens,
             recipients: nextRecipients,
             references: nextReferences,
             ordinary: removed.value ? draft.ordinary : undefined,
@@ -1233,7 +1205,6 @@ export function Chat({
         }
         if (clearSentAnswer(answerPath, body) && alive.current) {
           setDraft(emptyDraft);
-          setTokens([]);
           setCompletion(null);
         }
         window.dispatchEvent(new CustomEvent(answerDraftKey(receipt), { detail: receipt }));
@@ -1268,7 +1239,6 @@ export function Chat({
       const result = await request<MessageResult>(messagesPath, { method: "POST", body: submission, key: pending?.key });
       if (clearSentDraft(messagesPath, body) && alive.current) {
         setDraft(emptyDraft);
-        setTokens([]);
         setCompletion(null);
       }
       if (alive.current) {
@@ -1543,7 +1513,7 @@ export function Chat({
                       </span>
                     </BotLink> : <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
-                        sender ? <MemberAvatar member={sender} author={author} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
+                        sender ? <MemberAvatar member={sender} author={author} size={32} recipientTarget={recipientTarget} onRecipient={() => mentionFromMessage(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
                         {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
@@ -1714,8 +1684,7 @@ export function Chat({
             footerHint={popoverFooterHint}
             onHighlight={itemId => setPicker(current => current ? { ...current, selected: itemId } : null)}
             onClose={closePicker}
-            closeLabel={t("关闭并保留文字")}
-            closeDescription={popoverCloseDescription}
+            closeLabel={popoverCloseDescription}
           />
           <ComposerFileTray
             draft={draft}
@@ -1836,10 +1805,9 @@ export function Chat({
                   const caret = event.currentTarget.selectionStart;
                   const reopenedBySpace = draft.content.length - content.length === 1 && /\s/.test(draft.content[caret] ?? "");
                   const nextTokens = reconcileTokens(draft.content, content, tokens);
-                  setTokens(nextTokens);
                   if (completion) setCompletion(null);
                   if (composing.current === null) findTrigger(event.currentTarget, nextTokens, reopenedBySpace);
-                  const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
+                  const next = { ...draft, content, tokens: nextTokens.length ? nextTokens : undefined, ordinary: content ? draft.ordinary : undefined };
                   storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
                 }}
               />

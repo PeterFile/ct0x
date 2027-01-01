@@ -767,6 +767,26 @@ it("团队主机按 2 至 6 位选择建群，失联后清空群名和 Bot 选�
   expect(calls).not.toContain("/api/v1/bot-groups");
 });
 
+it("远程频道补全提及后可直接输入，退格整块删除并解绑收件人", async () => {
+  const path = "/api/v1/projects/p/channels/c";
+  const names = new Map([["a", { shared: false, name: "林青", label: "林青", recipient: "林青", active: true }]]);
+  function Chat() {
+    return <RemoteComposer path={path} online writes={[]} names={names} uploads={useChatUploads()} sent={vi.fn()} preview={vi.fn()} />;
+  }
+  render(<Chat />);
+  const input = screen.getByLabelText<HTMLTextAreaElement>("消息内容");
+  fireEvent.change(input, { target: { value: "请 @林" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input).toHaveValue("请 @林青 ");
+  expect(input.selectionStart).toBe(6);
+  expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
+  expect(readLocal(draftStorageKey(path), null)).toMatchObject({ recipients: ["a"] });
+  fireEvent.change(input, { target: { value: "请 @林青" } });
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input).toHaveValue("请 ");
+  expect(readLocal(draftStorageKey(path), null)).toMatchObject({ recipients: [] });
+});
+
 it("回复时点名的收件人离开群聊，必须重新选择才能完成，不能静默改投引用人", async () => {
   const path = "/api/v1/projects/p/channels/c";
   const key = draftStorageKey(path, "team");
@@ -789,7 +809,15 @@ it("回复时点名的收件人离开群聊，必须重新选择才能完成，�
   fireEvent.click(picker.getByRole("button", { name: "重新选择" }));
   fireEvent.click(picker.getByRole("button", { name: "C" }));
   fireEvent.click(done);
-  expect(readLocal(key, null)).toEqual({ ...original, recipients: ["C"] });
+  expect(readLocal(key, null)).toMatchObject({ ...original, content: "@C 核对", recipients: ["C"] });
+  expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择收件人" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
+  const next = within(await screen.findByRole("dialog", { name: "选择收件人" }));
+  fireEvent.click(next.getByRole("button", { name: "C" }));
+  fireEvent.click(next.getByRole("button", { name: "B" }));
+  fireEvent.click(next.getByRole("button", { name: "完成选择" }));
+  expect(readLocal(key, null)).toMatchObject({ ...original, content: "@B 核对", recipients: ["B"] });
 });
 
 it("团队群内同一 Bot 重新加入后仍区分两次身份，只能点名在群成员", async () => {

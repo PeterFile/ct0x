@@ -324,7 +324,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     </TeamBotLinks>
     {showGroup && row.group && online && !readOnly && available && members.data &&
       <TeamGroupDialog team={row.group} group={{ path, name: row.title, members: members.data }} bots={bots} writes={writes}
-        close={() => setShowGroup(false)} saved={reload} />}
+        close={() => setShowGroup(false)} saved={() => { setShowGroup(false); reload(); }} />}
     {branch && !readOnly && <Branch row={row} message={branch} writes={writes} bots={bots} online={online} close={() => setBranch(undefined)}
       open={path => { onSelect(path); refresh(); }} />}
     {preview && !readOnly && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}

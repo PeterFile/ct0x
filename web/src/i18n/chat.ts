@@ -215,7 +215,6 @@ export const t = translator({
   "重新核对关联项目": "Check linked project again",
   "正在核对关联项目，暂时不能发送消息或打开附件。": "Checking the linked project. Sending messages and opening attachments are temporarily disabled.",
   "查看未发送的草稿": "View unsent draft",
-  "关闭并保留文字": "Close and keep text",
   "到子区查看原消息": "View original message in subarea",
   "定位原消息": "Locate original message",
   "将答复": "Answering",

@@ -7,7 +7,7 @@ async page => {
   const channelInput = page.getByRole("textbox", { name: "消息", exact: true });
   await admin.locator("svg").waitFor();
   await admin.click();
-  if (await channelInput.inputValue() !== "@频道管理员" || !await channelInput.evaluate(el => document.activeElement === el)) {
+  if (await channelInput.inputValue() !== "@频道管理员 " || !await channelInput.evaluate(el => document.activeElement === el)) {
     throw Error("点击频道成员未在当前输入框插入提及");
   }
   await page.screenshot({ path: "joined.png", animations: "disabled" });
@@ -16,7 +16,7 @@ async page => {
     const reviewer = button(directed, "提及 双人校对 " + role);
     await channelInput.fill("请 ");
     await reviewer.click();
-    if (await channelInput.inputValue() !== "请 @双人校对" || !await channelInput.evaluate(el => document.activeElement === el)) {
+    if (await channelInput.inputValue() !== "请 @双人校对 " || !await channelInput.evaluate(el => document.activeElement === el)) {
       throw Error("同名成员未按入口插入提及 " + role);
     }
     await page.screenshot({ path: "member-" + role + ".png", animations: "disabled" });

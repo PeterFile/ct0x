@@ -279,7 +279,7 @@ it("把草稿还原成提及前的文字后，再点同名成员只插入一次"
     fireEvent.change(input, { target: { value: "请 " } });
     expect(input).toHaveValue("请 ");
     fireEvent.click(link);
-    expect(input).toHaveValue("请 @双人校对");
+    expect(input).toHaveValue("请 @双人校对 ");
     expect(input.selectionStart).toBe(input.value.length);
     expect(input).toHaveFocus();
   }
@@ -355,8 +355,8 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   fireEvent.change(input, { target: { value: "继续核查 @" } });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(screen.getByRole("button", { name: "移除收件人 李彤" })).toBeInTheDocument();
-  expect(input).toHaveValue("继续核查 @李彤");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
+  expect(input).toHaveValue("继续核查 @李彤 ");
   fireEvent.compositionStart(input);
   fireEvent.keyDown(input, { key: "Enter" });
   fireEvent.compositionEnd(input);
@@ -385,7 +385,7 @@ function captureMessage(policy = {}) {
   const writes: { body: unknown; key: string | null }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("/policy")) return Response.json(policy);
-    if (path.includes("/tasks")) return Response.json({ items: [] });
+    if (path.includes("/tasks") || path.includes("/skills")) return Response.json({ items: [] });
     if (init.method !== "POST") return page({ ...message, sender_id: whale.id });
     const body = JSON.parse(String(init.body));
     writes.push({ body, key: new Headers(init.headers).get("Idempotency-Key") });
@@ -393,6 +393,32 @@ function captureMessage(policy = {}) {
   }));
   return writes;
 }
+
+it("提及后直接输入正文，不重新打开候选，返回草稿仍可连续提及", async () => {
+  const writes = captureMessage();
+  const view = render(chat([whale, member]));
+  await screen.findByText(message.content);
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(field(), { target: { value: "@蓝" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(field()).toHaveValue("@蓝鲸 ");
+  expect(field().selectionStart).toBe(4);
+  fireEvent.change(field(), { target: { value: field().value + "da" } });
+  expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
+  view.unmount();
+  render(chat([whale, member]));
+  await screen.findByText(message.content);
+  expect(field()).toHaveValue("@蓝鲸 da");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
+  fireEvent.change(field(), { target: { value: "@蓝鲸 da @" } });
+  fireEvent.click(screen.getByRole("button", { name: "林青" }));
+  expect(field()).toHaveValue("@蓝鲸 da @林青 ");
+  await readyToSend();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(writes.map(write => write.body)).toEqual([
+    { content: "@蓝鲸 da @林青", recipient_member_ids: [whale.id, member.id] },
+  ]));
+});
 
 it("输入法组词结束再显示候选，补全句中姓名，重复指定不会改变正文或收件人数", async () => {
   const writes = captureMessage();
@@ -407,14 +433,14 @@ it("输入法组词结束再显示候选，补全句中姓名，重复指定不�
   expect(screen.queryByRole("button", { name: "蓝鲸" })).toBeNull();
   fireEvent.compositionEnd(input);
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
-  expect(input).toHaveValue("请 @蓝鲸");
+  expect(input).toHaveValue("请 @蓝鲸 ");
   fireEvent.change(input, { target: { value: `${sentence} @` } });
   expect(screen.queryByRole("button", { name: "蓝鲸" })).toBeNull();
   expect(screen.getByRole("button", { name: "林青" })).toBeVisible();
   fireEvent.change(input, { target: { value: sentence } });
   fireEvent.click(screen.getByRole("button", { name: "成员头像 蓝鲸" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
-  expect(screen.getAllByRole("button", { name: "移除收件人 蓝鲸" })).toHaveLength(1);
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
   expect(input).toHaveValue(sentence);
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
@@ -440,7 +466,8 @@ it("姓名和头像分别打开成员资料，头像菜单仍可指定收件人"
   fireEvent.click(within(row).getByRole("button", { name: "成员头像 蓝鲸" }));
   expect(screen.getByRole("menu", { name: "蓝鲸" })).toBeVisible();
   fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
-  expect(screen.getByRole("button", { name: "移除收件人 蓝鲸" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("@蓝鲸 ");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
 });
 
 it("粘贴含姓名的整句只产生文字，手动指定再取消后不再向请求写入收件人", async () => {
@@ -455,9 +482,12 @@ it("粘贴含姓名的整句只产生文字，手动指定再取消后不再向�
   fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   expect(input).toHaveValue(sentence);
-  fireEvent.click(screen.getByRole("button", { name: "移除收件人 蓝鲸" }));
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
   expect(input).toHaveFocus();
-  expect(input).toHaveValue(sentence);
+  fireEvent.change(input, { target: { value: "请 @蓝鲸核对表头", selectionStart: 5, selectionEnd: 5 } });
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input).toHaveValue("请 核对表头");
+  fireEvent.change(input, { target: { value: sentence } });
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText(sentence);
@@ -482,7 +512,8 @@ it("同名不会按默认顺序指定成员，选择的身份在名单重排后�
   expect(within(picker).queryByText("↑↓ 选择，回车确认")).toBeNull();
   view.rerender(chat([reviewer, author]));
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(screen.getByRole("button", { name: "移除收件人 蓝鲸 复核" })).toBeVisible();
+  expect(input).toHaveValue("请 @蓝鲸 ");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
   fireEvent.change(input, { target: { value: sentence } });
   await readyToSend();
   fireEvent.click(screen.getByRole("button", { name: "发送" }));
@@ -498,23 +529,24 @@ it("姓名和角色完全相同时以成员 ID 区分，补全保留光标后面
   fireEvent.change(input, { target: { value: "请 @蓝 核对表头", selectionStart: 4, selectionEnd: 4 } });
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸 other" }));
   expect(input).toHaveValue(sentence);
-  expect(input.selectionStart).toBe(5);
-  expect(screen.getByRole("button", { name: "移除收件人 蓝鲸 other" })).toBeVisible();
+  expect(input.selectionStart).toBe(6);
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText(sentence);
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: ["other"] }]);
 });
 
-it("从头像指定收件人只绑定身份，修改正文不会改投其他人", async () => {
+it("从头像提及成员会补全正在输入的 @，修改正文不会改投其他人", async () => {
   const writes = captureMessage();
   render(chat([whale, member]));
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
-  fireEvent.change(input, { target: { value: "请 @林" } });
+  fireEvent.change(input, { target: { value: "请 @蓝" } });
+  fireEvent.blur(input);
   fireEvent.click(screen.getByRole("button", { name: "成员头像 蓝鲸" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "设为「导出」的收件人" }));
-  expect(input).toHaveValue("请 @林");
+  expect(input).toHaveValue("请 @蓝鲸 ");
   fireEvent.change(input, { target: { value: "请 @林青 核对表头" } });
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
@@ -1217,7 +1249,7 @@ it("重新入群后只有当前成员通知能插入提及，历史发言人仍�
   fireEvent.click(oldLink);
   expect(input).toHaveValue("");
   fireEvent.click(newLink);
-  expect(input).toHaveValue("@林青");
+  expect(input).toHaveValue("@林青 ");
   expect(onOpen).not.toHaveBeenCalled();
   try {
     await act(async () => { await setLocale("en-US"); });
@@ -2112,8 +2144,11 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(row).not.toHaveAttribute("data-menu-open");
 
   fireEvent.click(within(avatarMenus[0]).getByRole("menuitem", { name: "提及" }));
-  expect(screen.getByRole("button", { name: "移除收件人 林青" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "移除收件人 林青" }));
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  expect(input).toHaveValue("@林青 ");
+  expect(input).toHaveFocus();
+  expect(input.selectionStart).toBe(4);
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
 
   fireEvent.click(name);
   expect(screen.getByRole("menu", { name: "林青" })).toBeVisible();
@@ -2123,6 +2158,8 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(menus).toHaveLength(1);
   expect(menus[0]).toHaveAccessibleName("林青 快捷操作");
   expect(row).not.toHaveAttribute("data-menu-open");
+  fireEvent.click(within(menus[0]).getByRole("menuitem", { name: "提及" }));
+  expect(input).toHaveValue("@林青 ");
 });
 
 it("开关侧栏不重复渲染未变的消息按钮，操作仍使用最新草稿、回调和权限", async () => {
@@ -2576,7 +2613,7 @@ it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构�
 
   expect(writes).toEqual([]);
   expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
-  expect(input).toHaveValue("请先看 #导出月报 CSV");
+  expect(input).toHaveValue("请先看 #导出月报 CSV ");
   await waitFor(() => {
     expect(document.querySelector('.composer-token[data-kind="task"]')).toHaveTextContent("#导出月报 CSV");
   });
@@ -2635,23 +2672,22 @@ it("## 标题、HTML 实体与 URL 片段不触发任务选择，输入法组词
   expect(screen.queryByRole("button", { name: /核对清单/ })).toBeNull();
 });
 
-it("收件人与任务没有匹配时，回车不写入，一次关闭回到原文字", async () => {
+it("命令没有匹配时不显示关闭按钮，回车不写入，Esc 保留原文", async () => {
   const writes = captureMessage();
   openChat();
   await screen.findByText(message.content);
   const input = screen.getByRole("textbox", { name: "消息" });
-  for (const [value, status, close] of [
-    ["保留 @不存在的成员", "没有其他匹配的成员", "关闭成员选择"],
-    ["保留 #不存在的任务", "没有匹配的可引用任务", "关闭任务选择"],
+  for (const [value, status] of [
+    ["保留 @不存在的成员", "没有其他匹配的成员"],
+    ["保留 #不存在的任务", "没有匹配的可引用任务"],
+    ["保留 /不存在的技能", "没有匹配的技能"],
   ]) {
     fireEvent.change(input, { target: { value } });
     const empty = await screen.findByText(status);
-    const button = screen.getByRole("button", { name: "关闭并保留文字" });
-    expect(button).toHaveAccessibleDescription(close);
-    expect(button.parentNode).toBe(empty.parentNode);
+    expect(screen.queryByText("关闭并保留文字")).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(button).toBeVisible();
-    fireEvent.click(button);
+    expect(empty).toBeVisible();
+    fireEvent.keyDown(input, { key: "Escape" });
     expect(input).toHaveFocus();
     expect(input).toHaveValue(value);
     expect(screen.queryByText(status)).toBeNull();
@@ -2996,7 +3032,7 @@ it("输入 / 懒加载技能并插入中性技能胶囊，工具栏仅保留加�
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/v1/skills") && String(url).includes("project_id=p1") && String(url).includes("channel_id=c1"))).toBe(true);
 
   fireEvent.click(skillBtn);
-  expect(input).toHaveValue("/summarize");
+  expect(input).toHaveValue("/summarize ");
   expect(screen.queryByRole("group", { name: "选择技能" })).toBeNull();
   await waitFor(() => {
     expect(container.querySelector('.composer-token[data-kind="skill"]')).toHaveTextContent("/summarize");
@@ -3076,9 +3112,8 @@ it("胶囊后删去尾随空格重新打开候选框，再次按退格整块删�
   fireEvent.change(input, { target: { value: "请 @蓝", selectionStart: 4, selectionEnd: 4 } });
   fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
   await readyToSend();
-  expect(input).toHaveValue("请 @蓝鲸");
+  expect(input).toHaveValue("请 @蓝鲸 ");
 
-  fireEvent.change(input, { target: { value: "请 @蓝鲸 ", selectionStart: 6, selectionEnd: 6 } });
   expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
 
   fireEvent.change(input, { target: { value: "请 @蓝鲸", selectionStart: 5, selectionEnd: 5 } });
@@ -3148,10 +3183,9 @@ it("从 @ 选择任务不误报普通 @ 提示，跨类型替换重开胶囊正�
   fireEvent.change(input, { target: { value: "@核对", selectionStart: 3, selectionEnd: 3 } });
   const picker = screen.getByRole("group", { name: "选择要提及的成员" });
   fireEvent.click(within(picker).getByRole("button", { name: /^核对导出口径/ }));
-  expect(input).toHaveValue("@核对导出口径");
+  expect(input).toHaveValue("@核对导出口径 ");
   expect(screen.queryByText(/未指定收件人/)).toBeNull();
 
-  fireEvent.change(input, { target: { value: "@核对导出口径 ", selectionStart: 8, selectionEnd: 8 } });
   fireEvent.change(input, { target: { value: "@核对导出口径", selectionStart: 7, selectionEnd: 7 } });
   const reopenedTask = screen.getByRole("group", { name: "选择要提及的成员" });
   const draftKey = "aw:v1:draft:/api/v1/projects/p1/channels/c1";
@@ -3165,11 +3199,10 @@ it("从 @ 选择任务不误报普通 @ 提示，跨类型替换重开胶囊正�
   });
   fireEvent.click(within(reopenedTask).getByRole("button", { name: /^蓝鲸/ }));
   await readyToSend();
-  expect(input).toHaveValue("@蓝鲸");
+  expect(input).toHaveValue("@蓝鲸 ");
   expect(screen.getByRole("button", { name: "note.txt" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /移除引用 任务/ })).toBeNull();
 
-  fireEvent.change(input, { target: { value: "@蓝鲸 ", selectionStart: 4, selectionEnd: 4 } });
   fireEvent.change(input, { target: { value: "@蓝鲸", selectionStart: 3, selectionEnd: 3 } });
   const reopenedBot = screen.getByRole("group", { name: "选择要提及的成员" });
   const whaleFileBtn = await within(reopenedBot).findByRole("button", { name: "项目原目录 sheets/蓝鲸.xlsx" });
@@ -3277,6 +3310,7 @@ it("委派目标切回普通聊天后手动补充到当前对话只清除已发�
     retry: vi.fn(), loading: false, failed: false,
   }} />);
   const chooser = await screen.findByRole("combobox", { name: "消息目标" });
+  expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("@林青 ");
   expect(chooser).toHaveValue("work");
   fireEvent.change(chooser, { target: { value: "" } });
   const field = screen.getByRole("textbox", { name: "消息" });
@@ -3414,13 +3448,13 @@ it("群聊 @everyone 显示当前活跃名单，成员变更不会扩大已选�
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "核对 @everyone" } });
   fireEvent.click(screen.getByRole("button", { name: /@everyone/ }));
-  expect(screen.getAllByRole("button", { name: /^移除收件人/ })).toHaveLength(2);
-  expect(screen.queryByRole("button", { name: "移除收件人 旧人" })).toBeNull();
+  expect(input).toHaveValue("核对 @林青 @蓝鲸 ");
+  expect(screen.queryByRole("group", { name: "指定成员" })).toBeNull();
   rerender(<Chat {...props} botGroup members={[...team, { ...member, id: "new", name: "新人" }]} />);
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0].body).toEqual({ content: "核对", recipient_member_ids: [member.id, whale.id] });
+  expect(writes[0].body).toEqual({ content: "核对 @林青 @蓝鲸", recipient_member_ids: [member.id, whale.id] });
 });
 
 it("只有群聊开头未绑定收件人的 @everyone 提示群发", async () => {
@@ -3533,7 +3567,7 @@ it.each(["核对导出口径", "everyone"])("群聊里用 @ 选择任务 %s 不�
   fireEvent.change(input, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
   const picker = screen.getByRole("group", { name: "选择要提及的成员" });
   fireEvent.click(within(picker).getByRole("button", { name: new RegExp("^" + title) }));
-  expect(input).toHaveValue("#" + title);
+  expect(input).toHaveValue("#" + title + " ");
   expect(screen.queryByText(/将按开头|将发送给群内|未指定收件人/)).toBeNull();
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
