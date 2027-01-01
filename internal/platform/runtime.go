@@ -42,6 +42,7 @@ type run struct {
 	view           projectRunView
 	liveChanges    *liveWorkspaceChanges
 	budgetError    error
+	nativeConflict bool
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -984,8 +985,20 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 		job.taskBefore = s.observeTaskArtifacts(ctx, job, plan.request.TaskArtifacts)
 		events := turnEvents{sessionReason: plan.sessionReason}
+		native := plan.request.NativeSessionID
 		runCtx, cancel := context.WithCancel(ctx)
 		receipt, err = events.execute(runCtx, cancel, job.node.Transport.Run, plan.request, func(e domain.ProviderEvent) error {
+			if e.AcceptedAt != nil && e.NativeSessionID != "" {
+				if native != "" && e.NativeSessionID != native {
+					job.nativeConflict = true
+					if e.Process == nil {
+						return domain.PreconditionFailed
+					}
+					e.AcceptedAt, e.NativeSessionID, e.Activity = nil, "", nil
+				} else {
+					native = e.NativeSessionID
+				}
+			}
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil {
 				s.publishProviderActivity(job, e)
@@ -995,6 +1008,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 			defer cancel()
 			if err := s.acceptProviderEvent(saveCtx, job, e, plan); err != nil {
 				return err
+			}
+			if job.nativeConflict {
+				return domain.PreconditionFailed
 			}
 			s.bindProviderRun(job, e, plan.request.OrdinaryKernel)
 			s.publishProviderActivity(job, e)
@@ -1009,6 +1025,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 			}
 			return nil
 		})
+		if job.nativeConflict || native != "" && receipt.NativeSessionID != "" && native != receipt.NativeSessionID {
+			job.nativeConflict = true
+			receipt = domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, AcceptedAt: receipt.AcceptedAt,
+				NativeWorker: receipt.NativeWorker, WorktreeVolumeLease: receipt.WorktreeVolumeLease, WorktreeVolumeLaunchStopped: receipt.WorktreeVolumeLaunchStopped,
+				Reason: "原生会话与本轮请求或接收回执不符，等待核对"}
+		}
 		if job.liveChanges != nil {
 			job.liveChanges.stop()
 		}
@@ -1418,7 +1440,7 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			}
 		}
 		if e.Process != nil {
-			if plan.request.OrdinaryKernel && t.Process != *e.Process && !stoppedBeforeLaunch(t) {
+			if job.nativeConflict && t.Process.PID != 0 || plan.request.OrdinaryKernel && t.Process != *e.Process && !stoppedBeforeLaunch(t) {
 				return domain.PreconditionFailed
 			}
 			t.Process = *e.Process
@@ -1685,6 +1707,19 @@ func (s *Service) finishRun(parent context.Context, job run, receipt domain.Exec
 		}
 		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
+		}
+		if job.nativeConflict && plan.revision != "" {
+			session, err := tx.Session(t.Scope, t.SessionID)
+			if err != nil {
+				return err
+			}
+			if session.ArchivedAt == nil && session.Generation == job.session.Generation &&
+				(session.ContextRevision == job.session.ContextRevision || session.ContextRevision == plan.revision) {
+				session.NativeSessionID, session.ContextRevision, session.UpdatedAt = "", nativeConflictRevision, now()
+				if err := tx.SaveSession(session); err != nil {
+					return err
+				}
+			}
 		}
 		if !plan.request.OrdinaryKernel && volume.before == nil && receipt.Process != (domain.ProcessIdentity{}) {
 			if t.Process.PID != 0 && t.Process != receipt.Process {

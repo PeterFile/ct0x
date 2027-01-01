@@ -64,6 +64,8 @@ func (c branchConversation) sessionScope(member *domain.Member) (domain.Scope, b
 	return scope, ok && c.ParentID != "" && c.ParentID != c.ConversationID && c.ParentGeneration > 0 && c.AnchorID != ""
 }
 
+const nativeConflictRevision = "native_conflict"
+
 type sessionProgress struct {
 	revision  string
 	nativeID  string
@@ -192,6 +194,8 @@ func (s preparedBotSession) continuation(channelContext string) sessionContinuat
 		next.reason = sessionSingleUse
 	case current.nativeID == "" && current.revision == "":
 		next.reason = sessionNew
+	case current.revision == nativeConflictRevision:
+		next.reason = nativeConflictRevision
 	case !s.resume:
 		next.reason = sessionResumeUnsupported
 	case current.nativeID == "" && current.revision == next.revision:
