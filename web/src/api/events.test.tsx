@@ -163,7 +163,18 @@ it("订阅故障只记断开和恢复，重试、切后台、事件详情均不�
   act(() => document.dispatchEvent(new Event("visibilitychange")));
   act(() => first.onerror?.());
   expect(JSON.parse(diagnosticReport()).slice(before)).toEqual([
-    { event: "stream.offline", at: Date.now() - 1500 },
+    { event: "stream.offline", at: Date.now() - 1000 },
     { event: "stream.restored", at: Date.now() },
   ]);
+});
+
+it("重新载入关闭订阅不记为断线", () => {
+  const before = diagnosticReport();
+  const view = renderHook(() => useEvents());
+  act(() => Source.sources[0].onopen?.());
+  act(() => Source.sources[0].onerror?.());
+  view.unmount();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(diagnosticReport()).toBe(before);
+  expect(Source.sources).toHaveLength(1);
 });

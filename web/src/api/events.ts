@@ -162,11 +162,13 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
         if (!active()) return;
         source = undefined;
         connection.close();
-        if (!durable.disconnected) recordDiagnostic("stream.offline");
-        durable.disconnected = true;
         setStatus("offline");
         setActivity(previous => previous.selection === selection ? { ...previous, fresh: false } : previous);
-        retry = setTimeout(connect, delay);
+        retry = setTimeout(() => {
+          if (!durable.disconnected) recordDiagnostic("stream.offline");
+          durable.disconnected = true;
+          connect();
+        }, delay);
         delay = Math.min(delay * 2, 15_000);
       };
     }
