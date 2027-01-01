@@ -142,7 +142,7 @@ func TestNamedQuestionKeepsIdentityUntilExplicitReroute(t *testing.T) {
 
 func TestNamedQuestionAfterRecruitment(t *testing.T) {
 	for _, scenario := range []string{"single", "multiple", "intervening", "explicit"} {
-		t.Run(scenario, func(t *testing.T) {
+		t.Run(scenario, discussionWithClock(func(t *testing.T) {
 			f := newFixture(t)
 			lead := f.member(t, "王五", domain.Permanent)
 			setChatDefault(t, f, lead.ID, "lead")
@@ -151,7 +151,7 @@ func TestNamedQuestionAfterRecruitment(t *testing.T) {
 				t.Fatal(err)
 			}
 			source := f.message(t, domain.MessageInput{Content: "现在创建一位前端成员"}, key("recruit")).Message
-			run := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+			run := takeDispatchedDiscussionRuns(t, f, ready, lead)[lead.ID]
 			create := func(name string) domain.Member {
 				in := domain.ToolCreateMemberInput{ToolWrite: domain.ToolWrite{IdempotencyKey: name}, Name: name, Role: name + "开发"}
 				out, err := f.s.CallMemberTool(f.ctx, run.id, domain.MemberCall{Name: domain.ToolCreateMember, Input: in, PayloadSHA256: key(name).PayloadSHA256})
@@ -172,7 +172,7 @@ func TestNamedQuestionAfterRecruitment(t *testing.T) {
 			}
 			if scenario == "intervening" {
 				other := f.message(t, domain.MessageInput{Content: "现在聊聊新项目"}, key("other")).Message
-				next := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+				next := takeDispatchedDiscussionRuns(t, f, ready, lead)[lead.ID]
 				next.finish <- "好的。"
 				waitForContextRun(t, f, f.scope, lead.ID, other.ID)
 			}
@@ -185,12 +185,12 @@ func TestNamedQuestionAfterRecruitment(t *testing.T) {
 			if !slices.Equal(got.Route.RecipientMemberIDs, []domain.ID{want.ID}) {
 				t.Fatalf("自我介绍投递错误 %+v", got.Route)
 			}
-			reply := takeBudgetedDiscussionRuns(t, ready, f.scope, want)[want.ID]
+			reply := takeDispatchedDiscussionRuns(t, f, ready, want)[want.ID]
 			if scenario == "single" {
 				checkDirectAnswerPrompt(t, reply.request)
 			}
 			reply.finish <- "我是" + want.Name
 			waitForContextRun(t, f, f.scope, want.ID, question.ID)
-		})
+		}))
 	}
 }

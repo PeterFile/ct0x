@@ -21,11 +21,14 @@ func setupAttemptWithTrees(t *testing.T, f fixture, previous domain.Attempt, min
 	waitFor(t, func() bool {
 		task, err := f.s.Task(f.ctx, f.scope, previous.TaskID)
 		id = task.ActiveAttemptID
-		if err != nil || id == "" || id == previous.ID {
-			return false
-		}
-		return minTrees == 0 || len(readSetupAttempt(t, f, id).RepositoryWorktrees) >= minTrees
+		return err == nil && id != "" && id != previous.ID
 	})
+	for index := range minTrees {
+		waitFor(t, func() bool {
+			trees := readSetupAttempt(t, f, id).RepositoryWorktrees
+			return len(trees) > index && trees[index].Worktree != nil
+		})
+	}
 	return id
 }
 
