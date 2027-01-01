@@ -1580,7 +1580,8 @@ export type REST = {
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
-  "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
+  "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport> |
+    Query<import("./usage").UsageSummaryQuery, import("./usage").UsageSummaryReport>;
   "GET /api/v1/me/look-around/grants": Response<import("./suggestions").InspectionGrant[]>;
   "POST /api/v1/me/look-around/grants": Command<import("./suggestions").InspectionTarget, import("./suggestions").InspectionGrant>;
   "DELETE /api/v1/me/look-around/grants/{grant}": Command<null, import("./suggestions").InspectionGrant>;

@@ -181,6 +181,7 @@ func TestLocalAccountManagementRoutes(t *testing.T) {
 	const members = "/api/v1/projects/p/channels/c/members"
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/v1/me/usage"},
+		{"GET", "/api/v1/me/usage?summary=agent&timezone=UTC"},
 		{"GET", budgets},
 		{"GET", budgets + "/targets?scope=project"},
 		{"PUT", budgets},

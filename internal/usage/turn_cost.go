@@ -8,7 +8,7 @@ import (
 
 type receiptGroups map[*domain.UsageTotals]int
 
-func (groups receiptGroups) reconcile(r domain.UsageReceipt) {
+func (groups receiptGroups) reconcile(r domain.UsageReceipt, summary bool) {
 	kind, whole := receiptCost(r.Accounting.Cost)
 	var tokens domain.Usage
 	var writes int64
@@ -51,6 +51,9 @@ func (groups receiptGroups) reconcile(r domain.UsageReceipt) {
 			costs.Conflicts++
 		default:
 			costs.Applied++
+			if summary {
+				costs.CoveredCalls += missing
+			}
 			addCost(total, domain.UsageCall{CostBasis: kind, CostUSD: &remainder})
 			switch kind {
 			case domain.UsageActual:

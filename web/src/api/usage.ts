@@ -52,6 +52,7 @@ export type UsageRow = UsageCall & Scope & {
 };
 
 export interface UsageTotals extends UsageTokens {
+  incomplete?: boolean;
   calls: number;
   aggregates: number;
   unknown_costs: number;
@@ -64,6 +65,7 @@ export interface UsageTotals extends UsageTokens {
   subscription_usd: number;
   turn_costs?: {
     applied: number;
+    covered_calls?: number;
     partial: number;
     conflicts: number;
     actual_usd: number;
@@ -73,6 +75,9 @@ export interface UsageTotals extends UsageTokens {
 }
 
 export interface UsageShare extends UsageTotals {
+  provider_id?: string;
+  provider_name?: string;
+  model?: string;
   id: string;
   name: string;
   project_id?: ID;
@@ -85,4 +90,19 @@ export interface UsageReport extends Page<UsageRow> {
   totals: UsageTotals;
   days: (UsageTotals & { date: string })[] | null;
   rankings: Partial<Record<UsageDimension, UsageShare[]>>;
+}
+
+export type UsageSummaryQuery = Pick<UsageQuery, "account_id" | "member_id" | "from" | "to"> & {
+  timezone: string;
+} & ({ summary: "model"; model?: string; provider_id?: string } | { summary: "agent"; agent_id?: string });
+
+export interface UsageSummaryReport {
+  totals: UsageTotals & { completed_tasks?: number };
+  days: NonNullable<UsageReport["days"]>;
+  rankings: {
+    account: UsageShare[];
+    member?: UsageShare[];
+    model?: UsageShare[];
+    agent?: UsageShare[];
+  };
 }

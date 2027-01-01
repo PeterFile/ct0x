@@ -27,13 +27,38 @@ type UsageCall struct {
 	CostUSD           *float64       `json:"cost_usd,omitempty"`
 }
 
+type UsageDimension string
+
+const (
+	UsageByModel UsageDimension = "model"
+	UsageByAgent UsageDimension = "agent"
+)
+
 type UsageQuery struct {
 	PageQuery
 	Scope
 	TaskID, MemberID, SessionID, RunID, AccountID ID
-	Model                                         string
+	Model, ProviderID                             string
 	MissingModel                                  bool
 	From, To                                      time.Time
+	Summary                                       UsageDimension
+	AgentID                                       string
+	Location                                      *time.Location
+}
+
+type UsageAgent struct {
+	BotID ID
+	Name  string
+}
+
+type UsageCompletion struct {
+	MemberID ID
+	TurnID   ID
+}
+
+type UsageSummarySources struct {
+	Agents      map[ID]UsageAgent
+	Completions []UsageCompletion
 }
 
 type UsageSource struct {
@@ -74,6 +99,7 @@ type UsageRow struct {
 
 type UsageTurnCosts struct {
 	Applied         int     `json:"applied"`
+	CoveredCalls    int     `json:"covered_calls,omitempty"`
 	Partial         int     `json:"partial"`
 	Conflicts       int     `json:"conflicts"`
 	ActualUSD       float64 `json:"actual_usd"`
@@ -83,6 +109,8 @@ type UsageTurnCosts struct {
 
 type UsageTotals struct {
 	UsageTokens
+	Incomplete         bool    `json:"incomplete,omitempty"`
+	CompletedTasks     *int    `json:"completed_tasks,omitempty"`
 	Calls              int     `json:"calls"`
 	Aggregates         int     `json:"aggregates"`
 	UnknownCosts       int     `json:"unknown_costs"`
@@ -103,17 +131,24 @@ type UsageDay struct {
 }
 
 type UsageShare struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	ProjectID   ID     `json:"project_id,omitempty"`
-	ProjectName string `json:"project_name,omitempty"`
-	ChannelName string `json:"channel_name,omitempty"`
-	MemberName  string `json:"member_name,omitempty"`
+	ProviderID   string `json:"provider_id,omitempty"`
+	ProviderName string `json:"provider_name,omitempty"`
+	Model        string `json:"model,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	ProjectID    ID     `json:"project_id,omitempty"`
+	ProjectName  string `json:"project_name,omitempty"`
+	ChannelName  string `json:"channel_name,omitempty"`
+	MemberName   string `json:"member_name,omitempty"`
 	UsageTotals
 }
 
 type UsageReport struct {
 	Page[UsageRow]
+	UsageSummaryReport
+}
+
+type UsageSummaryReport struct {
 	Totals   UsageTotals             `json:"totals"`
 	Days     []UsageDay              `json:"days"`
 	Rankings map[string][]UsageShare `json:"rankings"`
