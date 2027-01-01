@@ -332,3 +332,29 @@
 @container chat (max-width: 360px) {
   .live-run { margin-inline: -4px; padding-inline: 4px; }
 }
+
+.handoff-approval {
+  display: grid;
+  gap: var(--space-3);
+  width: min(100%, 37rem);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-card);
+  color: var(--color-text);
+  font-size: var(--text-body);
+}
+
+.handoff-approval > p {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.handoff-approval > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--space-2);
+}

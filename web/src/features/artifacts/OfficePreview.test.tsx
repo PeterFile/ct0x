@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { officeZip } from "../../test/officeZip";
@@ -174,4 +175,33 @@ describe("审阅 Word 和演示文稿", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("损坏");
     expect(screen.getByRole("button", { name: "重新读取" })).toBeVisible();
   });
+});
+
+it("Word 段落刚显示时就能批注首次选区", async () => {
+  const { source } = fixtures({ "1": word("<p><r><t>本期选区</t></r></p>") });
+  let readOnFirstEvent: boolean | undefined;
+  const annotate = vi.fn();
+  const select = () => {
+    const current = screen.queryByText("本期选区");
+    if (!current || readOnFirstEvent !== undefined) return;
+    const range = document.createRange();
+    range.selectNodeContents(current);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const read = vi.spyOn(window, "getSelection");
+    try {
+      document.dispatchEvent(new Event("selectionchange"));
+      readOnFirstEvent = read.mock.calls.length > 0;
+    } finally {
+      read.mockRestore();
+    }
+  };
+  render(<Profiler id="preview" onRender={select}>
+    <OfficePreview {...source(1)} onAnnotate={annotate} />
+  </Profiler>);
+  await screen.findByText("本期选区");
+  expect(readOnFirstEvent).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: "批注选文" }));
+  expect(annotate).toHaveBeenCalledWith(expect.objectContaining({ quote: "本期选区" }), "1");
 });

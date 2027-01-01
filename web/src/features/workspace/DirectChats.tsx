@@ -19,6 +19,8 @@ import { BranchBase, BranchWorktreeField, useBranchWorktree, worktreeUnavailable
 import "./direct-chats.css";
 
 export type DirectList = {
+  groupRevision?: number;
+  openGroup?: (project: string, channel: string) => void;
   chats?: DirectChat[];
   current?: string;
   error?: string;
@@ -214,7 +216,7 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
 
 export function DirectHeader({ chat }: { chat?: DirectChat }) {
   if (!chat) return <div className="direct-heading"><h2>{t("私聊")}</h2></div>;
-  const details = `${chat.bot_name} · ${chat.project_name || t("未关联项目")}${chat.read_only ? t(" · 只读") : ""}`;
+  const details = `${chat.bot_name} · ${chat.project_name || t("未关联项目")}${chat.read_only || chat.handoff ? t(" · 只读") : ""}`;
   return <div className="direct-heading" title={chat.title === chat.bot_name ? details : `${chat.title} · ${details}`}>
     <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={38} />
     <h2 aria-label={chat.title} aria-description={details}>{chat.bot_name}</h2>

@@ -170,13 +170,14 @@ it("定时方案按当前私聊的 ID 显示目标头像与资料，缺少目录
   const bot = { id: current.bot_id, name: current.bot_name, avatar: current.bot_avatar };
   const other = { ...bot, id: "other", avatar: { ...bot.avatar, shape: "cloud" } };
   const open = vi.fn();
+  const message = vi.fn();
   const writes = vi.fn();
   const content = "茉莉和销售专员核对明细";
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
     if (init.method === "POST") writes();
     return Response.json({ ...plan, target: { ...task, project_id: current.project_id, content } });
   });
-  const show = (bots?: typeof bot[]) => <BotLinks bots={bots} onOpen={open}>
+  const show = (bots?: typeof bot[]) => <BotLinks bots={bots} onOpen={open} onMessage={message}>
     <DirectRoutineCard chat={current} message="preview" revision={1} />
   </BotLinks>;
   const view = render(show());
@@ -198,6 +199,7 @@ it("定时方案按当前私聊的 ID 显示目标头像与资料，缺少目录
   expect(screen.getByText(content).querySelector("button")).toBeNull();
   fireEvent.click(link);
   expect(open.mock.calls).toEqual([[current.bot_id]]);
+  expect(message).not.toHaveBeenCalled();
   expect(writes).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
   view.rerender(show([other]));

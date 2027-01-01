@@ -106,7 +106,7 @@ BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能继续执行'); END;
 CREATE TRIGGER IF NOT EXISTS reject_retired_direct_files BEFORE INSERT ON direct_attachments
 WHEN EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=NEW.chat_id)
 BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能上传附件'); END;
-`
+` + botHandoffSchema
 
 const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_id,b.name,b.defaults_json->'$.avatar',
 	COALESCE(c.project_id,''),COALESCE(h.project_name,p.name,''),h.chat_id IS NOT NULL,c.title,c.session_json,c.created_at,c.updated_at,
@@ -115,7 +115,8 @@ const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
 		AND sequence>c.read_sequence ORDER BY sequence LIMIT 1),''),
 	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence),
-	br.branch_json,COALESCE(br.parent_generation,0),wc.identity
+	br.branch_json,COALESCE(br.parent_generation,0),wc.identity,
+	EXISTS(SELECT 1 FROM bot_handoffs d WHERE d.delivery_chat_id=c.id)
 	FROM direct_chats c LEFT JOIN direct_branches br ON br.chat_id=c.id
 	LEFT JOIN direct_branch_checkouts wc ON wc.chat_id=c.id` + directChatVisibility
 
@@ -130,12 +131,15 @@ func scanDirectChat(row scanner) (c domain.DirectChat, err error) {
 	var identity *string
 	err = row.Scan(&c.ID, &c.WorkspaceID, &c.OwnerID, &c.NodeID, &c.BotID, &c.BotName, jsonInto(&c.BotAvatar),
 		&c.ProjectID, &c.ProjectName, &c.ReadOnly, &c.Title, jsonInto(&c.Session), when(&c.CreatedAt), when(&c.UpdatedAt),
-		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread, jsonInto(&c.Branch), &c.ParentGeneration, &identity)
+		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread, jsonInto(&c.Branch), &c.ParentGeneration, &identity, &c.Handoff)
 	if err == nil && (identity != nil) != (c.Branch != nil && c.Branch.Worktree != nil) {
 		return c, domain.PreconditionFailed
 	}
 	if identity != nil {
 		c.WorktreeIdentity = *identity
+	}
+	if c.Handoff {
+		c.FirstUnreadMessageID, c.Unread = "", 0
 	}
 	return
 }
@@ -152,7 +156,7 @@ func (r repository) DirectChat(id domain.ID) (domain.DirectChat, error) {
 func (r repository) InsertDirectChat(c domain.DirectChat) error {
 	err := r.exec(`INSERT INTO direct_chats(id,workspace_id,owner_id,node_id,bot_id,project_id,title,session_json,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, c.ID, c.WorkspaceID, c.OwnerID, c.NodeID, c.BotID, nullZero(c.ProjectID), c.Title, asJSON(c.Session), stamp(c.CreatedAt), stamp(c.UpdatedAt))
-	if err != nil || c.Branch != nil {
+	if err != nil || c.Branch != nil || c.Handoff {
 		return err
 	}
 	return r.exec(`INSERT INTO bot_primary_chats(bot_id,owner_id,chat_id) VALUES(?,?,?)
@@ -174,17 +178,20 @@ const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.s
 	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,''),
 	EXISTS(SELECT 1 FROM direct_team_plans p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
 		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
-    EXISTS(SELECT 1 FROM direct_routines p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
-        AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
-    EXISTS(SELECT 1 FROM direct_routines p WHERE p.notice_id=m.id AND p.chat_id=m.chat_id
-        AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id))
+	EXISTS(SELECT 1 FROM direct_bot_lookups l WHERE l.chat_id=m.chat_id AND (l.input_id=m.id OR l.reply_id=m.id)),
+	EXISTS(SELECT 1 FROM bot_handoffs req WHERE req.source_message_id=m.id AND req.source_chat_id=m.chat_id),
+	EXISTS(SELECT 1 FROM direct_routines p WHERE p.reply_id=m.id AND p.chat_id=m.chat_id
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
+	EXISTS(SELECT 1 FROM direct_routines p WHERE p.notice_id=m.id AND p.chat_id=m.chat_id
+		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id))
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
 	LEFT JOIN direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.Content, when(&m.CreatedAt),
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor, &m.HasTeamPlan, &m.HasRoutine, &m.RoutineNotice)
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor,
+		&m.HasTeamPlan, &m.HasBotLookup, &m.HandoffRequest, &m.HasRoutine, &m.RoutineNotice)
 	return
 }
 

@@ -57,7 +57,7 @@ func TestRoutineChineseTimeAndOrigin(t *testing.T) {
 			t.Error("研究对象被误判为来源", task)
 		}
 	}
-	for _, reported := range []string{"摘自网页：汇总销售日报", "原话：请汇总销售日报", "请勿汇总销售日报"} {
+	for _, reported := range []string{"摘自网页：汇总销售日报", "原话：请汇总销售日报", "请勿汇总销售日报", "整理发给小圆的销售日报"} {
 		if directTaskKey(domain.DirectChat{}, domain.DirectLocalInput, domain.DirectMessageInput{Content: reported}) != "" {
 			t.Error("不能计入重复任务", reported)
 		}

@@ -16,7 +16,8 @@ const routineEditLink = `(?:到|为|成|至)`
 var (
 	routineNegated      = regexp.MustCompile(`不|请勿|严禁|禁止|别(?:再|去|给|替|为|帮|把|每|定时|设|发|在)|先别|暂(?:时)?别|并非|无需|莫要|无须|拒绝|切勿`)
 	routineDurationTail = regexp.MustCompile(`^\s*(?:零|又|加上|加)?([0-9一二三四五六七八九十两半]{1,3})\s*分钟?`)
-	routineExcluded     = regexp.MustCompile(`(?i)[吗呢么？?「」『』“”‘’"'<>{}\[\]#\n\r]|不(?:要|用|能|可|需|是|想|必)|取消|停止|暂停|撤销|暂缓|先别|别再|请别|^(?:别|勿|没|无|如果|假如|是否|有人|他|她|据说|记住|记下)|如果|假设|示例|例子|举例|比如|例如|提示词|转述|引述|复述|引用|解释|翻译这|说[过的了：:]|有人问|这句话|能否|可否|怎么|如何|为何|为什么|多少|几点|发来|以下内容|假想|模拟|预览|讨论|想知道|要不要|不用|不要|当作|网页内容|https?://|www\.|/api/|\b(?:gmail|slack|webhook|github|linear)\b|专属邮箱|网页监控|监控网页|监控网站|网站监控|自动升级|监测网站|自动外发|代发邮件|发(?:送)?(?:电子)?邮件|发送到邮箱|发到邮箱|触发器|问我|创建.{0,20}(?:bot|助手|团队)|转交|[发送转]给[^我]|派给|交给|联系.*bot`)
+	routineExcluded     = regexp.MustCompile(`(?i)[吗呢么？?「」『』“”‘’"'<>{}\[\]#\n\r]|不(?:要|用|能|可|需|是|想|必)|取消|停止|暂停|撤销|暂缓|先别|别再|请别|^(?:别|勿|没|无|如果|假如|是否|有人|他|她|据说|记住|记下)|如果|假设|示例|例子|举例|比如|例如|提示词|转述|引述|复述|引用|解释|翻译这|说[过的了：:]|有人问|这句话|能否|可否|怎么|如何|为何|为什么|多少|几点|发来|以下内容|假想|模拟|预览|讨论|想知道|要不要|不用|不要|当作|网页内容|https?://|www\.|/api/|\b(?:gmail|slack|webhook|github|linear)\b|专属邮箱|网页监控|监控网页|监控网站|网站监控|自动升级|监测网站|自动外发|代发邮件|发(?:送)?(?:电子)?邮件|发送到邮箱|发到邮箱|触发器|问我|创建.{0,20}(?:bot|助手|团队)`)
+	routineContact      = regexp.MustCompile(`(?i)转交|[发送转]给[^我]|派给|交给|联系.*bot`)
 	routineIntent       = regexp.MustCompile(`定时|例行任务|重复计划|提醒我|每[隔天日周月个逢一二三四五六七八九十两百半0-9]|工作日|每天|每星期|每礼拜|明天|后天|今天.{0,6}(?:点|:|：)|[0-9]+月[0-9]+日`)
 	routineEditLead     = regexp.MustCompile(`^` + routineEditVerb + `(.{1,130}?)` + routineEditLink + `\s*(.+)$`)
 	ambiguousEdit       = regexp.MustCompile(`^(?:` + routineEditVerb + `|推迟|提前|(?:把|将).*(?:提前|推迟))`)
@@ -145,6 +146,10 @@ func routineDays(period string) []int {
 }
 
 func routineEligible(text string) bool {
+	return directTaskEligible(text) && !routineContact.MatchString(text)
+}
+
+func directTaskEligible(text string) bool {
 	return len(text) <= 2048 && !strings.ContainsRune(text, 96) && !routineExcluded.MatchString(text) && !reportedBotRequest(text) && !routineNegated.MatchString(text) && publicBotText(text) == text
 }
 

@@ -54,6 +54,7 @@ async page => {
     }
     await control.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
     await frame();
+    if (await control.evaluate(node => node.tagName === "BUTTON")) await control.click({ trial: true });
     const bad = await control.evaluate(node => {
       const card = node.closest(".direct-routine") ?? node;
       if (document.documentElement.scrollWidth > innerWidth || card.scrollWidth > card.clientWidth + 1) return "横向溢出";

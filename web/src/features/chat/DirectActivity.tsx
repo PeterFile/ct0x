@@ -15,9 +15,10 @@ import { Dialog } from "../../ui/Dialog";
 import { directReconcileWarning } from "../workspace/writeDetails";
 import { toolAction } from "../toolAction";
 import type { useTimeline } from "./history";
-import { phases } from "./liveStatus";
+import { directRosterNotice, phases } from "./liveStatus";
 import type { PreviewReference } from "./MessageContent";
 import { StreamingMessage } from "./StreamingMessage";
+import { HandoffApproval } from "./BotHandoffs";
 
 const statuses = {
   queued: "排队中", starting: "正在启动", running: "生成中", succeeded: "已结束",
@@ -116,12 +117,14 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   const published = (state === "failed" || state === "aborted") && publishedId &&
     messages.some(message => message.id === publishedId && message.source_kind === "platform");
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
-  if (!visible || !error && !confirmed && !showRun) return null;
+  if (!visible || !error && !confirmed && !showRun && !data?.handoffs?.length) return null;
   const phase = active && !error ? data?.phase : undefined;
   const step = phase === "working" && data?.tool ? toolAction(publicTool(data.tool)).name : undefined;
   const mood = error || !active ? undefined : waiting ? "question" :
     phase === "working" || phase === "responding" || phase === "thinking" ? phase : "waiting";
   return <section className="live-activity" aria-label={t("当前运行")}>
+    {data?.handoffs?.map(item => <HandoffApproval key={item.id} chat={chat.id} item={item}
+      fresh={fresh && !error} refresh={() => { poll(); refresh(); }} />)}
     {confirmed && <Toast compact className="history-state" items={[{
       id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
     }]} onDismiss={() => setConfirmed("")} />}
@@ -134,7 +137,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
           <BotLink botId={chat.bot_id} plain><Avatar id={chat.bot_id} size={40} mood={mood} /></BotLink>
           <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : step || (phase && phases[phase]) || t(statuses[state])}</small>
         </div>
-        {data.reason && <p role="alert" className="live-reason">{data.reason}</p>}
+        {data.reason && <p role="alert" className="live-reason">{directRosterNotice(data.reason) ?? data.reason}</p>}
         {!error && state === "unknown" && validId(data.turn_id) &&
           <ReconcileDirect key={data.turn_id} chat={chat} turn={data.turn_id} fresh={fresh}
             onSettled={turn => { setConfirmed(turn); refresh(); }} />}

@@ -1,5 +1,6 @@
 import { t } from "../../i18n/chat";
 import type { Message, Task } from "../../api/types";
+import { directRosterNotice } from "./liveStatus";
 
 type Notice = { text: string; area?: string; result?: "partial" | "blocked"; limit?: string; counts?: string };
 
@@ -31,6 +32,10 @@ export function messageNotice(message: Message, task?: Task): Notice | undefined
   const { content, task_id, subarea_id } = message;
   const linked = task && task.id === task_id && task.project_id === message.project_id && task.channel_id === message.channel_id;
   if (message.source_kind === "platform" && message.sender_id === "platform") {
+    if (message.direct_chat_id && message.reply_to_message_id && !message.inherited_author) {
+      const text = directRosterNotice(content);
+      if (text) return { text };
+    }
     const limit = message.reply_to_message_id && content.match(stopped);
     const reason = limit && limits.get(limit[1])?.();
     if (limit && reason) return {

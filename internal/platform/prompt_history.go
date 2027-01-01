@@ -155,7 +155,7 @@ func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input
 			continue
 		}
 		peer := publicMember(member)
-		card := contextpack.Teammate{ID: member.ID, Name: textExcerpt(peer.Name, 100), Role: textExcerpt(peer.Role, 200)}
+		card := teammateCard(member.ID, peer.Name, peer.Role)
 		if member.TaskID == "" && len(input.Teammates) < 20 {
 			if choosePeers {
 				card.Discussion = &contextpack.DiscussionCandidate{Available: s.eligibleChatMember(job.node, p, member), LatestPost: latest[member.ID]}

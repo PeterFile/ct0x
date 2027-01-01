@@ -57,11 +57,12 @@ func remoteTeamHost(ctx context.Context) domain.ExecutionNodeID {
 }
 
 type remoteAccess struct {
-	TeamGroups    bool                   `json:"team_groups,omitempty"`
-	TeamName      string                 `json:"team_name,omitempty"`
-	Workspace     bool                   `json:"workspace"`
-	TeamWorkspace bool                   `json:"team_workspace,omitempty"`
-	TeamHostID    domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	TeamGroupAuthors bool                   `json:"team_group_authors,omitempty"`
+	TeamGroups       bool                   `json:"team_groups,omitempty"`
+	TeamName         string                 `json:"team_name,omitempty"`
+	Workspace        bool                   `json:"workspace"`
+	TeamWorkspace    bool                   `json:"team_workspace,omitempty"`
+	TeamHostID       domain.ExecutionNodeID `json:"team_host_id,omitempty"`
 }
 
 func NewRemoteHandler(service domain.Service) (http.Handler, error) {
@@ -73,6 +74,7 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 		grant := remoteAccess{Workspace: remote.WorkspaceAccess(q.ctx), TeamWorkspace: workspace.TeamHostID != "", TeamHostID: remoteTeamHost(q.ctx)}
 		if grant.TeamHostID != "" {
 			grant.TeamGroups = true
+			grant.TeamGroupAuthors = true
 			grant.TeamName = workspace.Name
 		}
 		return grant, nil
@@ -173,6 +175,7 @@ type remoteChat struct {
 	ProjectID            domain.ID              `json:"project_id,omitempty"`
 	ProjectName          string                 `json:"project_name,omitempty"`
 	ReadOnly             bool                   `json:"read_only,omitempty"`
+	Handoff              bool                   `json:"handoff,omitempty"`
 	Branch               *remoteBranch          `json:"branch,omitempty"`
 }
 
@@ -202,9 +205,11 @@ type remoteActivity struct {
 }
 
 type remoteRun struct {
-	ID         domain.ID       `json:"id"`
-	State      domain.RunState `json:"state"`
-	MemberName string          `json:"member_name,omitempty"`
+	TeamHostID domain.ExecutionNodeID `json:"team_host_id,omitempty"`
+	MemberID   domain.ID              `json:"member_id,omitempty"`
+	ID         domain.ID              `json:"id"`
+	State      domain.RunState        `json:"state"`
+	MemberName string                 `json:"member_name,omitempty"`
 }
 
 func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V] {
@@ -217,7 +222,7 @@ func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V]
 
 func chatSummary(c domain.DirectChat) remoteChat {
 	chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
-		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly}
+		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly || c.Handoff, Handoff: c.Handoff && !c.ReadOnly}
 	if b := c.Branch; b != nil {
 		chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
 	}
@@ -360,8 +365,17 @@ func remoteChatRoutes(s domain.Service, workspace bool) []Route {
 				return domain.Page[remoteRun]{}, domain.Invalid
 			}
 			page, err := s.AgentRuns(q.ctx, q.scope, "", q.page)
+			var host domain.ExecutionNodeID
+			if remoteTeamHost(q.ctx) != "" && len(page.Items) > 0 {
+				host, _ = teamGroupHost(s, q)
+			}
 			return remotePage(page, func(run domain.AgentRun) remoteRun {
-				return remoteRun{ID: run.ID, State: run.State, MemberName: domain.PublicBotText(run.MemberName)}
+				result := remoteRun{ID: run.ID, State: run.State, MemberName: domain.PublicBotText(run.MemberName)}
+				if host != "" && run.Scope == q.scope {
+					result.TeamHostID = host
+					result.MemberID = run.MemberID
+				}
+				return result
 			}), err
 		}),
 	}

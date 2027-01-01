@@ -1,5 +1,6 @@
 import { BrowserSettings } from "../features/browser/BrowserDevice";
 import { useState } from "react";
+import { BotMessaging } from "../features/chat/BotHandoffs";
 import { getLocale, setLocale, useLocale, type Locale } from "../i18n";
 import { t } from "../i18n/shell";
 import { PageHeader } from "../ui/PageHeader";
@@ -22,8 +23,8 @@ export function LanguagePicker({ persist = true }: { persist?: boolean }) {
   </div>;
 }
 
-export function GeneralSettings({ browserSharing }: { browserSharing?: boolean }) {
-  return <div>
+export function GeneralSettings({ botRevision, browserSharing }: { botRevision: number; browserSharing?: boolean }) {
+  return <div className="ws-stack">
     <PageHeader title={t("通用设置")} />
     <div className="settings-language">
       <div>
@@ -32,6 +33,7 @@ export function GeneralSettings({ browserSharing }: { browserSharing?: boolean }
       </div>
       <LanguagePicker />
     </div>
+    <BotMessaging revision={botRevision} />
     {browserSharing && <BrowserSettings />}
   </div>;
 }

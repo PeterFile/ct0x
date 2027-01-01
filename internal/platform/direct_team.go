@@ -66,14 +66,18 @@ func teamNameAvailable(r domain.Reader, bots []domain.PlannedBot) error {
 	return nil
 }
 
-func (s *Service) createPlannedBots(tx domain.Transaction, events *[]domain.Event, plan *domain.DirectTeamPlan) ([]domain.Bot, error) {
+func (s *Service) createPlannedBots(tx domain.Transaction, events *[]domain.Event, plan *domain.DirectTeamPlan, publish bool) ([]domain.Bot, error) {
 	created := make([]domain.Bot, 0, len(plan.Bots))
 	for i, member := range plan.Bots {
-		bot, err := s.saveBot(tx, events, "", domain.BotInput{
+		input := domain.BotInput{
 			Name: member.Name, Role: member.Role, Avatar: member.Avatar,
 			ProviderID: plan.Model.ProviderID, Model: &plan.Model.Model, ThinkingLevel: &plan.Model.ThinkingLevel,
 			Tools: []domain.ToolName{domain.ToolReadHistory},
-		})
+		}
+		if publish {
+			input.PublicRole = &member.Role
+		}
+		bot, err := s.saveBot(tx, events, "", input)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +166,7 @@ func (s *Service) applyDirectAction(tx domain.Transaction, events *[]domain.Even
 		message.Content = "方案中的名称或人数与请求不同，请先核对。"
 		return plan, nil, nil
 	}
-	created, err := s.createPlannedBots(tx, events, plan)
+	created, err := s.createPlannedBots(tx, events, plan, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -183,6 +187,9 @@ func (s *Service) DirectTeamPlan(ctx context.Context, chat, message domain.ID) (
 		if err == nil && p.State == domain.DirectTeamPending && !now().Before(p.ExpiresAt) {
 			p.State = domain.DirectTeamExpired
 		}
+		if err == nil {
+			_, err = reviewTeam(r, c, &p)
+		}
 		return p, err
 	})
 }
@@ -191,13 +198,15 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 	if remote.DeviceID(ctx) != "" {
 		return domain.DirectTeamPlan{}, domain.Forbidden
 	}
-	if in.Action != "create" && in.Action != "dismiss" {
+	group := in.Action == "create_group" || in.Action == "group"
+	if !group && in.Action != "create" && in.Action != "dismiss" || in.Action == "dismiss" && in.PublishRoles ||
+		(group || in.PublishRoles) != (in.Review != "") {
 		return domain.DirectTeamPlan{}, domain.Invalid
 	}
 	var created []domain.Bot
 	var plan domain.DirectTeamPlan
 	var c domain.DirectChat
-	result, err := guardedMutation(ctx, s, "decide_direct_team", domain.LocalUser, message, m, func(tx domain.Transaction) error {
+	_, err := guardedMutation(ctx, s, "decide_direct_team", domain.LocalUser, message, m, func(tx domain.Transaction) error {
 		var err error
 		c, err = s.directChat(tx, chat)
 		if err != nil {
@@ -206,61 +215,103 @@ func (s *Service) DecideDirectTeam(ctx context.Context, chat, message domain.ID,
 		plan, err = tx.DirectTeamPlan(c.ID, message)
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.DirectTeamPlan, error) {
-		if plan.State != domain.DirectTeamPending {
+		alreadyCreated := in.Action == "group"
+		if plan.Group != nil || alreadyCreated && plan.State != domain.DirectTeamCreated || !alreadyCreated && plan.State != domain.DirectTeamPending {
 			return plan, domain.Problem{Code: domain.Conflict, Message: "组队方案已处理，请查看最新结果"}
 		}
 		if in.Action == "dismiss" {
 			plan.State = domain.DirectTeamDismissed
-		} else {
-			if !now().Before(plan.ExpiresAt) {
-				return plan, domain.Problem{Code: domain.Conflict, Message: "组队方案已过期，请重新规划"}
-			}
-			if err := checkDirectOutcome(tx, c.ID); err != nil {
-				return plan, err
-			}
-			turn, err := tx.DirectTurn(plan.SourceTurnID)
-			if err != nil || c.Branch != nil || !verifiedDirectProposalTurn(turn, c.ID, message) {
-				return plan, domain.Forbidden
-			}
-			source, err := tx.DirectMessage(c.ID, turn.MessageID)
-			if err != nil || source.SourceKind != domain.SourceUser || source.SenderID != c.OwnerID ||
-				source.Sequence != turn.ContextThrough || source.ReplyToMessageID != "" || source.InheritedAuthor != "" || reportedBotRequest(source.Content) {
-				return plan, domain.Problem{Code: domain.Forbidden, Message: "无法核实原始组队指令，请在私聊中直接说明你的要求。"}
-			}
-			if requestedTeam(source.Content).kind == "" {
-				valid, err := tx.RepeatedDirectTask(turn, turn.UpdatedAt.AddDate(0, 0, -30))
-				if err != nil {
-					return plan, err
-				}
-				if !valid || !canSuggestBot(source.Content) {
-					return plan, domain.Forbidden
-				}
-			}
-			target, err := s.newDirectTarget(tx, c.DirectChatInput)
+			emit(events, domain.EventDirectChat, domain.Scope{}, c.ID)
+			return plan, tx.ResolveDirectTeamPlan(plan)
+		}
+		if !alreadyCreated && !now().Before(plan.ExpiresAt) {
+			return plan, domain.Problem{Code: domain.Conflict, Message: "组队方案已过期，请重新规划"}
+		}
+		if err := checkDirectOutcome(tx, c.ID); err != nil {
+			return plan, err
+		}
+		turn, err := tx.DirectTurn(plan.SourceTurnID)
+		if err != nil || c.Branch != nil || !verifiedDirectProposalTurn(turn, c.ID, message) {
+			return plan, domain.Forbidden
+		}
+		source, err := tx.DirectMessage(c.ID, turn.MessageID)
+		if err != nil || source.SourceKind != domain.SourceUser || source.SenderID != c.OwnerID ||
+			source.Sequence != turn.ContextThrough || source.ReplyToMessageID != "" || source.InheritedAuthor != "" || reportedBotRequest(source.Content) {
+			return plan, domain.Problem{Code: domain.Forbidden, Message: "无法核实原始组队指令，请在私聊中直接说明你的要求。"}
+		}
+		if requestedTeam(source.Content).kind == "" {
+			valid, err := tx.RepeatedDirectTask(turn, turn.UpdatedAt.AddDate(0, 0, -30))
 			if err != nil {
 				return plan, err
 			}
-			if !target.bot.UpdatedAt.Equal(plan.SourceVersion) || target.bot.BotModel != plan.Model {
-				return plan, domain.Problem{Code: domain.Conflict, Message: "Bot 配置已更新，请重新规划"}
+			if !valid || !canSuggestBot(source.Content) {
+				return plan, domain.Forbidden
 			}
+		}
+		target, err := s.newDirectTarget(tx, c.DirectChatInput)
+		if err != nil {
+			return plan, err
+		}
+		if !target.bot.UpdatedAt.Equal(plan.SourceVersion) || target.bot.BotModel != plan.Model {
+			return plan, domain.Problem{Code: domain.Conflict, Message: "Bot 配置已更新，请重新规划"}
+		}
+		if group && (len(plan.Bots) < domain.MinBotGroupMembers || len(plan.Bots) > domain.MaxBotGroupMembers) {
+			return plan, domain.Problem{Code: domain.Invalid, Message: "建群需要同一主机上的 2 到 6 个 Bot"}
+		}
+		if in.Review != "" {
+			bots, err := reviewTeam(tx, c, &plan)
+			if err != nil {
+				return plan, err
+			}
+			if in.Review != plan.Review || in.PublishRoles && !plan.CanPublish {
+				return plan, domain.Problem{Code: domain.Conflict, Message: "团队资料已变化，请重新核对成员和公开范围"}
+			}
+			if alreadyCreated && in.PublishRoles {
+				if err := s.publishTeamRoles(tx, events, bots); err != nil {
+					return plan, err
+				}
+			}
+		}
+		var text string
+		if !alreadyCreated {
 			if err := teamNameAvailable(tx, plan.Bots); err != nil {
 				return plan, err
 			}
-			created, err = s.createPlannedBots(tx, events, &plan)
+			created, err = s.createPlannedBots(tx, events, &plan, in.PublishRoles)
 			if err != nil {
 				return plan, err
 			}
-			note := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.Platform, domain.SourcePlatform, teamCreatedText(plan.Bots), domain.Message{})
-			note.DirectChatID = c.ID
-			if _, err := tx.InsertDirectMessage(note); err != nil {
+			if err := tx.ResolveDirectTeamPlan(plan); err != nil {
 				return plan, err
 			}
+			text = teamCreatedText(plan.Bots)
+		}
+		if group {
+			channel, err := s.createTeamGroup(tx, events, plan)
+			if err != nil {
+				return plan, err
+			}
+			plan.Group = &domain.DirectTeamGroup{Scope: domain.Scope{ProjectID: channel.ProjectID, ChannelID: channel.ID}, Name: channel.Name}
+			text += "已创建群聊「" + channel.Name + "」。"
+		}
+		if in.PublishRoles {
+			plan.RolesPublished = true
+			text += "已向工作区公开团队职责。"
+		}
+		plan.Review, plan.CanPublish = "", false
+		note := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.Platform, domain.SourcePlatform, text, domain.Message{})
+		note.DirectChatID = c.ID
+		if _, err := tx.InsertDirectMessage(note); err != nil {
+			return plan, err
 		}
 		emit(events, domain.EventDirectChat, domain.Scope{}, c.ID)
-		return plan, tx.ResolveDirectTeamPlan(plan)
+		return plan, nil
 	})
-	if err == nil && len(created) > 0 {
+	if err != nil {
+		return domain.DirectTeamPlan{}, err
+	}
+	if len(created) > 0 {
 		s.ensureBotDocuments(ctx, created, true)
 	}
-	return result, err
+	return s.DirectTeamPlan(ctx, chat, message)
 }

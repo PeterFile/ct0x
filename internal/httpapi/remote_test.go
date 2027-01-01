@@ -118,13 +118,15 @@ func (remoteReader) Conversations(context.Context) (domain.Conversations, error)
 	return domain.Conversations{Items: []domain.Conversation{
 		{Channel: &domain.Channel{ID: "c", ProjectID: "p", ChannelInput: domain.ChannelInput{Name: "频道", Description: "private"}}, Pinned: true},
 		{DirectChatID: "branch"},
-	}, Bots: []domain.BotConversation{{LastMessage: "private"}}}, nil
+	}, Bots: []domain.BotConversation{{Role: "private", ProviderID: "private", Model: "private", LastMessage: "private"}}}, nil
 }
 
 func (remoteReader) DirectChats(context.Context, domain.PageQuery) (domain.Page[domain.DirectChat], error) {
 	return domain.Page[domain.DirectChat]{Items: []domain.DirectChat{{
 		ID: "branch", DirectChatInput: domain.DirectChatInput{Title: "分支", BotID: "b"}, BotName: "小禾", ReadOnly: true,
 		Branch: &domain.ChatBranch{SourceTitle: "来源", AnchorMessageID: "m", Model: &domain.BotModel{ProviderID: "private"}, Worktree: &domain.BranchWorktree{RepositoryName: "private"}},
+	}, {
+		ID: "delivery", DirectChatInput: domain.DirectChatInput{Title: "交接", BotID: "peer"}, BotName: "小圆", Handoff: true,
 	}}}, nil
 }
 
@@ -132,7 +134,7 @@ func (remoteReader) DirectActivity(_ context.Context, id domain.ID) (domain.Dire
 	if id != "branch" {
 		return domain.DirectActivity{}, domain.Problem{Code: domain.NotFound, Message: "private", NativeReview: &domain.NativeReconcileReview{}}
 	}
-	return domain.DirectActivity{State: domain.RunRunning, Text: "正在工作", Reason: "private"}, nil
+	return domain.DirectActivity{State: domain.RunRunning, Text: "正在工作", Reason: "private", Handoffs: []domain.HandoffPreview{{Content: "private"}}}, nil
 }
 
 func (remoteReader) History(_ context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
@@ -161,7 +163,7 @@ func TestRemoteReads(t *testing.T) {
 	for route, want := range map[string]string{
 		"/projects?before=first&limit=2":               `{"items":[{"id":"p","name":"项目"}],"next_cursor":"next"}`,
 		"/conversations":                               `{"items":[{"channel":{"id":"c","project_id":"p","name":"频道"},"pinned":true},{"direct_chat_id":"branch","pinned":false}]}`,
-		"/direct-chats":                                `{"items":[{"id":"branch","bot_id":"b","title":"分支","bot_name":"小禾","read_only":true,"branch":{"source_title":"来源","anchor_message_id":"m"}}],"next_cursor":""}`,
+		"/direct-chats":                                `{"items":[{"id":"branch","bot_id":"b","title":"分支","bot_name":"小禾","read_only":true,"branch":{"source_title":"来源","anchor_message_id":"m"}},{"id":"delivery","bot_id":"peer","title":"交接","bot_name":"小圆","read_only":true,"handoff":true}],"next_cursor":""}`,
 		"/direct-chats/branch/activity":                `{"state":"running","text":"正在工作"}`,
 		"/projects/p/channels/c/messages?subarea_id=s": `{"items":[{"id":"m","project_id":"p","channel_id":"c","content":"收到","sender_id":"user","source_kind":"local_user_chat","sequence":3,"created_at":"0001-01-01T00:00:00Z"}],"next_cursor":""}`,
 		"/direct-chats/branch/messages":                `{"items":[{"id":"d","direct_chat_id":"branch","inherited_author":"小禾","sender_id":"b","content":"你好","source_kind":"member","sequence":1,"created_at":"0001-01-01T00:00:00Z"}],"next_cursor":""}`,

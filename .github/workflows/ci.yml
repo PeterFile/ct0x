@@ -36,16 +36,31 @@ jobs:
   go_race_matrix:
     name: Plan Go race shards
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      artifact: ${{ steps.plan.outputs.artifact }}
+      checksum: ${{ steps.plan.outputs.checksum }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - id: plan
         run: |
           matrix=$(python3 .github/scripts/go_race.py matrix)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          go test -race -c -o "$RUNNER_TEMP/platform.test" ./internal/platform
+          echo "artifact=platform-race-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/platform.test" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.plan.outputs.artifact }}
+          path: ${{ runner.temp }}/platform.test
+          if-no-files-found: error
+          retention-days: 3
 
   go_race:
     name: Go race (${{ matrix.shard }})
@@ -62,10 +77,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v5
+        if: startsWith(matrix.shard, 'platform-')
+        with:
+          name: ${{ needs.go_race_matrix.outputs.artifact }}
+          path: ${{ runner.temp }}/race
       - name: Go test (-race)
         env:
           RACE_SHARD: ${{ matrix.shard }}
-        run: python3 .github/scripts/go_race.py test "$RACE_SHARD"
+          PLATFORM_SHA256: ${{ needs.go_race_matrix.outputs.checksum }}
+        run: |
+          if [[ "$RACE_SHARD" == platform-* ]]; then
+            binary="$RUNNER_TEMP/race/platform.test"
+            printf '%s  %s\n' "$PLATFORM_SHA256" "$binary" | sha256sum --check
+            chmod 700 "$binary"
+            python3 .github/scripts/go_race.py test "$RACE_SHARD" "$binary"
+          else
+            python3 .github/scripts/go_race.py test "$RACE_SHARD"
+          fi
 
   linux_native_boundaries:
     name: Linux CLI and isolated adapters
@@ -128,9 +157,6 @@ jobs:
           AW_REQUIRE_LINUX_SANDBOX: '1'
           AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
         run: |
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/localsandbox \
-            TestLinuxLandlockDenyVisiblePaths TestLinuxPinnedVerifierReadOnly TestLinuxPrivateLoopbackScope \
-            TestLinuxSandboxIsolatedCompanion TestLinuxSandboxScopeAndDrain
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/provider \
             TestNativeCodexControlKernelBoundary TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams \
             TestNativeCodexControlMCPURL TestNativeCodexControlModelOnlyKernelBoundary \
@@ -146,7 +172,7 @@ jobs:
             TestNonInteractiveResumesAndCompacts TestNonInteractiveMemberMCP TestNonInteractiveResumeCancellation \
             TestDirectTerminalDriver TestPTYAgentCapabilities/direct=true TestPTYAgentCapabilities/direct=false \
             TestOpenCodeDirectLaunch TestAdapterProxyRevokedWithExecution TestAdapterCapabilityRegistration TestProductionAdapterRejectsInvalidCapabilities \
-            TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
+            TestProductionAdapterPolicyReadBoundary TestAdapterRelayInput TestRestrictedPTYAgent TestRestrictedTerminalDriver \
             TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
             TestNativeExecutionScopePinsMatchingTerminalTree TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement \
@@ -155,11 +181,6 @@ jobs:
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
             TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
             TestFifthDriverEndToEnd
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
-            TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
-            TestNativeInventoryRejectsReplacedRootsAndLimits
-          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/store \
-            TestRetiredNativeExecutionRequiresScopedPlatformRecord
           python3 .github/scripts/go_required.py --race --timeout 6m ./cmd/workspace \
             TestWorkspaceSchedulesRestrictedPTYAgent
 
@@ -180,6 +201,19 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
+      - name: Verify Linux sandbox and workspace recovery
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+          AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
+        run: |
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/localsandbox \
+            TestLinuxLandlockDenyVisiblePaths TestLinuxPinnedVerifierReadOnly TestLinuxPrivateLoopbackScope \
+            TestLinuxSandboxIsolatedCompanion TestLinuxSandboxScopeAndDrain
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
+            TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
+            TestNativeInventoryRejectsReplacedRootsAndLimits
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/store \
+            TestRetiredNativeExecutionRequiresScopedPlatformRecord
       - name: Verify offline setup and delivery for selected repositories
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'

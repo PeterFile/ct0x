@@ -12,7 +12,7 @@ import { MessageContent } from "../chat/MessageContent";
 import { runStates } from "../operations/tasks";
 import { useForeground } from "./useForeground";
 
-type Chat = Pick<DirectChat, "id" | "title" | "bot_name" | "project_name" | "read_only"> & {
+type Chat = Pick<DirectChat, "id" | "title" | "bot_id" | "bot_name" | "project_name" | "read_only"> & {
   branch?: Pick<ChatBranch, "source_title" | "anchor_message_id">;
 };
 type Item = Pick<ConversationItem, "pinned" | "direct_chat_id"> & {
@@ -20,7 +20,7 @@ type Item = Pick<ConversationItem, "pinned" | "direct_chat_id"> & {
 };
 type Run = Pick<AgentRun, "id" | "state" | "member_name">;
 type Row = { path: string; title: string; detail: string; pinned: boolean } & (
-  { chat: Chat; channel?: never } | { chat?: never; channel: NonNullable<Item["channel"]> }
+  { chat: Chat; channel?: never; authors: ReadonlyMap<string, string> } | { chat?: never; channel: NonNullable<Item["channel"]> }
 );
 
 async function conversations(signal: AbortSignal) {
@@ -31,6 +31,7 @@ async function conversations(signal: AbortSignal) {
   ]);
   const names = new Map(projects.map(p => [p.id, p.name]));
   const direct = new Map(chats.map(chat => [chat.id, chat]));
+  const authors = new Map(chats.map(chat => [chat.bot_id, chat.bot_name]));
   const rows: Row[] = [];
   for (const { pinned = false, channel, direct_chat_id } of index.items ?? []) {
     if (channel) {
@@ -41,7 +42,7 @@ async function conversations(signal: AbortSignal) {
       const chat = direct_chat_id && direct.get(direct_chat_id);
       if (!chat) continue;
       const detail = [chat.project_name, chat.branch ? t("分支") : t("私聊"), chat.bot_name, chat.read_only && t("历史")].filter(Boolean).join(" · ");
-      rows.push({ path: directPath(chat.id), chat, pinned, title: chat.title, detail });
+      rows.push({ path: directPath(chat.id), chat, authors, pinned, title: chat.title, detail });
     }
   }
   return rows.sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -129,7 +130,7 @@ function Reader({ row, back }: { row: Row; back: () => void }) {
           {data.older && <Button variant="link" onClick={() => page(data.older)}>{t("查看更早消息")}</Button>}
           {!data.items.length && <EmptyState title={t("暂无消息")} />}
           {data.items.map(message => <article key={message.id}>
-            <strong>{message.inherited_author || (message.sender_id === "user" ? t("我") : message.source_kind === "platform" ? t("系统") : chat?.bot_name || message.sender_id)}</strong>
+            <strong>{message.inherited_author || (message.sender_id === "user" ? t("我") : message.source_kind === "platform" ? t("系统") : row.chat ? row.authors.get(message.sender_id) || message.sender_id : message.sender_id)}</strong>
             <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>
             <MessageContent staticLinks path={path} content={message.content} />
           </article>)}

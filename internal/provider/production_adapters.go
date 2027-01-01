@@ -206,7 +206,8 @@ type adapterTerminal struct {
 type adapterSandbox struct {
 	root, profile, work, binary          string
 	args, readOnly, writable, ports, env []string
-	worktreeMarkers                      []string
+	readOnlyFiles                        []string
+	restrictExecutables                  bool
 	proxySock                            string
 	proxyPort                            uint16
 	terminal                             *adapterTerminal
@@ -476,11 +477,20 @@ func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, term
 		}
 	}
 	env = cleanProcessEnv(env, workDir)
-	readOnlyRoots, writableRoots, markers := d.workspaceGrants(req, writableRoots)
+	readOnlyRoots, writableRoots, readOnlyFiles := d.workspaceGrants(req, writableRoots)
+	relay := req.Boundary != nil && req.Boundary.Relay != nil
+	if relay {
+		if workDir != req.CWD || terminal != nil {
+			return nil, domain.Invalid
+		}
+		if input := req.Boundary.Relay.Input; input != "" {
+			readOnlyFiles = []string{filepath.Join(workDir, input)}
+		}
+	}
 	cmd, err := policySandboxCommand(adapterSandbox{
 		root: capsule.root, profile: profileDir, work: workDir, binary: capsule.executable,
-		args: d.Args, readOnly: readOnlyRoots, writable: writableRoots, worktreeMarkers: markers, ports: loopbackPorts, env: env,
-		proxySock: proxySock, proxyPort: proxyPort, terminal: terminal, scoped: d.production.mode == adapterScoped,
+		args: d.Args, readOnly: readOnlyRoots, writable: writableRoots, readOnlyFiles: readOnlyFiles, ports: loopbackPorts, env: env,
+		proxySock: proxySock, proxyPort: proxyPort, terminal: terminal, scoped: d.production.mode == adapterScoped, restrictExecutables: relay,
 	})
 	if err != nil {
 		return nil, err

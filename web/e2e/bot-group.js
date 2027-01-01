@@ -289,9 +289,10 @@ async page => {
     const event = timeline.locator('article[data-message="' + notice.id + '"]');
     await event.getByText(content, { exact: true }).waitFor();
     const member = joins.find(item => item.id === sender);
-    const link = event.getByRole("button", { name: "查看 Bot " + member.name, exact: true });
+    const link = event.getByRole("button", { name: "提及 " + member.name, exact: true });
     await link.locator("svg.avatar-art").waitFor();
     if (await link.textContent() !== member.name) throw Error("群聊通知未保留原成员名称");
+    if (await link.isDisabled() !== (sender === left.id)) throw Error("重入前后的通知未按原成员身份限制提及");
   }
   const rejoined = joins.find(item => item.bot_id === left.bot_id && item.id !== left.id);
   const pastReply = before.find(item => item.sender_id === left.id);
@@ -411,11 +412,13 @@ async page => {
   await capture("group-language", 1440);
   const exit = notices.find(item => item.sender_id === left.id && item.content === left.name + " 退出了群聊");
   const exitRow = by("region", "Message timeline").locator('article[data-message="' + exit.id + '"]');
-  await exitRow.getByRole("button", { name: "View Bot " + left.name, exact: true }).click();
+  const pastMention = exitRow.getByRole("button", { name: "Mention " + left.name, exact: true });
+  if (!await pastMention.isDisabled()) throw Error("旧退出通知不应提及重入成员");
+  await historical.click();
   const profile = by("region", "Bot workspace");
   const name = await profile.getByRole("textbox", { name: "Name", exact: true }).inputValue();
   if (name !== left.name || new URLSearchParams(new URL(page.url()).hash.slice(4)).get("bot") !== left.bot_id) {
-    throw Error("重新入群后，旧退出通知打开了错误的 Bot");
+    throw Error("重新入群后，历史发言人打开了错误的 Bot");
   }
   return "bot-group-e2e passed";
 }

@@ -16,6 +16,14 @@ func TestConversationPinRESTAndEvents(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
 	bot := f.documentBot(t, "助手")
+	model := "gpt-5"
+	detailed, err := f.s.SaveBot(f.ctx, "", domain.BotInput{
+		Name: "小云", Role: "前端架构", ProviderID: "test", Model: &model,
+		Avatar: domain.BotAvatar{Shape: "cloud", Tint: "red"},
+	}, key("detailed-bot"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	direct := f.directChat(t, bot, "", "私聊")
 	other := sliceChannel(t, f, true)
 	latest := storedSourceMessage(t, other, domain.MessageInput{Content: "最近发言"}, key("last"))
@@ -43,6 +51,18 @@ func TestConversationPinRESTAndEvents(t *testing.T) {
 		}
 	}
 	before := list()
+	var found bool
+	for _, item := range before.Bots {
+		if item.ID == detailed.ID {
+			found = true
+			if item.Role != "前端架构" || item.ProviderID != "test" || item.Model != model {
+				t.Fatalf("本地会话索引缺少 Bot 摘要字段 %+v", item)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("本地会话索引缺少新建 Bot %+v", before.Bots)
+	}
 	if len(before.Items) != 3 || before.Items[0].Channel == nil || before.Items[0].Channel.ID != other.scope.ChannelID ||
 		before.Items[0].LastUserMessageAt == nil || !before.Items[0].LastUserMessageAt.Equal(latest.CreatedAt) || before.Items[1].DirectChatID != direct.ID {
 		t.Fatalf("混排或上次发言有误 %+v", before.Items)

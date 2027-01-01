@@ -106,12 +106,19 @@ func reportedBotRequest(text string) bool {
 }
 
 func canSuggestBot(content string) bool {
-	return len(content) <= 2048 && !strings.ContainsAny(content, "「」“”\"<>\x60?？") &&
-		repeatedWork.MatchString(content) && !teamUnclear.MatchString(content) && !reportedBotRequest(content)
+	if !directTaskEligible(content) || !repeatedWork.MatchString(content) || teamUnclear.MatchString(content) {
+		return false
+	}
+	if routineCadence.MatchString(routineTrim(content)) && routineContact.MatchString(content) {
+		return false
+	}
+	text := strings.Join(strings.Fields(content), " ")
+	mention := strings.HasPrefix(text, "@") && strings.IndexAny(text[1:], " ：:") > 0
+	return !mention && !handoffAddress.MatchString(text) && !handoffMessage.MatchString(text)
 }
 
 func directTaskKey(c domain.DirectChat, origin domain.DirectInputOrigin, in domain.DirectMessageInput) string {
-	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) || !routineEligible(in.Content) || requestedTeam(in.Content).kind != "" {
+	if origin != domain.DirectLocalInput || c.Branch != nil || in.ReplyToMessageID != "" || len(in.AttachmentIDs) != 0 || !canSuggestBot(in.Content) || requestedTeam(in.Content).kind != "" {
 		return ""
 	}
 	task := strings.ToLower(strings.Join(strings.Fields(in.Content), " "))
@@ -184,7 +191,7 @@ func verifiedDirectProposalTurn(turn domain.DirectTurn, chat, message domain.ID)
 }
 
 func directActionForInput(r domain.Reader, j directJob, msg domain.Message) (directAction, error) {
-	if j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
+	if j.chat.Handoff || j.turn.BrowserRead != nil || j.turn.Origin != domain.DirectLocalInput || j.chat.Branch != nil || len(j.files) != 0 ||
 		msg.SourceKind != domain.SourceUser || msg.SenderID != j.chat.OwnerID || msg.ReplyToMessageID != "" ||
 		msg.InheritedAuthor != "" || msg.Sequence != j.turn.ContextThrough {
 		return directAction{}, nil

@@ -11,7 +11,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { BotPortrait } from "../members/Bots";
 import { localZone, ruleSummary } from "../schedules/RuleFields";
-import { BotLink } from "./BotLink";
+import { BotLink, useBotDirectory } from "./BotLink";
 import "./direct-routine.css";
 
 type Routine = ScheduleInput & {
@@ -105,6 +105,7 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
   chat: DirectChat; message: string; revision: number; refresh?: () => void;
 }) {
   const path = directPath(chat.id) + "/routines/" + encodeURIComponent(message);
+  const bot = useBotDirectory()?.byID.get(chat.bot_id);
   const [attempt, reload] = useReducer(n => n + 1, 0);
   const [busy, setBusy] = useState<Action>();
   const [failure, fail] = useState("");
@@ -162,6 +163,7 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
   const missed = expired && p.rule.kind === "once" && Date.parse(p.rule.at) <= Date.now();
   const status = p.state === "dismissed" ? t("已忽略") : expired ? t("已过期") : !open ? t("已确认") :
     p.suggested ? t("建议定时接手") : p.previous ? t("修改定时工作") : t("添加定时工作");
+  const target = <><BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={22} />{chat.bot_name}</>;
 
   return <section ref={card} className="direct-routine" aria-label={t("定时工作方案")} tabIndex={-1}>
     <div className="direct-routine-heading">
@@ -174,9 +176,7 @@ export function DirectRoutineCard({ chat, message, revision, refresh }: {
       <dl>
         <dt>{t("发送至")}</dt>
         <dd>
-          <BotLink botId={chat.bot_id} botName={chat.bot_name} plain>
-            <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={22} />{chat.bot_name}
-          </BotLink>
+          {bot?.name === chat.bot_name ? <BotLink botId={chat.bot_id} plain>{target}</BotLink> : target}
           {" · "}{chat.title}{chat.project_name && " · " + chat.project_name}
         </dd>
         {p.previous && <><dt>{t("当前")}</dt><dd>{summary(p.previous.rule)}{"timezone" in p.previous.rule && " · " + p.previous.rule.timezone}</dd></>}

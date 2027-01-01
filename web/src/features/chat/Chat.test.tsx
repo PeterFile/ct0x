@@ -7,6 +7,7 @@ import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
 import { setLocale } from "../../i18n";
+import * as buttons from "../../ui/Button";
 import { Chat } from "./Chat";
 import { BotLinks } from "./BotLink";
 import { MemberIdentities } from "../../Avatar";
@@ -35,6 +36,30 @@ function readyToSend() {
 function page(...items: Message[]) {
   return Response.json({ items, next_cursor: "" });
 }
+
+it("联系人权限变化后重新核对空闲私聊的待审交接，不再提供失效的确认入口", async () => {
+  const direct = { id: "chat-a", bot_id: "lead", bot_name: "总管", bot_avatar: { shape: "star", tint: "blue" }, title: "确认交接",
+    unread: 0, created_at: scope.created_at, updated_at: scope.created_at };
+  const path = "/api/v1/direct-chats/" + direct.id;
+  const item = { id: "request", recipient_id: "peer", recipient_name: "小圆", content: "本次核对的文字" };
+  let changed = false;
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => url === path + "/activity"
+    ? Response.json({ handoffs: [changed ? { id: item.id, blocked: true, recipient_changed: true } : item] }) : page());
+  vi.stubGlobal("fetch", fetcher);
+  const props = chat([]).props;
+  const list = { projectRevision: 0, providerRevision: 0, refreshProjects: vi.fn(), refresh: vi.fn(), open: vi.fn(), manageBots: vi.fn() };
+  const view = (botRevision: number) => <Chat {...props} direct={direct} path={path} activityFresh onDirectChange={list.refresh}
+    branchList={{ ...list, botRevision }} />;
+  const mounted = render(view(1));
+  expect(await screen.findByRole("button", { name: "仅这一次" })).toBeEnabled();
+  expect(screen.getByText(item.content)).toBeVisible();
+  changed = true;
+  mounted.rerender(view(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "仅这一次" })).toBeNull());
+  expect(screen.queryByText(item.content)).toBeNull();
+  expect(screen.getByRole("button", { name: "取消交接" })).toBeEnabled();
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+});
 
 it("中英文切换更新消息日期和可访问名称，保留用户原文与草稿", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => page({ ...message, content: "发送" })));
@@ -238,6 +263,62 @@ it("同一成员连续发言时合并头像，跨日和引用消息重新展示�
   await within(rows[1]).findByText("消息已复制");
   expect(writeText).toHaveBeenCalledWith("补充一行\n原样保留");
   expect(within(rows[3]).getByRole("button", { name: message.content })).toHaveTextContent("@林青");
+});
+
+it("点击正文 Bot 在频道草稿光标处提及当前成员，不重复收件人或直接发送", async () => {
+  const bot = { id: "writer", name: "林青", avatar: { shape: "star", tint: "blue" } };
+  const members = [{ ...member, bot_id: bot.id }, { ...member, id: "former", bot_id: bot.id, status: "left" as const }];
+  const onOpen = vi.fn();
+  const fetch = vi.fn().mockResolvedValueOnce(page({ ...message, content: "请林青核对。" }))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({
+      message: { ...message, id: "m2", sequence: 2, source_kind: "local_user_chat", content: "请 @林青 确认", recipient_member_ids: ["a"] },
+      deliveries: [],
+    }));
+  vi.stubGlobal("fetch", fetch);
+  render(<Chat {...chat(members).props} botLinks={{ bots: [bot], onOpen }} />);
+  const link = await screen.findByRole("button", { name: "提及 林青" });
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "请  确认" } });
+  input.setSelectionRange(2, 2);
+  fireEvent.click(link);
+  fireEvent.click(link);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("请 @林青 确认");
+  expect(onOpen).not.toHaveBeenCalled();
+  await readyToSend();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ content: "请 @林青 确认", recipient_member_ids: ["a"] });
+});
+
+it("点击正文 Bot 在私聊中打开已有主会话，缺失时只请求一次并校验目标", async () => {
+  const avatar = { shape: "star", tint: "blue" };
+  const bots = [{ id: "cloud", name: "小云", primary_chat_id: "cloud-chat", avatar },
+    { id: "star", name: "小圆", avatar }, { id: "peer", name: "小林", avatar }];
+  const direct = { id: "source", bot_id: "owner", bot_name: "助手", bot_avatar: avatar,
+    title: "核对", unread: 0, created_at: scope.created_at, updated_at: scope.created_at };
+  const item = { ...message, project_id: "", channel_id: "", direct_chat_id: direct.id, content: "请小云、小圆和小林核对。" };
+  const create = vi.fn().mockResolvedValueOnce(Response.json({ id: "star-chat", bot_id: "star" }))
+    .mockResolvedValueOnce(Response.json({ id: "wrong", bot_id: "cloud" }));
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) =>
+    path.endsWith("/primary-chat") ? create(path, init.method) : page(item)));
+  const onOpen = vi.fn();
+  const open = vi.fn();
+  const list = { open, refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(), botRevision: 0, projectRevision: 0, providerRevision: 0 };
+  render(<Chat {...chat([]).props} path="/api/v1/direct-chats/source" direct={direct} branchList={list} botLinks={{ bots, onOpen }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "与小云私聊" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith("cloud-chat");
+  expect(create).not.toHaveBeenCalled();
+  const next = screen.getByRole("button", { name: "与小圆私聊" });
+  fireEvent.click(next);
+  fireEvent.click(next);
+  await waitFor(() => expect(open).toHaveBeenLastCalledWith("star-chat"));
+  expect(create).toHaveBeenCalledExactlyOnceWith("/api/v1/bots/star/primary-chat", "POST");
+  fireEvent.click(screen.getByRole("button", { name: "与小林私聊" }));
+  expect(await screen.findByText(/主会话回执与原请求不符/)).toBeVisible();
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(onOpen).not.toHaveBeenCalled();
 });
 
 it("方向键切换提及对象，输入法确认和选择成员不触发发送，并按选定快捷键提交", async () => {
@@ -1099,6 +1180,33 @@ it("同名同职责且短标识相撞时，姓名、头像和通知均指向各�
   expect(within(retired).queryByRole("menuitem", { name: /收件人/ })).toBeNull();
   expect(within(line).getAllByRole("button", { name: /查看成员/ })).toHaveLength(2);
   expect(line).toHaveTextContent("林青创建了临时成员「林青」，已加入频道");
+});
+
+it("重新入群后只有当前成员通知能插入提及，历史发言人仍打开原 Bot 资料", async () => {
+  const bot = { id: "review", name: "林青", avatar: { shape: "star", tint: "blue" } };
+  const previous = { ...member, bot_id: bot.id, status: "left" as const };
+  const current = { ...member, id: "new", bot_id: bot.id };
+  const left: Message = { ...message, source_kind: "platform", id: "m2", sequence: 2, content: "林青 退出了群聊" };
+  const joined = { ...left, sender_id: current.id, id: "m3", sequence: 3, content: "林青 加入了群聊" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/policy") ? Response.json({}) : page(joined, left, message)));
+  const onOpen = vi.fn();
+  render(<Chat {...chat([previous, current]).props} botGroup botLinks={{ bots: [bot], onOpen }} />);
+  const [oldLink, newLink] = await screen.findAllByRole("button", { name: "提及 林青" });
+  const input = screen.getByRole("textbox", { name: "消息" });
+  expect(oldLink).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(oldLink);
+  expect(input).toHaveValue("");
+  fireEvent.click(newLink);
+  expect(input).toHaveValue("@林青");
+  expect(onOpen).not.toHaveBeenCalled();
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    expect(screen.getAllByRole("button", { name: "Mention 林青" })[0]).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "View Bot 林青 (left)" }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(bot.id);
+  } finally {
+    await act(async () => { await setLocale("zh-CN", false); });
+  }
 });
 
 it.each(["加入了群聊", "退出了群聊"])("同名 Bot %s时从通知打开事件所指的 Bot", async action => {
@@ -1995,6 +2103,63 @@ it("右键消息中的成员头像和姓名只打开提及菜单", async () => {
   expect(menus).toHaveLength(1);
   expect(menus[0]).toHaveAccessibleName("林青 快捷操作");
   expect(row).not.toHaveAttribute("data-menu-open");
+});
+
+it("开关侧栏不重复渲染未变的消息按钮，操作仍使用最新草稿、回调和权限", async () => {
+  const rendered = vi.spyOn(buttons, "Button");
+  const labels = ["回复", "复制消息", "消息操作"];
+  const actions = () => rendered.mock.calls.map(([props]) => props["aria-label"]).filter(label => label && labels.includes(label));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const fetcher = vi.fn(async (_path: string, _init?: RequestInit) => page({ ...message, task_id: "t1" }));
+  vi.stubGlobal("fetch", fetcher);
+  const props = chat([member]).props;
+  const previous = vi.fn(), current = vi.fn();
+  const view = render(<Chat {...props} layoutSignal="closed" onOpenTask={previous} />);
+  const row = await screen.findByRole("article");
+  const button = (name: string) => within(row).getByRole("button", { name });
+  const trigger = button("消息操作");
+  const reply = button("回复");
+  const copy = button("复制消息");
+  expect(new Set(actions())).toEqual(new Set(labels));
+  const draft = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(draft, { target: { value: "刚编辑的文字" } });
+  rendered.mockClear();
+  view.rerender(<Chat {...props} layoutSignal="open" onOpenTask={current} />);
+  expect(actions()).toEqual([]);
+  expect(button("消息操作")).toBe(trigger);
+  expect(button("回复")).toBe(reply);
+  expect(button("复制消息")).toBe(copy);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("menuitem", { name: "查看关联任务" }));
+  expect(current).toHaveBeenCalledExactlyOnceWith("t1");
+  expect(previous).not.toHaveBeenCalled();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(reply);
+  expect(draft).toHaveValue("刚编辑的文字");
+  expect(draft).toHaveFocus();
+  expect(row).toHaveAttribute("data-replying", "true");
+  fireEvent.click(copy);
+  await within(row).findByText("消息已复制");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(message.content);
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    expect(button("Message actions")).toBe(trigger);
+    expect(button("Copy message")).toBe(copy);
+    expect(button("Reply")).toBe(reply);
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+  view.rerender(<Chat {...props} layoutSignal="open" readOnly onOpenTask={current} />);
+  expect(within(row).queryByRole("button", { name: "回复" })).toBeNull();
+  expect(button("复制消息")).toBe(copy);
+  expect(button("消息操作")).toBe(trigger);
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "其他复制方式", "查看关联任务"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
 
 it("消息菜单保留原文复制，并可将多行消息转为引用或单独复制编号", async () => {
@@ -3424,4 +3589,46 @@ it("群聊的任务子区仍逐条显示时间", async () => {
   const row = await screen.findByRole("article");
   expect(within(row).getByRole("button", { name: /^发送于 / })).toBeVisible();
   expect(screen.getByRole("separator")).toHaveTextContent("2026年12月2日");
+});
+
+it("名册查询断线时隐藏当前职责和入口，重连后迟到结果不能覆盖新身份", async () => {
+  const bot = { id: "peer", name: "小圆", avatar: { shape: "star", tint: "blue" } };
+  const direct = { id: "chat-a", bot_id: "lead", bot_name: "总管", bot_avatar: bot.avatar,
+    title: "公开名册", unread: 0, created_at: scope.created_at, updated_at: scope.created_at };
+  const path = "/api/v1/direct-chats/" + direct.id;
+  const notice: Message = { id: "notice", project_id: "", direct_chat_id: direct.id, sequence: 1,
+    source_kind: "platform", sender_id: "platform", content: "查询时在当前工作区找到了「小圆」。", created_at: scope.created_at, has_bot_lookup: true };
+  const result = { chat_id: direct.id, message_id: notice.id, state: "found", name: bot.name, bot_id: bot.id };
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const read = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ ...result, public_role: "整理材料" }))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ ...result, public_role: "审核清单" }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === path + "/bot-lookups/notice") return read();
+    return page(notice);
+  }));
+  const view = (online: boolean, readOnly = false) => <BotLinks bots={[bot]} onOpen={vi.fn()}>
+    <Chat {...chat([]).props} path={path} direct={{ ...direct, read_only: readOnly }} activityFresh={online} />
+  </BotLinks>;
+  const mounted = render(view(true));
+  expect(await screen.findByText("整理材料")).toBeVisible();
+  mounted.rerender(view(false));
+  expect(screen.queryByText("整理材料")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+  expect(screen.getByText(notice.content)).toBeVisible();
+  mounted.rerender(view(true));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  mounted.rerender(view(false));
+  mounted.rerender(view(true));
+  expect(await screen.findByText("审核清单")).toBeVisible();
+  await act(async () => { release(Response.json({ ...result, public_role: "失效职责" })); });
+  expect(screen.queryByText("失效职责")).toBeNull();
+  expect(screen.getByText("审核清单")).toBeVisible();
+  mounted.rerender(view(true, true));
+  expect(screen.getByText(notice.content)).toBeVisible();
+  expect(screen.queryByText("审核清单")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
 });

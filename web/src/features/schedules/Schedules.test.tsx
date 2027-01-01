@@ -61,6 +61,7 @@ function mount(handle: (path: string, init: RequestInit, params: URLSearchParams
     if (!visible) return null;
     return <SettingsExit.Provider value={exit}><Schedules entry={entry} onEntryHandled={() => setEntry(undefined)} openSource={openSource} openMemory={openMemory}
       chats={[original, { ...original, id: "retired", title: "只读讨论", read_only: true },
+        { ...original, id: "handoff", title: "校对交接", handoff: true },
         { ...original, id: "other", bot_id: "xia", title: "另一个 Bot 的讨论" }]}
       projects={[project, { ...project, id: "archived", name: "已归档项目", archived_at: stamp },
         { ...project, id: "blank", name: "未归属项目", unassigned: true }]} botRevision={0} refresh={vi.fn()} /></SettingsExit.Provider>;
@@ -219,6 +220,7 @@ it("已有私聊只列所选 Bot 可写的会话，试算失败保留草稿，�
   field("执行内容", "direct_chat");
   field("执行 Bot", "lin");
   expect(screen.queryByRole("option", { name: "只读讨论" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "校对交接" })).toBeNull();
   expect(screen.queryByRole("option", { name: "另一个 Bot 的讨论" })).toBeNull();
   field("已有私聊", "weekly");
   field("私聊消息", " 周报 ");

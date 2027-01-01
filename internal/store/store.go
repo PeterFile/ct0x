@@ -137,83 +137,8 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
-	if _, err := writeDB.Exec(traceIndexes); err != nil {
-		return nil, storeError("初始化运行追踪索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(repositorySchema + taskRepositorySchema); err != nil {
-		return nil, storeError("初始化项目仓库失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(attachmentSchema); err != nil {
-		return nil, storeError("初始化聊天附件失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(deadLetterSchema); err != nil {
-		return nil, storeError("初始化投递恢复记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(inboxSchema); err != nil {
-		return nil, storeError("初始化收件箱失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(budgetSchema); err != nil {
-		return nil, storeError("初始化执行预算失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(inspectionSchema); err != nil {
-		return nil, storeError("初始化主动建议失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(botSchema + primaryBotSchema); err != nil {
-		return nil, storeError("初始化工作区 Bot 失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(directChatSchema + directQuestionSchema + chatBranchSchema + directTeamSchema + directRoutineSchema); err != nil {
-		return nil, storeError("初始化私聊失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(conversationSchema + botCheckinSchema); err != nil {
-		return nil, storeError("初始化会话列表失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(scheduleSchema); err != nil {
-		return nil, storeError("初始化定时工作失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(botDocumentSchema); err != nil {
-		return nil, storeError("初始化 Bot 文档历史失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(botMemorySchema); err != nil {
-		return nil, storeError("初始化 Bot 记忆失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(routingSchema); err != nil {
-		return nil, storeError("初始化备用账号设置失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(skillImportSchema); err != nil {
-		return nil, storeError("初始化技能来源失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(changesSchema + artifactSchema); err != nil {
-		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(artifactNoteSchema); err != nil {
-		return nil, storeError("初始化产物批注失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(worktreeSyncSchema); err != nil {
-		return nil, storeError("初始化工作树同步记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(publicationSchema + publicationRequestSchema); err != nil {
-		return nil, storeError("初始化工作树发布记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(outcomeSchema); err != nil {
-		return nil, storeError("初始化任务交付报告失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(taskDependencySchema); err != nil {
-		return nil, storeError("初始化任务依赖失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(taskStateIndexes); err != nil {
-		return nil, storeError("初始化任务状态索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(turnRouteSchema + executorSwitchSchema); err != nil {
-		return nil, storeError("初始化执行路线失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(replyStepIndexes); err != nil {
-		return nil, storeError("初始化回复步骤索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(quotaSchema); err != nil {
-		return nil, storeError("初始化账号额度失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if _, err := writeDB.Exec(quickChannelSchema); err != nil {
-		return nil, storeError("初始化快捷会话失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	if err := initializeWorkspaceExtensions(writeDB); err != nil {
+		return nil, errors.Join(err, readDB.Close(), writeDB.Close())
 	}
 	if err := initializeSearchIndex(writeDB); err != nil {
 		return nil, storeError("构建全文检索索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
@@ -224,6 +149,46 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 		syncMode:    mode,
 		userVersion: TargetUserVersion,
 	}, nil
+}
+
+func initializeWorkspaceExtensions(db *sql.DB) error {
+	tx, err := db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return storeError("开始初始化工作区扩展失败", err)
+	}
+	for _, step := range []struct{ schema, failure string }{
+		{traceIndexes, "初始化运行追踪索引失败"},
+		{repositorySchema + taskRepositorySchema, "初始化项目仓库失败"},
+		{attachmentSchema, "初始化聊天附件失败"},
+		{deadLetterSchema, "初始化投递恢复记录失败"},
+		{inboxSchema, "初始化收件箱失败"},
+		{budgetSchema, "初始化执行预算失败"},
+		{inspectionSchema, "初始化主动建议失败"},
+		{botSchema + primaryBotSchema, "初始化工作区 Bot 失败"},
+		{directChatSchema + directQuestionSchema + chatBranchSchema + directTeamSchema + directLookupSchema + directRoutineSchema, "初始化私聊失败"},
+		{conversationSchema + botCheckinSchema, "初始化会话列表失败"},
+		{scheduleSchema, "初始化定时工作失败"},
+		{botDocumentSchema, "初始化 Bot 文档历史失败"},
+		{botMemorySchema, "初始化 Bot 记忆失败"},
+		{routingSchema, "初始化备用账号设置失败"},
+		{skillImportSchema, "初始化技能来源失败"},
+		{changesSchema + artifactSchema, "初始化文件变更记录失败"},
+		{artifactNoteSchema, "初始化产物批注失败"},
+		{worktreeSyncSchema, "初始化工作树同步记录失败"},
+		{publicationSchema + publicationRequestSchema, "初始化工作树发布记录失败"},
+		{outcomeSchema, "初始化任务交付报告失败"},
+		{taskDependencySchema, "初始化任务依赖失败"},
+		{taskStateIndexes, "初始化任务状态索引失败"},
+		{turnRouteSchema + executorSwitchSchema, "初始化执行路线失败"},
+		{replyStepIndexes, "初始化回复步骤索引失败"},
+		{quotaSchema, "初始化账号额度失败"},
+		{quickChannelSchema, "初始化快捷会话失败"},
+	} {
+		if _, err := tx.Exec(step.schema); err != nil {
+			return storeError(step.failure, errors.Join(err, tx.Rollback()))
+		}
+	}
+	return storeError("提交工作区扩展失败", tx.Commit())
 }
 
 func existingDatabase(path string) (bool, error) {

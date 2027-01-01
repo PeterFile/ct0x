@@ -112,11 +112,13 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	stream := &directStream{token: j.turn.ClaimToken}
 	if err == nil {
-		s.directStreams.Store(j.turn.ID, stream)
-		defer s.directStreams.Delete(j.turn.ID)
+		if !j.chat.Handoff {
+			s.directStreams.Store(j.turn.ID, stream)
+			defer s.directStreams.Delete(j.turn.ID)
+		}
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		if j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
+		if !j.chat.Handoff && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				stream.mu.Lock()
@@ -186,7 +188,7 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return err
 		}
 		stream.process = *e.Process
-		if j.turn.BrowserRead == nil {
+		if !j.chat.Handoff && j.turn.BrowserRead == nil {
 			p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
 		}
 	} else if stream.process.PID == 0 {
@@ -204,6 +206,9 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 				}
 				if !stoppedBeforeLaunch(t.Turn) {
 					return domain.PreconditionFailed
+				}
+				if err := p.roster.check(tx, domain.Scope{}, j.chat.BotID); err != nil {
+					return err
 				}
 				_, next, err := s.directSession(ctx, tx, j, p)
 				if err != nil {
@@ -231,6 +236,12 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 		}
 		if e.AcceptedAt != nil {
 			stream.accepted, stream.native = *e.AcceptedAt, e.NativeSessionID
+			if j.chat.Handoff {
+				return s.read(ctx, func(r domain.Reader) error {
+					_, err := s.currentDirectAdmission(ctx, r, j)
+					return err
+				})
+			}
 		}
 	}
 	if p.action.planning() && e.Activity != nil && e.Activity.Tool != nil {
@@ -259,6 +270,9 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 		}
 		if p.req.CWD == "" && runErr == branchCheckoutFailed {
 			return domain.RunNotStarted, branchCheckoutFailed.Message
+		}
+		if runErr == staleBotRoster {
+			return domain.RunNotStarted, "私聊未启动，Bot 的公开资料已变化"
 		}
 		return domain.RunNotStarted, "私聊未启动，请核对执行环境、账号和 Bot 设置"
 	}
@@ -316,11 +330,20 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			t.ProcessExitedAt = &t.UpdatedAt
 		}
 		if t.State == domain.RunSucceeded {
-			c, err := s.directChat(tx, t.ChatID)
+			c, err := s.activeDirectChat(tx, t.ChatID)
 			if err != nil || c.Session != j.chat.Session || directRef(c) != directRef(j.chat) || !j.sameBranchWorktree(c) {
 				t.State, t.Reason = domain.RunUnknown, "私聊身份已变更，执行结果待核对"
 			} else if j.checkout.Path != "" && s.admitBranchWorktree(ctx, tx, c, &j.directAdmission) != nil {
 				t.State, t.Reason = domain.RunUnknown, "仓库授权或分支工作树已变化，执行结果待核对"
+			}
+		}
+		if t.State == domain.RunSucceeded && j.chat.Handoff {
+			if _, err := s.currentDirectAdmission(ctx, tx, j); err != nil {
+				t.State, t.Reason = domain.RunFailed, "交接授权或执行配置已变化，未转发结果"
+			} else if text := publicHandoffText(receipt.Text); text == "" {
+				t.State, t.Reason = domain.RunFailed, "交接结果包含私有链接，未转发结果"
+			} else {
+				receipt.Text = text
 			}
 		}
 		if t.State == domain.RunSucceeded {
@@ -341,13 +364,13 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 			if _, err := tx.InsertDirectMessage(message); err != nil {
 				return err
 			}
-			if routine != nil {
-				if err := tx.InsertDirectRoutine(*routine); err != nil {
+			if plan != nil {
+				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
 					return err
 				}
 			}
-			if plan != nil {
-				if err := tx.InsertDirectTeamPlan(*plan); err != nil {
+			if routine != nil {
+				if err := tx.InsertDirectRoutine(*routine); err != nil {
 					return err
 				}
 			}
@@ -358,9 +381,9 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}
-			if t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
+			if !j.chat.Handoff && t.State == domain.RunSucceeded && t.BrowserRead == nil && !p.req.SingleUse && j.status.Capabilities.Resume && receipt.NativeSessionID != "" {
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
-					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
+					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough, BotRosterJSON: p.roster.encode()}
 			}
 			session.Sandboxed = j.chat.Session.Sandboxed
 			if err := tx.SaveDirectSession(t.ChatID, j.chat.Session, session); err != nil {
@@ -422,7 +445,7 @@ func (s *Service) recoverDirect(ctx context.Context) error {
 			if !previouslyUnknown {
 				t.State, t.Reason = domain.RunUnknown, "服务重启，上一轮私聊结果待核对"
 			}
-			c, err := view(ctx, s, func(r domain.Reader) (domain.DirectChat, error) { return s.directChat(r, t.ChatID) })
+			c, err := view(ctx, s, func(r domain.Reader) (domain.DirectChat, error) { return s.activeDirectChat(r, t.ChatID) })
 			if err == nil && s.directExitConfirmed(ctx, c, t) {
 				t.ProcessExitedAt = &t.UpdatedAt
 			}

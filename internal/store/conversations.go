@@ -25,6 +25,7 @@ INSERT INTO bot_primary_chats(bot_id,owner_id,chat_id)
 		SELECT c.id FROM direct_chats c
 		WHERE c.workspace_id=b.workspace_id AND c.owner_id='user' AND c.bot_id=b.id
 			AND NOT EXISTS(SELECT 1 FROM direct_branches br WHERE br.chat_id=c.id)
+			AND NOT EXISTS(SELECT 1 FROM bot_handoffs h WHERE h.delivery_chat_id=c.id)
 		ORDER BY c.created_at,c.id LIMIT 1)
 	WHERE NOT EXISTS(SELECT 1 FROM bot_primary_chats a WHERE a.bot_id=b.id AND a.owner_id='user')
 	ON CONFLICT(bot_id,owner_id) DO NOTHING;
@@ -48,7 +49,7 @@ SELECT channel_id,direct_chat_id,pinned,last_message_at,last_user_message_at FRO
 ) ORDER BY COALESCE(last_message_at,created_at) DESC,channel_id,direct_chat_id`
 
 const botConversations = `
-SELECT x.id,x.name,COALESCE(x.defaults_json->>'$.public_role',''),x.defaults_json->'$.avatar',p.bot_id IS NOT NULL,COALESCE(d.id,''),a.chat_id IS NOT NULL AND d.id IS NULL,
+SELECT x.id,x.name,COALESCE(x.defaults_json->>'$.role',''),COALESCE(x.defaults_json->>'$.public_role',''),COALESCE(x.defaults_json->>'$.provider_id',''),COALESCE(x.defaults_json->>'$.model',''),x.defaults_json->'$.avatar',p.bot_id IS NOT NULL,COALESCE(d.id,''),a.chat_id IS NOT NULL AND d.id IS NULL,
 	COALESCE((SELECT substr(content,1,120) FROM direct_messages WHERE chat_id=d.id ORDER BY created_at DESC,sequence DESC LIMIT 1),'')
 FROM bots x LEFT JOIN workspace_primary_bots p ON p.workspace_id=x.workspace_id AND p.bot_id=x.id
 LEFT JOIN bot_primary_chats a ON a.bot_id=x.id AND a.owner_id=?
@@ -76,7 +77,7 @@ func (r repository) Conversations() (domain.Conversations, error) {
 		return result, err
 	}
 	result.Bots, err = readList(r, func(row scanner) (b domain.BotConversation, err error) {
-		err = row.Scan(&b.ID, &b.Name, &b.PublicRole, jsonInto(&b.Avatar), &b.Primary, &b.PrimaryChatID, &b.PrimaryUnavailable, &b.LastMessage)
+		err = row.Scan(&b.ID, &b.Name, &b.Role, &b.PublicRole, &b.ProviderID, &b.Model, jsonInto(&b.Avatar), &b.Primary, &b.PrimaryChatID, &b.PrimaryUnavailable, &b.LastMessage)
 		return
 	}, botConversations, domain.LocalUser, defaultWorkspaceID, domain.LocalUser, defaultWorkspaceID)
 	return result, err

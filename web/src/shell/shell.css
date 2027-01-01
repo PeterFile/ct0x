@@ -118,6 +118,11 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
 .bot-home > .sidebar-toggle { position: absolute; inset: 6px auto auto 8px; }
 .bot-home:has(> .sidebar-toggle) { padding-top: max(44px, 4vh); }
 .bot-home > .bot-library { max-width: var(--settings-width); margin-inline: auto; }
+@property --detail-width {
+  syntax: "*";
+  inherits: false;
+}
+
 .ws-main {
   grid-area: 2 / 2;
   display: grid;

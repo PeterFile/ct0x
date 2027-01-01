@@ -68,7 +68,7 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 			if err != nil {
 				return err
 			}
-			if err := s.bindCompactionProcess(callCtx, session, node, event); err != nil {
+			if err := s.bindCompactionProcess(callCtx, session, node, event, false); err != nil {
 				return err
 			}
 			process, driver = *event.Process, processDriver{node: node, providerID: event.Selection.ID}

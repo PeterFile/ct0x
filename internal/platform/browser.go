@@ -156,7 +156,7 @@ func (s *Service) SendBrowserMessage(ctx context.Context, id domain.ID, in domai
 		if statusErr != nil || revision == "" {
 			return out, browserOff
 		}
-		if c.BotID != in.BotID || c.ProjectID != in.ProjectID {
+		if c.Handoff || c.BotID != in.BotID || c.ProjectID != in.ProjectID {
 			return out, domain.Forbidden
 		}
 		a, err := s.admitDirectMessage(ctx, tx, c, turn, false)
@@ -170,6 +170,7 @@ func (s *Service) SendBrowserMessage(ctx context.Context, id domain.ID, in domai
 		if in.Target != routeIdentity([]any{target.id, c.LastMessageID}) {
 			return out, browserExpired
 		}
+		a.browserQuestion = true
 		out, err = s.enqueueDirectMessage(ctx, tx, events, c, domain.DirectMessageInput{Content: in.Content}, turn, a, domain.DirectUnverifiedInput)
 		if err != nil {
 			return out, err
@@ -183,7 +184,7 @@ func (s *Service) SendBrowserMessage(ctx context.Context, id domain.ID, in domai
 func (s *Service) currentBrowserTarget(ctx context.Context, r domain.Reader, j directJob) (browserTarget, error) {
 	var target browserTarget
 	read := j.turn.BrowserRead
-	if s.cfg.Browser == nil || read == nil || read.TurnID != j.turn.ID || !now().Before(read.ExpiresAt) || len(j.files) != 0 {
+	if j.chat.Handoff || s.cfg.Browser == nil || read == nil || read.TurnID != j.turn.ID || !now().Before(read.ExpiresAt) || len(j.files) != 0 {
 		return target, browserExpired
 	}
 	t, err := j.current(r)

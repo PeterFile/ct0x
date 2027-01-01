@@ -18,7 +18,7 @@ const path = "/api/v1/direct-chats/b";
 const original = { project_id: "", sender_id: "bot", source_kind: "agent_chat", created_at: "2026-12-25T15:25:00Z", id: "m", direct_chat_id: "b", sequence: 1, content: "原会话消息", inherited_author: "小林" };
 const page = (items: unknown[]) => ({ items, next_cursor: "" });
 
-type Team = { groups?: boolean; id?: string; directory?: string; reference?: string; primary?: string };
+type Team = { authorHost?: string; runHost?: string; authors?: boolean; groups?: boolean; id?: string; directory?: string; reference?: string; primary?: string };
 
 function fixture(initial: object = selected, workspace = false, legacy = false, team?: Team) {
   const state = { status: initial, deny: false, archived: false, readOnly: false, pinned: true, lost: false, final: false };
@@ -71,10 +71,34 @@ function fixture(initial: object = selected, workspace = false, legacy = false, 
     }
     if (options?.method !== "GET") return new Response(null, { status: 405 });
     if (state.deny) return new Response(null, { status: 403 });
+    if (team?.authors) {
+      const base = "/api/v1/projects/p/channels/c";
+      const scope = { project_id: "p", channel_id: "c" };
+      const origin = { ...scope, team_host_id: team.authorHost ?? team.id };
+      if (url === base + "/bot-group/members?limit=100") return Response.json(page([
+        { ...origin, id: "old", bot_id: "bot-0", name: "成员0", status: "left" },
+        { ...origin, id: "current", bot_id: "bot-0", name: "成员0", status: "active" },
+        { ...origin, id: "peer", bot_id: "bot-1", name: "成员1", status: "active" },
+      ]));
+      if (url === "/api/v1/me/agent-runs?project_id=p&channel_id=c&limit=5") return Response.json(page([
+        { id: "run", state: "succeeded", team_host_id: team.runHost ?? team.id, member_name: "成员1", member_id: "peer" },
+      ]));
+      if (url === base + "/messages?limit=50") {
+        const message = { ...scope, source_kind: "member", created_at: original.created_at };
+        return Response.json(page([
+          { ...message, id: "joined", sender_id: "old", sequence: 1, source_kind: "platform", content: "成员0 加入了群聊" },
+          { ...message, id: "first", sender_id: "old", sequence: 2, content: "退出前正文" },
+          { ...message, id: "second", sender_id: "current", sequence: 3, content: "重入后正文", reply_to_message_id: "first" },
+          { ...message, id: "send", sender_id: "user", sequence: 4, source_kind: "local_user_chat",
+            content: "请成员1协助", recipient_member_ids: ["old"], route: { status: "resolved",
+              delivery_outcomes: [{ status: "delivered", recipient_member_id: "peer" }] } },
+        ]));
+      }
+    }
     switch (url) {
       case "/api/v1/remote-access": return legacy ? new Response(null, { status: 404 }) : Response.json({
         workspace, team_workspace: team ? true : undefined, team_host_id: workspace ? team?.id : undefined,
-        team_groups: team?.groups, team_name: team?.groups ? "协作组" : undefined,
+        team_groups: team?.groups, team_group_authors: team?.authors, team_name: team?.groups ? "协作组" : undefined,
       });
       case "/api/v1/me/inbox": return Response.json([]);
       case "/api/v1/projects/p/channels/c/members?limit=100": return Response.json(page([{ id: "a", name: "小林", status: "active" }]));
@@ -83,7 +107,7 @@ function fixture(initial: object = selected, workspace = false, legacy = false, 
         bots: team?.groups ? Array.from({ length: 7 }, (_, i) => ({
           id: "bot-" + i, name: "成员" + i, team_host_id: team.id, public_role: "核对资料",
         })) : [{ id: "bot", name: "小林", team_host_id: team?.reference ?? team?.id, primary_chat_id: team?.primary }],
-        items: [...chats.map(chat => ({ direct_chat_id: chat.id })), { channel }, { direct_chat_id: "b", pinned: state.pinned }] });
+        items: [...chats.map(chat => ({ direct_chat_id: chat.id })), { channel: team?.authors ? { ...channel, bot_group: true } : channel }, { direct_chat_id: "b", pinned: state.pinned }] });
       case "/api/v1/projects?limit=100": return Response.json(page([{ id: "p", name: "项目甲", archived_at: state.archived ? original.created_at : undefined }]));
       case "/api/v1/direct-chats?limit=100": return Response.json(page([...chats, {
         id: "b", title: "校对", read_only: state.readOnly, bot_id: "bot", bot_name: "小林", branch: { source_title: "原始讨论", anchor_message_id: "m" },
@@ -420,6 +444,50 @@ it("团队只读设备明确标出共享范围且不显示 Bot 选择入口", as
   expect(app.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
 });
 
+it.each([
+  { workspace: true, team: { id: "team-a" } },
+  { workspace: true, team: undefined },
+  { workspace: false, team: undefined },
+])("远端工作区模式 %o 按发送人区分交接回报，不把只读交接误报成项目删除", async ({ workspace, team }) => {
+  const app = fixture(selected, workspace, false, team);
+  const chats = [
+    { id: "b", title: "原聊", bot_id: "bot", bot_name: "小林" },
+    { id: "peer-chat", title: "交接记录", bot_id: "peer", bot_name: "小圆", read_only: true, handoff: true },
+  ];
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url === "/api/v1/conversations") return Response.json({
+      team_host_id: team?.id,
+      bots: workspace ? chats.map(chat => ({ id: chat.bot_id, name: chat.bot_name, team_host_id: team?.id })) : [],
+      items: chats.map(chat => ({ direct_chat_id: chat.id })),
+    });
+    if (url === "/api/v1/direct-chats?limit=100") return Response.json(page(chats));
+    if (url === path + "/messages?limit=50") return Response.json(page(["peer", "unknown-peer", "bot"].map((sender_id, index) => ({
+      ...original, id: "report" + index, inherited_author: undefined, source_kind: "member", sender_id,
+      sequence: index + 1, content: ["同伴回报", "未知回报", "本聊回复"][index],
+    }))));
+    if (url === "/api/v1/direct-chats/peer-chat/messages?limit=50") return Response.json(page([
+      { ...original, direct_chat_id: "peer-chat", sender_id: "peer", inherited_author: undefined, source_kind: "member", content: "收件会话" },
+    ]));
+    if (url === "/api/v1/direct-chats/peer-chat/activity") return Response.json({});
+    return app.fetch(url, options);
+  });
+  if (workspace) {
+    await waitFor(() => expect(app.streams).toHaveLength(1));
+    act(() => app.streams[0].onopen?.());
+  }
+  fireEvent.click(await screen.findByText("原聊"));
+  for (const [text, name] of [["同伴回报", "小圆"], ["未知回报", "unknown-peer"], ["本聊回复", "小林"]]) {
+    const row = (await screen.findByText(text)).closest("article")!;
+    expect(within(row).getByText(name)).toBeVisible();
+  }
+  fireEvent.click(screen.getByText("交接记录"));
+  expect(await screen.findByText("收件会话")).toBeVisible();
+  if (workspace) expect(screen.getByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(screen.queryByText(/关联项目已永久删除/)).toBeNull();
+  expect(screen.queryByLabelText("消息内容")).toBeNull();
+  expect(screen.queryByLabelText("从此消息创建分支")).toBeNull();
+});
+
 it("打开可用私聊后能输入消息和发起分支", async () => {
   await connected();
   fireEvent.click(await screen.findByText("校对"));
@@ -705,4 +773,67 @@ it("回复时点名的收件人离开群聊，必须重新选择才能完成，�
   fireEvent.click(picker.getByRole("button", { name: "C" }));
   fireEvent.click(done);
   expect(readLocal(key, null)).toEqual({ ...original, recipients: ["C"] });
+});
+
+it("团队群内同一 Bot 重新加入后仍区分两次身份，只能点名在群成员", async () => {
+  await connected({ id: "team-a", groups: true, authors: true });
+  fireEvent.click(screen.getByText("讨论"));
+  const prior = (await screen.findByText("退出前正文")).closest("article")!;
+  const current = (await screen.findByText("重入后正文")).closest("article")!;
+  await waitFor(() => expect(prior.querySelector(".client-author")).toHaveTextContent("成员0（已退出）"));
+  expect(current.querySelector(".client-author")?.textContent).toBe("成员0");
+  expect(prior.querySelector("a")).toBeNull();
+  expect(screen.getByRole("button", { name: "群成员" })).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "选择收件人" }));
+  const picker = within(await screen.findByRole("dialog", { name: "选择收件人" }));
+  expect(picker.getByRole("button", { name: "成员0" })).toBeEnabled();
+  expect(picker.queryByText(/已退出/)).toBeNull();
+});
+
+it("从已发点名、引用、进群通知、投递、正文和完成状态查看公开资料，失联立即关闭", async () => {
+  const app = await connected({ id: "team-a", groups: true, authors: true });
+  fireEvent.click(screen.getByText("讨论"));
+  await screen.findByRole("button", { name: "回复 成员0（已退出）" });
+  const link = (selector: string) => document.querySelector<HTMLButtonElement>(selector + " button.chat-bot-link");
+  const areas = [
+    [".client-group-date[data-message=joined]", "成员0"],
+    ["[data-message=first] .client-author", "成员0（已退出）"],
+    ["[data-message=second] .client-group-quote", "成员0（已退出）"],
+    ["[data-message=send] .message-mentions", "@成员0（已退出）"],
+    ["[data-message=send] .delivery-outcomes", "成员1"],
+    ["[data-message=send] .chat-markdown p", "成员1"],
+    [".client-progress", "成员1"],
+  ];
+  await waitFor(() => {
+    for (const [selector, text] of areas) {
+      expect(link(selector)?.textContent).toBe(text);
+      expect(link(selector)?.querySelector("svg")).toBeTruthy();
+    }
+  });
+  const before = app.calls.length;
+  fireEvent.click(link("[data-message=second] .client-group-quote")!);
+  const panel = within(await screen.findByRole("dialog", { name: "团队 Bot 公开资料" }));
+  expect(panel.getByText("协作组 · 家里的主机")).toBeVisible();
+  expect(panel.getByRole("heading", { name: "成员0" })).toBeVisible();
+  expect(panel.getByText("核对资料")).toBeVisible();
+  expect(app.calls).toHaveLength(before);
+  act(() => app.streams.at(-1)?.onerror?.());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(app.calls.some(url => url.startsWith("/api/v1/bots/"))).toBe(false);
+});
+
+it("同名状态来自其他团队时保留文字，异机成员名册不能用于点名或打开资料", async () => {
+  await connected({ id: "team-a", groups: true, authors: true, authorHost: "team-b" });
+  fireEvent.click(screen.getByText("讨论"));
+  expect(await screen.findByText(/成员目录与当前团队或群聊不符/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+  expect(screen.getByRole("button", { name: "选择收件人" })).toBeDisabled();
+});
+
+it("运行记录的主机不符不能单靠相同的成员编号或姓名打开资料", async () => {
+  await connected({ id: "team-a", groups: true, authors: true, runHost: "team-b" });
+  fireEvent.click(screen.getByText("讨论"));
+  await screen.findByRole("button", { name: "回复 成员0（已退出）" });
+  await waitFor(() => expect(document.querySelector(".client-progress")).toHaveTextContent("成员1"));
+  expect(document.querySelector(".client-progress button")).toBeNull();
 });

@@ -176,7 +176,7 @@ func routineAction(r domain.Reader, j directJob, msg domain.Message) (directActi
 		}
 		return directAction{kind: planRoutine, task: msg.Content, routine: in}, nil
 	}
-	if !canSuggestBot(msg.Content) || !routineEligible(msg.Content) {
+	if !canSuggestBot(msg.Content) {
 		return directAction{}, nil
 	}
 	repeated, err := r.RepeatedDirectTask(j.turn, now().AddDate(0, 0, -30))

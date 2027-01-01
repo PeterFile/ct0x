@@ -33,6 +33,7 @@ const type = (value: string) => fireEvent.change(input(), { target: { value } })
 
 class Events extends EventTarget {
   static current: Events;
+  onopen?: () => void;
   constructor() {
     super();
     Events.current = this;
@@ -59,7 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(chats: DirectChat[] = [], withProject = false) {
+function setup(chats: DirectChat[] = [], withProject = false, peers: (typeof bot)[] = []) {
   const reads: string[] = [];
   const writes: { path: string; body: unknown; key: string | null }[] = [];
   const feeds = new Map<string, Message[]>();
@@ -111,7 +112,7 @@ function setup(chats: DirectChat[] = [], withProject = false) {
     reads.push(url);
     if (path === base + "/workspace") return Response.json({ id: "ws", name: "本机工作台" });
     if (path === base + "/conversations") return options.botFailure ? Response.json({ error: { message: "目录不可用" } }, { status: 503 }) : Response.json({
-      bots: [{ ...bot, primary_chat_id: chats[0]?.id }],
+      bots: [{ ...bot, primary_chat_id: chats[0]?.id }, ...peers],
       items: [...chats.map(chat => ({ direct_chat_id: chat.id, pinned: false })),
         ...withProject ? [{ channel: { id: "c", project_id: project.id, name: "日常" }, pinned: false }] : []],
     });
@@ -132,6 +133,44 @@ function setup(chats: DirectChat[] = [], withProject = false) {
   vi.stubGlobal("fetch", fetcher);
   return { reads, writes, feeds, activities, options, fetcher, reconcile, questions };
 }
+
+it("交接回报显示实际收件人的头像和姓名，只读收件会话保留核对入口", async () => {
+  const peer = { ...chat(b, "校对记录"), handoff: true, bot_id: "peer", bot_name: "小月", bot_avatar: { shape: "leaf", tint: "cyan" } };
+  const { feeds, activities, writes } = setup([chat(a, "工作日报"), peer], false, [
+    { ...bot, id: peer.bot_id, name: peer.bot_name, avatar: peer.bot_avatar },
+    { ...bot, id: "replacement", name: "小圆" },
+  ]);
+  feeds.set(a, [
+    { ...message(a, "@小圆：核对名单"), sender_id: "user", source_kind: "local_user_chat", handoff_request: true },
+    { ...message(a, "收到 小圆 的回复", 2), sender_id: "platform", source_kind: "platform" },
+    { ...message(a, "漏了两行日期", 3), sender_id: peer.bot_id },
+  ]);
+  feeds.set(b, [{ ...message(b, "仅供核对"), sender_id: peer.bot_id }]);
+  activities.set(b, { turn_id: "unconfirmed", state: "unknown" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 工作日报" }));
+  const report = (await screen.findByText("漏了两行日期")).closest("article")!;
+  expect(await screen.findByRole("button", { name: "分享网页" })).toBeVisible();
+  expect(report.querySelector("header svg.avatar-art")).toHaveAttribute("data-shape", "leaf");
+  expect(within(report).getByText("小月")).toHaveAttribute("data-member-tint", "cyan");
+  expect(within(report).getByRole("button", { name: "查看 Bot 小月" })).toBeVisible();
+  expect(screen.getByText("收到 小圆 的回复").closest("article")).toHaveAttribute("data-system", "true");
+  for (const text of ["@小圆：核对名单", "收到 小圆 的回复"]) {
+    const original = screen.getByText(text).closest("article")!;
+    expect(within(original).queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+    expect(within(original).queryByRole("button", { name: "与小圆私聊" })).toBeNull();
+  }
+  fireEvent.click(button("私聊 校对记录"));
+  expect(await screen.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "校对记录" })).toHaveAccessibleDescription(/只读/);
+  expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "分享网页" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "核对私聊执行" })).toBeVisible();
+  const row = (await screen.findByText("仅供核对")).closest("article")!;
+  fireEvent.click(within(row).getByRole("button", { name: "消息操作" }));
+  expect(screen.getByRole("menu", { name: "消息操作" })).not.toHaveTextContent("从此处分支");
+  expect(writes).toEqual([]);
+});
 
 it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随本轮活动", async () => {
   const { feeds, activities } = setup([chat(a, "整理文档")]);
@@ -165,6 +204,45 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   expect(await activity.findByText("已完成核对。")).toBeVisible();
 });
 
+it("主 Bot 名册查询只在平台结果中按原 ID 显示当前公开职责，撤回和旧名接管不误链", async () => {
+  const { feeds, fetcher, writes } = setup([chat(a, "名册查询")]);
+  const question = { ...message(a, "我能找到林青吗"), source_kind: "local_user_chat" as const, sender_id: "user", has_bot_lookup: true };
+  const reply = { ...message(a, "查询时在当前工作区找到了「林青」。", 2), source_kind: "platform" as const,
+    sender_id: "platform", has_bot_lookup: true };
+  feeds.set(a, [question, reply]);
+  const path = direct + "/" + a + "/bot-lookups/m2";
+  const found = { chat_id: a, message_id: "m2", state: "found", bot_id: bot.id, name: bot.name };
+  const lookup = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ ...found, public_role: "整理版本差异" }))
+    .mockResolvedValueOnce(Response.json(found))
+    .mockResolvedValueOnce(Response.json({ chat_id: a, message_id: "m2", state: "changed", name: bot.name }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === path ? lookup() : fetcher(url, init));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 名册查询" }));
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  act(() => { Events.current.onopen?.(); });
+  const [input, answer] = await timeline.findAllByRole("article");
+  expect(input).toHaveTextContent(question.content);
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(answer).toHaveAttribute("data-system", "true");
+  expect(await within(answer).findByText("整理版本差异")).toBeVisible();
+  const link = within(answer).getByRole("button", { name: "查看 Bot 林青" });
+  expect(link.querySelector("svg")).toBeVisible();
+  expect(answer.textContent).not.toContain(bot.role);
+  const change = () => act(() => {
+    Events.current.dispatchEvent(new MessageEvent("bot", { data: JSON.stringify({ type: "bot", entity_id: bot.id, id: crypto.randomUUID() }) }));
+  });
+  change();
+  expect(await within(answer).findByText("尚未公开职责。")).toBeVisible();
+  expect(answer).not.toHaveTextContent("整理版本差异");
+  change();
+  expect(await within(answer).findByText("这位 Bot 已改名或不再可见，请重新查询。")).toBeVisible();
+  expect(answer.querySelector(".chat-bot-link")).toBeNull();
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(lookup).toHaveBeenCalledTimes(3);
+  expect(writes).toEqual([]);
+});
+
 it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回复的 Bot", async () => {
   const { feeds, activities, writes } = setup([chat(a, "日常整理")]);
   const notice = { ...message(a, "林青已添加例行任务"), source_kind: "platform" as const, sender_id: "platform" };
@@ -177,15 +255,54 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   const event = await within(list).findByRole("article", { name: "" });
   expect(event).toHaveAccessibleDescription(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`);
   expect(event).toHaveTextContent("林青已添加例行任务");
-  expect(within(event).getByRole("button", { name: "查看 Bot 林青" })).toHaveTextContent("林青");
+  expect(await within(event).findByRole("button", { name: "与林青私聊" })).toHaveTextContent("林青");
   const current = within(await within(list).findByRole("region", { name: "当前运行" }));
   expect(current.getByRole("status")).toHaveTextContent("正在回复");
-  const links = current.getAllByRole("button", { name: "查看 Bot 林青" });
-  expect(links.map(link => link.textContent)).toEqual(["林青", ""]);
-  expect(links[1].querySelector("svg")).toBeVisible();
-  fireEvent.click(links[1]);
+  const link = await current.findByRole("button", { name: "与林青私聊" });
+  expect(link).toHaveTextContent(/^林青$/);
+  fireEvent.click(link);
+  expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBeNull();
+  const actor = await current.findByRole("button", { name: "查看 Bot 林青" });
+  expect(actor.textContent).toBe("");
+  expect(actor.querySelector("svg")).toBeVisible();
+  fireEvent.click(actor);
   expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe(bot.id);
   expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(writes).toEqual([]);
+});
+
+it("私聊普通事件核实当前身份，旧交接提示即使同名也不自动跳转", async () => {
+  const stale = { ...chat(b, "更名前的私聊"), bot_id: "old" };
+  const { feeds, writes } = setup([chat(a, "原私聊"), stale], false, [
+    { ...bot, id: "old", name: "新名字" }, { ...bot, id: "long", name: "林青山" },
+  ]);
+  const notices = [
+    "已创建 Bot 林青山。", "已创建 Bot 赵林青。", "林青山已添加例行任务",
+    "等待你确认是否发给 林青", "已发消息给 林青", "已取消发给 林青 的消息", "收到 林青 的回复",
+    "来自 林青 私聊的交接", "林青 的交接结果未知，请在交接会话核对原执行", "林青 未完成交接，授权已变化",
+    "已记住，林青 联系其他 Bot 前会先问你", "已记住，林青 不会再私下联系其他 Bot", "已允许 林青 按你的指令联系其他 Bot",
+  ];
+  const event = (chatId: string, text: string, seq = 1) => ({
+    ...message(chatId, text, seq), source_kind: "platform" as const, sender_id: "platform",
+  });
+  feeds.set(a, [...notices, "林青已添加例行任务"].map((text, index) => event(a, text, index + 1)));
+  feeds.set(b, [event(b, "林青已更新例行任务")]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 原私聊" }));
+  const list = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const ordinary = await list.findByRole("button", { name: "与林青私聊" });
+  expect(ordinary).toHaveTextContent(/^林青$/);
+  expect(ordinary.closest("article")).toHaveTextContent("林青已添加例行任务");
+  for (const text of notices) {
+    const row = list.getByText(text).closest("article")!;
+    expect(within(row).queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^与.+私聊$/ })).toBeNull();
+  }
+  fireEvent.click(button("私聊 更名前的私聊"));
+  const staleRow = (await screen.findByText("林青已更新例行任务")).closest("article")!;
+  expect(within(staleRow).queryByRole("button", { name: "查看 Bot 林青" })).toBeNull();
+  expect(within(staleRow).queryByRole("button", { name: "与林青私聊" })).toBeNull();
   expect(writes).toEqual([]);
 });
 
@@ -1032,33 +1149,63 @@ it("关联项目核对失败时暂停发送，不把暂时失败当删除，恢�
 
 it("只有服务端确认只读后才能清除待确认发送与核对，已读请求仍有效", async () => {
   const chats: DirectChat[] = [];
-  const { options, writes, reads } = setup(chats);
+  const { options, writes, reads, fetcher } = setup(chats);
   const saved = [
     { path: direct + "/" + a + "/messages", body: { content: "原消息" } },
     { path: direct + "/" + a + "/reconcile", body: { turn_id: "old" } },
     { path: direct + "/" + a + "/read", body: { through_message_id: "m1" } },
   ].map((write, index) => ({ ...write, key: "key" + index, method: "POST" }));
+  const lookup = { path: saved[2].path + "/receipt", key: saved[2].key, body: saved[2].body };
+  const checks: typeof writes = [];
+  let confirmedKey = "other";
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path !== lookup.path || init?.method !== "POST") return fetcher(path, init);
+    const key = new Headers(init.headers).get("Idempotency-Key");
+    const body = JSON.parse(String(init.body));
+    checks.push({ path, key, body });
+    if (key !== confirmedKey || body.through_message_id !== "m1") return new Response(null, { status: 404 });
+    return Response.json({ id: a, through_message_id: "m1" });
+  });
   localStorage.setItem("aw:v1:writes", JSON.stringify(saved));
   options.unavailable = true;
   render(<App />);
   await screen.findByText(/私聊读取失败/);
   fireEvent.click(button("写入待确认"));
   const journal = within(screen.getByRole("region", { name: "工作区设置" }));
-  for (const retry of journal.getAllByRole("button", { name: "重试原请求" })) expect(retry).toBeDisabled();
+  const verify = () => journal.getByRole("button", { name: "核对已读回执" });
+  const retries = await journal.findAllByRole("button", { name: "重试原请求" });
+  expect(retries).toHaveLength(2);
+  for (const retry of retries) expect(retry).toBeDisabled();
+  expect(verify()).toBeDisabled();
+  expect(checks).toEqual([lookup]);
   expect(journal.queryByText("清除失效记录")).toBeNull();
   options.unavailable = false;
   Events.projectChanged();
   await waitFor(() => expect(reads.filter(path => path.startsWith(direct + "?"))).toHaveLength(2));
   expect(journal.queryByText("清除失效记录")).toBeNull();
+  expect(verify()).toBeDisabled();
   expect(pendingWrites()).toEqual(saved);
   chats.push(retired);
   Events.projectChanged();
   await waitFor(() => expect(journal.getAllByText(/关联项目已永久删除，此私聊已只读/)).toHaveLength(2));
-  expect(journal.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(verify()).toBeEnabled();
   const clear = journal.getAllByRole("button", { name: "清除失效记录" });
   expect(clear).toHaveLength(2);
   clear.forEach(button => fireEvent.click(button));
   expect(pendingWrites()).toEqual([saved[2]]);
+  expect(writes).toEqual([]);
+  fireEvent.click(verify());
+  await journal.findByText(/已读回执尚未确认，原记录已保留/);
+  expect(checks).toEqual([lookup, lookup]);
+  expect(pendingWrites()).toEqual([saved[2]]);
+  expect(journal.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  expect(journal.queryByText("清除失效记录")).toBeNull();
+  confirmedKey = saved[2].key;
+  fireEvent.click(verify());
+  await journal.findByText(/已核对私聊已读回执/);
+  expect(checks).toEqual([lookup, lookup, lookup]);
+  expect(pendingWrites()).toEqual([]);
   expect(writes).toEqual([]);
 });
 
@@ -1088,6 +1235,22 @@ it("私聊和 Bot 列表更新失败后分别重读，保留原列表，不创�
   fireEvent.click(button(bot.name));
   await screen.findByRole("heading", { name: "旧会话" });
   expect(writes).toHaveLength(0);
+});
+
+it("交接记录的 Bot 侧栏仅供核对，不加载记忆、技能或定时计划", async () => {
+  const { fetcher, reads } = setup([{ ...chat(a, "收件记录"), handoff: true }]);
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/bot") return Response.json({ ...bot, workspace_id: "ws" });
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 收件记录" }));
+  fireEvent.click(button("Bot 侧栏"));
+  const panel = within(screen.getByRole("complementary", { name: "Bot 详情" }));
+  expect(await panel.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(panel.queryByRole("tab")).toBeNull();
+  expect(panel.queryByRole("button", { name: "新建计划" })).toBeNull();
+  expect(reads.some(url => /\/bots\/bot\/(memory|skills|schedules)/.test(url))).toBe(false);
 });
 
 it("私聊侧栏按会话切换，旧 Bot 的迟到响应不会覆盖当前身份和只读保护", async () => {

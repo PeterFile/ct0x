@@ -126,6 +126,7 @@ function setup(providers: unknown[] = []) {
         node_id: "local", path: "/tmp", selectable: false, items: [{ name: "investigation", path: "/tmp/investigation" }], truncated: false,
       });
     }
+    if (path === `${base}/me/bot-messaging`) return response({ enabled: true, version: 2 });
     if (path === `${base}/me/quotas`) return response({ monitoring: true, threshold: 80, items: [], alerts: [] });
     if (path === `${base}/me/inbox`) return response([]);
     if (path === `${base}/direct-chats`) return page([]);
@@ -3471,6 +3472,10 @@ it("通用设置可通过双语搜索找到，切换界面语言时保留聊天�
   expect(screen.getByRole("button", { name: "通用设置" })).toBeVisible();
   fireEvent.keyDown(search, { key: "Enter" });
   expect(location.hash).toContain("page=general");
+  const toggle = await screen.findByRole("switch", { name: "Bot 间互发消息", checked: true });
+  fireEvent.change(search, { target: { value: "互发消息" } });
+  expect(screen.getByRole("button", { name: "通用设置" })).toHaveAttribute("aria-current", "page");
+  fireEvent.change(search, { target: { value: "" } });
   const group = screen.getByRole("group", { name: "界面语言" });
   expect(within(group).getByRole("button", { name: "简体中文", pressed: true })).toBeVisible();
   const english = within(group).getByRole("button", { name: "English" });
@@ -3486,6 +3491,10 @@ it("通用设置可通过双语搜索找到，切换界面语言时保留聊天�
     expect(screen.getByRole("heading", { name: "General" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
     expect(search).toHaveAccessibleName("Search settings");
+    expect(toggle).toHaveAccessibleName("Messaging between Bots");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(search, { target: { value: "Messaging between Bots" } });
+    expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
     fireEvent.change(search, { target: { value: "语言" } });
     expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(screen.getByRole("button", { name: "Back to workspace" }));

@@ -1,5 +1,5 @@
 import { t } from "../../i18n/schedules";
-import { useEffect, useReducer, useState } from "react";
+import { useLayoutEffect, useReducer, useState } from "react";
 import { budgetsPath, type BudgetReport } from "../../api/budgets";
 import { request } from "../../api/client";
 import { validId } from "../../api/directChats";
@@ -36,7 +36,7 @@ export function useInspectionTarget(active: boolean, choices: ScheduleChoices, i
   const access = useInspectionAccess(active, revision);
   const dirty = selected?.id !== initial?.id;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active || access.loading) return;
     function check() {
       if (!document.hidden) refresh();

@@ -2,8 +2,8 @@ import { t } from "../../i18n/chat";
 import { isValidElement, useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { spring } from "motion/react";
-import type { Member, MessageReference, Task } from "../../api/types";
-import { Avatar, MemberName } from "../../Avatar";
+import type { BotConversation, Member, MessageReference, Task } from "../../api/types";
+import { Avatar, MemberName, Portrait, resolveAppearance, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
@@ -111,21 +111,33 @@ export function analyzeExternalLink(href: string, visibleText: string): External
   };
 }
 
-function MemberPreviewBody({ member, displayName }: { member: Member; displayName: string }) {
+const MEMBER_HOVER_OPEN_DELAY = 350;
+const MEMBER_HOVER_CLOSE_DELAY = 220;
+
+function MemberPreviewBody({
+  member,
+  bot,
+  displayName,
+}: {
+  member: Member;
+  bot?: BotConversation;
+  displayName: string;
+}) {
   const { actions, fallback } = useMemberActivity();
   const active = member.status === "active";
   const action = active ? actions.get(member.id) ?? fallback : undefined;
   const tone = action ? statusTone(action.mood === "question" ? "waiting" : action.mood) : "neutral";
+  const role = member.role || bot?.role || bot?.public_role;
   const metaParts = [
-    member.provider_id,
-    member.model,
+    member.provider_id || bot?.provider_id,
+    member.model || bot?.model,
     member.lifecycle === "temporary" ? t("临时成员") : "",
   ].filter(Boolean);
 
   return (
     <div className="msg-hover-card">
       <div className="msg-hover-head">
-        <Avatar id={member.id} size={32} mood={active ? action?.mood : undefined} />
+        <Avatar id={member.id} size={42} mood={active ? action?.mood : undefined} />
         <div className="msg-hover-title-group">
           <div className="msg-hover-title-row">
             <MemberName id={member.id} tinted>{displayName}</MemberName>
@@ -133,7 +145,7 @@ function MemberPreviewBody({ member, displayName }: { member: Member; displayNam
               {active ? action?.label ?? t("空闲") : t("已退出")}
             </Badge>
           </div>
-          {member.role && <p className="msg-hover-desc">{member.role}</p>}
+          {role && <p className="msg-hover-desc">{role}</p>}
         </div>
       </div>
       {active && action?.detail && action.detail !== action.label && (
@@ -152,12 +164,20 @@ function MemberPreviewBody({ member, displayName }: { member: Member; displayNam
 
 export function MemberHoverCard({
   member,
+  bot,
   displayName,
   trigger,
+  disabled,
+  openDelay = MEMBER_HOVER_OPEN_DELAY,
+  closeDelay = MEMBER_HOVER_CLOSE_DELAY,
 }: {
   member: Member;
+  bot?: BotConversation;
   displayName: string;
   trigger: ReactElement<React.HTMLAttributes<HTMLElement>>;
+  disabled?: boolean;
+  openDelay?: number;
+  closeDelay?: number;
 }) {
   return (
     <HoverCard
@@ -165,11 +185,85 @@ export function MemberHoverCard({
       placement="bottom"
       align="start"
       width={272}
+      openDelay={openDelay}
+      allowWarmOpen={false}
+      closeDelay={closeDelay}
+      disabled={disabled}
       aria-label={t("成员预览 {0}", displayName)}
-      className="msg-hover-surface"
+      className="msg-hover-surface msg-hover-member"
       trigger={trigger}
     >
-      <MemberPreviewBody member={member} displayName={displayName} />
+      <MemberPreviewBody member={member} bot={bot} displayName={displayName} />
+    </HoverCard>
+  );
+}
+
+function BotPreviewBody({
+  bot,
+  displayName,
+}: {
+  bot: BotConversation;
+  displayName: string;
+}) {
+  const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
+  const role = bot.role || bot.public_role;
+  const metaParts = [bot.provider_id, bot.model].filter(Boolean);
+
+  return (
+    <div className="msg-hover-card">
+      <div className="msg-hover-head">
+        <Portrait appearance={appearance} size={42} seed={bot.id} />
+        <div className="msg-hover-title-group">
+          <div className="msg-hover-title-row">
+            <strong data-member-tint={appearance.tint.id}>{displayName}</strong>
+            <Badge size="sm" data-tone={bot.primary ? "brand" : undefined}>
+              {bot.primary ? t("主 Bot") : "Bot"}
+            </Badge>
+          </div>
+          {role && <p className="msg-hover-desc">{role}</p>}
+        </div>
+      </div>
+      {metaParts.length > 0 && (
+        <div className="msg-hover-meta">
+          {metaParts.map((part, index) => (
+            <span key={`${index}:${part}`}>{part}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BotHoverCard({
+  bot,
+  displayName,
+  trigger,
+  disabled,
+  openDelay = MEMBER_HOVER_OPEN_DELAY,
+  closeDelay = MEMBER_HOVER_CLOSE_DELAY,
+}: {
+  bot: BotConversation;
+  displayName: string;
+  trigger: ReactElement<React.HTMLAttributes<HTMLElement>>;
+  disabled?: boolean;
+  openDelay?: number;
+  closeDelay?: number;
+}) {
+  return (
+    <HoverCard
+      portal
+      placement="bottom"
+      align="start"
+      width={272}
+      openDelay={openDelay}
+      allowWarmOpen={false}
+      closeDelay={closeDelay}
+      disabled={disabled}
+      aria-label={t("成员预览 {0}", displayName)}
+      className="msg-hover-surface msg-hover-member"
+      trigger={trigger}
+    >
+      <BotPreviewBody bot={bot} displayName={displayName} />
     </HoverCard>
   );
 }

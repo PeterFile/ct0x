@@ -84,6 +84,14 @@ async page => {
   });
   await settled();
   await details.getByRole("region", { name: "任务列表" }).waitFor();
+  const width = await details.evaluate(panel => {
+    const chat = document.getElementById("channel-chat");
+    if ("CSSPropertyRule" in window && getComputedStyle(chat).getPropertyValue("--detail-width")) {
+      throw Error("消息区继承了侧栏专用宽度");
+    }
+    return panel.getBoundingClientRect().width;
+  });
+  if (Math.abs(width - 331.2) > 1) throw Error("频道侧栏默认宽度错误");
   const name = details.getByRole("textbox", { name: "名称" });
   const description = details.getByRole("textbox", { name: "简介" });
   await name.fill("头脑风暴");

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, restoreDirectReadReceipts, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { isClient } from "./api/clientState";
 import type { BranchSource } from "./api/types";
@@ -11,7 +11,6 @@ import { eventRevision, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
-import { BotLinks } from "./features/chat/BotLink";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
@@ -497,7 +496,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
-  useEffect(() => subscribeJournal(updateJournal), []);
+  useEffect(() => {
+    const unsubscribe = subscribeJournal(updateJournal);
+    const controller = new AbortController();
+    void restoreDirectReadReceipts(controller.signal);
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, []);
 
   function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
     const next = { projectId: project_id, subareaId: targetSubareaId, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
@@ -1073,6 +1080,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
+    groupRevision: revision("channel"),
+    openGroup: (project, channel) => {
+      invalidate("project");
+      invalidate("channel");
+      navigate(project, channel);
+    },
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: scheduleTargets.projects,
     projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
@@ -1082,7 +1095,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     const visible = !inbox && !page && !bot && (!mobile || (pane === "chat" && !panel));
-    const chat = direct ? <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
+    const botLinks = { bots: conversations.data?.bots, onOpen: (id: string) => openBot({ kind: "edit", id }) };
+    return direct ? <Chat botLinks={botLinks} key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
       messageRevision={directMessageRevision} browserSharing={browserSharing} resetRevision={changes.reset} activityFresh={status === "live"}
@@ -1094,7 +1108,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       uploads={chatUploads.uploads.filter(entry => entry.path === location)} onUpload={files => chatUploads.add(location, files)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
       onOpenTask={openTask} onDecision={reopenDecision} onSent={refreshDirect} /> :
-      <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      <Chat botLinks={botLinks} key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
       branchList={directNavigation}
       onDeadLetters={(trigger, messageId) => setDeadLetters({ path, trigger, messageId })}
       experienceShares={!areaId && !scopeArchived ? shares.items : undefined}
@@ -1131,8 +1145,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}
       decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
-    return <BotLinks bots={conversations.data?.bots} members={direct ? undefined : members.data}
-      onOpen={id => openBot({ kind: "edit", id })}>{chat}</BotLinks>;
   };
   const journalItem = globalItems.find(item => item.id === "journal");
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
@@ -1211,7 +1223,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
       page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
         updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "general" ? <GeneralSettings browserSharing={browserSharing} /> :
+      page === "general" ? <GeneralSettings browserSharing={browserSharing} botRevision={revision("bot")} /> :
       page === "remote" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
@@ -1325,7 +1337,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   return <AgentDirectory value={{
     loading: !("revision" in providers) || providers.revision !== providerRevision,
     error: providers.error, retry: () => invalidate("provider"),
-  }}><ChangeProjects value={availableProjects}><MemberIdentities members={members.data ?? emptyMembers} direct={direct}>
+  }}><ChangeProjects value={availableProjects}><MemberIdentities members={members.data ?? emptyMembers} direct={direct} chats={direct ? chats : undefined}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,
