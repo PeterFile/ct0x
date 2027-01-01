@@ -16,6 +16,10 @@ import (
 func TestCompletionPersistsOwnerAndArchivesOnlyWork(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
+	events, err := f.s.Events().Subscribe(t.Context(), f.scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.message(t, domain.MessageInput{Content: "核对任务进度", RecipientMemberIDs: []domain.ID{f.owner.ID}}, key("owner-chat"))
 	chat := f.next(t)
 	if chat.identity.TaskID != "" || chat.identity.MemberID != f.owner.ID {
@@ -65,6 +69,24 @@ func TestCompletionPersistsOwnerAndArchivesOnlyWork(t *testing.T) {
 		}
 	}
 	read()
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case event, open := <-events:
+			if !open {
+				t.Fatal("未收到任务完成事件")
+			}
+			if !event.TaskCompleted {
+				continue
+			}
+			if event.Type != domain.EventTask || event.EntityID != f.task.ID || !event.At.Equal(completed) {
+				t.Fatal("完成事件与持久化结果不符")
+			}
+		case <-timeout:
+			t.Fatal("未收到任务完成事件")
+		}
+		break
+	}
 	reopenFixture(t, &f.fixture)
 	read()
 	if _, err := f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("again")); !errors.Is(err, domain.Forbidden) {

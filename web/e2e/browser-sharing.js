@@ -13,7 +13,7 @@ async page => {
   const size = width => page.setViewportSize({ width, height: 900 });
   const settings = async () => {
     await button("工作区设置").click();
-    await button("通用设置", page.getByRole("navigation", { name: "工作区导航" })).click();
+    await button("通用", page.getByRole("navigation", { name: "工作区导航" })).click();
     await page.getByRole("region", { name: "专用浏览器" }).waitFor();
   };
   const capture = async (name, target) => {

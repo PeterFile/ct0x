@@ -194,6 +194,22 @@ describe("design tokens and base cascade", () => {
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-brand-hover")!)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("keeps light theme text legible on workspace, controls, dialogs and chart tiles", () => {
+    const palette = (selector: string) => new Map([...extractCssBlock(tokensSource, selector)
+      .matchAll(/^\s*(--[\w-]+)\s*:\s*(#[a-f0-9]{6});/gm)].map(([, name, value]) => [name, value]));
+    const light = palette(':root[data-theme="light"]');
+    const controls = palette(':root[data-theme="light"] .ui-kit');
+    for (const color of ["heading", "text", "secondary", "muted"]) {
+      for (const bg of ["panel", "surface", "floating", "aside", "field-bg", "composer", "selected", "selected-strong"]) {
+        expect(contrastRatio(light.get("--color-" + color)!, light.get("--color-" + bg)!), color + " on " + bg).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    for (let index = 1; index <= 7; index++) {
+      expect(contrastRatio(light.get("--color-secondary")!, controls.get("--treemap-" + index)!)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrastRatio(controls.get("--inverse-fg")!, controls.get("--inverse")!)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("provides distinct, readable avatar-tinted member name tokens for every avatar tint", () => {
     const rootBlock = tokensSource.split("@media")[0];
     const map = new Map([...rootBlock.matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));

@@ -3448,10 +3448,10 @@ it("通用设置切换后导航同步翻译，切换界面语言时保留聊天�
   await screen.findByText(message.content);
   fireEvent.change(composer, { target: { value: "项目 Settings {0}" } });
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  fireEvent.click(screen.getByRole("button", { name: "通用设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "通用" }));
   expect(location.hash).toContain("page=general");
   const toggle = await screen.findByRole("switch", { name: "Bot 间互发消息", checked: true });
-  expect(screen.getByRole("button", { name: "通用设置" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "通用" })).toHaveAttribute("aria-current", "page");
   const group = screen.getByRole("group", { name: "界面语言" });
   expect(within(group).getByRole("button", { name: "简体中文", pressed: true })).toBeVisible();
   const english = within(group).getByRole("button", { name: "English" });
@@ -3477,7 +3477,7 @@ it("通用设置切换后导航同步翻译，切换界面语言时保留聊天�
     fireEvent.click(screen.getByRole("button", { name: "Workspace settings" }));
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "简体中文" }));
-    expect(screen.getByRole("heading", { name: "通用设置" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "通用" })).toBeVisible();
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(localStorage.getItem("aw:v1:locale")).toBe('"zh-CN"');
   } finally {

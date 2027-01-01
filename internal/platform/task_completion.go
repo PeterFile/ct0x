@@ -169,7 +169,7 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 	if err := releaseTaskTeam(tx, events, scope, task.ID); err != nil {
 		return err
 	}
-	emit(events, domain.EventTask, scope, task.ID)
+	*events = append(*events, domain.Event{Type: domain.EventTask, Scope: scope, EntityID: task.ID, At: at, TaskCompleted: true})
 	return completePublicationRequest(tx, events, task.Task, owner)
 }
 

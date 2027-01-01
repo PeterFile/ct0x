@@ -6,7 +6,6 @@ export const t = translator({
   "用量分析": "Usage analytics",
   "设备与访问": "Devices and access",
   "自动化": "Automation",
-  "通用设置": "General",
   "界面语言": "Interface language",
   "仅影响此浏览器的界面，消息内容保持原样。": "This changes the interface in this browser only. Messages stay in their original language.",
   "无法保存语言偏好，仅在当前窗口生效。": "Could not save your language preference. It applies to this window only.",

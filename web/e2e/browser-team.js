@@ -7,7 +7,7 @@ async page => {
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
-  await button("通用设置", page.getByRole("navigation", { name: "工作区导航" })).click();
+  await button("通用", page.getByRole("navigation", { name: "工作区导航" })).click();
   await page.getByRole("heading", { name: "界面语言" }).waitFor();
   if (await button("启动浏览器").count() || await page.getByRole("region", { name: "专用浏览器" }).count()) throw Error("团队设置显示了个人浏览器");
   await page.screenshot({ path: "team-settings.png", animations: "disabled" });

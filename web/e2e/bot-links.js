@@ -43,7 +43,7 @@ async page => {
   if (await user.getByRole("button", { name: /频道管理员/ }).count()) throw Error("私聊沿用了频道资料入口");
   const original = await user.textContent();
   await button(page, "工作区设置").click();
-  await button(page, "通用设置").click();
+  await button(page, "通用").click();
   await button(page, "English").click();
   await button(page, "Back to workspace").click();
   await button(user, "Chat with 记忆管理员").waitFor();
