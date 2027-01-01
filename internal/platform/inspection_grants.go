@@ -119,7 +119,7 @@ func (s *Service) inspectionBudget(r domain.Reader, a inspectionAccess, turn dom
 	}
 	quote.revision = report.Revision
 	if len(report.Limits) == 0 {
-		return quote, domain.Problem{Code: domain.Conflict, Message: "请先在工作区用量中设置工作区、项目或成员预算"}
+		return quote, domain.Problem{Code: domain.Conflict, Message: "请先在用量分析、项目设置或成员配置中设置消费上限"}
 	}
 	if p, ok := modelPolicy(report.Selections, a.member.ID, route.ProviderID); ok {
 		found := false

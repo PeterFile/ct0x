@@ -1,12 +1,18 @@
+import { stubDialogMethods } from "../../test/dialog";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+
 import { ProviderIcon } from "./ProviderIcon";
 import { providerBrand, providerBrands } from "./providerBrands";
+
+stubDialogMethods();
+
+afterEach(() => { window.history.replaceState(null, "", "/"); });
 
 it("品牌图标只读取已分发的本地静态资源且无未映射孤立文件", () => {
   const dir = resolve(import.meta.dirname, "../../../public/brands");
@@ -50,6 +56,7 @@ it.each([["ChatGPT", "codex", "Codex", "codex-color"], ["Anthropic", "claude", "
     const request = async (path: string) => path === "/api/v1/providers"
       ? [{ ...providerStatus, id, display_name: name, search_aliases: [term.toLowerCase()] }, providerStatus] : [];
     render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+    fireEvent.click(await screen.findByRole("button", { name: "添加服务" }));
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: term } });
     const row = await screen.findByRole("button", { name: new RegExp("^" + name) });
     expect(screen.queryByText("本机助手")).toBeNull();

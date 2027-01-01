@@ -14,91 +14,43 @@ async (page, checkAvatarFrames) => {
   const draft = "空文件也要保留表头。";
   const messageY = {};
 
-  async function checkTrace() {
+  async function checkStoppedWork(expected) {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "工作区设置" }).click();
-    await page.getByRole("button", { name: "Agent 运行日志" }).click();
-    const runs = page.getByRole("region", { name: "运行列表" });
-    const response = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok());
-    await runs.getByRole("button", { name: /^已终止/ }).click();
+    await running.getByText("运行测试", { exact: true }).click();
+    const show = running.getByRole("button", { name: "查看工作结果" });
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + expected) && r.ok());
+    await show.press("Enter");
+    const result = page.getByRole("dialog", { name: "工作结果", exact: true });
+    await result.getByText("已终止", { exact: true }).waitFor();
     const run = await (await response).json();
-    const show = page.getByRole("button", { name: "查看追踪" });
-    await show.click();
-    const dialog = page.getByRole("dialog", { name: "追踪" });
-    await dialog.waitFor();
-    const button = name => dialog.getByRole("button", { name });
-    const text = await dialog.innerText();
     const receipt = run.receipt;
-    if (text.includes("private-") || text.includes("表头一致") || text.includes("排查失败原因")) {
-      throw new Error("追踪显示了内部标识或废弃回复");
+    if (run.id !== expected || run.trigger?.content !== prompt || run.state !== "aborted" ||
+        receipt.state !== "aborted" || run.reply || run.reply_message_id || !run.cancel_requested_at) {
+      throw Error("已停止的工作与原请求或终态回执不符");
     }
-    for (const removed of ["用量构成", "阶段概览", "主要步骤", "全部记录", "最慢步骤", "定位错误", "首条记录前", "执行工作"]) {
-      if (await dialog.getByText(removed, { exact: true }).count()) {
-        throw new Error("追踪不应显示已移除的控件：" + removed);
-      }
+    const text = await result.innerText();
+    if (/private-|表头一致|排查失败原因|运行测试|执行回执|查看追踪|取消运行/.test(text) || text.includes(run.id)) {
+      throw Error("工作结果显示内部记录、不能执行的操作或废弃回复");
     }
-    const values = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
-      Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
-    const tokenValue = dialog.getByText("1.07K", { exact: true });
-    if (values["Token"] !== "1.07K" ||
-        await tokenValue.getAttribute("aria-description") !== (receipt.usage.input_tokens + receipt.usage.output_tokens).toLocaleString("zh-CN") + " Token" ||
-        values["缓存读取"] !== String(receipt.usage.cache_read_tokens) ||
-        values["工具调用"] !== String(receipt.tools.length) || values["失败"] !== "1" || values["费用"] !== "估算 $" + receipt.accounting.cost.amount) {
-      throw new Error("追踪统计与原始回执不一致");
-    }
-    const rows = dialog.getByRole("list", { name: "实际步骤" });
+    if (receipt.tools.length !== 4 || receipt.tools.filter(tool => tool.state === "failed").length !== 1 ||
+        receipt.usage.input_tokens + receipt.usage.output_tokens !== 1072 || receipt.usage.cache_read_tokens !== 256 ||
+        receipt.accounting.cost.amount !== "0.003") throw Error("取消后原始工作量或步骤丢失");
     const sample = receipt.tools[0];
-    const seconds = (Date.parse(sample.finished_at) - Date.parse(sample.started_at)) / 1000;
-    const duration = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(seconds < 1 ? seconds * 1000 : seconds);
-    if (!(await rows.getByRole("listitem").filter({ hasText: /^读取样例/ }).innerText()).includes(duration + (seconds < 1 ? " 毫秒" : " 秒"))) {
-      throw new Error("实际耗时包含了等待时间");
+    const toolDurationMs = Date.parse(sample.finished_at) - Date.parse(sample.started_at);
+    if (!(toolDurationMs >= 0) || !receipt.phases.length) throw Error("原工作耗时或阶段未保留");
+    for (const [view, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
+      await page.setViewportSize({ width, height });
+      if (await result.evaluate(el => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().width > innerWidth)) {
+        throw Error("工作结果横向溢出");
+      }
+      await page.screenshot({ path: view + "/stopped-work.png" });
     }
-    async function checkWidth() {
-      if (await dialog.evaluate(el => {
-        const slider = el.querySelector('input[type="range"]');
-        const width = slider.getBoundingClientRect().width;
-        return width < 48 || el.scrollWidth > el.clientWidth || [slider, ...el.querySelectorAll("button, select")].some(node => {
-          const rect = node.getBoundingClientRect();
-          return rect.left < 0 || rect.right > window.innerWidth;
-        });
-      })) throw new Error("追踪控件横向溢出或时间轴无法操作");
-    }
-    await checkWidth();
-    await page.screenshot({ path: "desktop/trace.png" });
-    await page.keyboard.press("Control+f");
-    const search = dialog.getByRole("searchbox", { name: "搜索步骤" });
-    if (!await search.evaluate(el => el === document.activeElement)) throw new Error("未聚焦步骤搜索");
-    await search.fill("旧版表头");
-    if (await rows.getByRole("listitem").count() !== 1) throw new Error("没有按文件名过滤步骤");
-    await button("清空步骤搜索").click();
-    if (!await rows.locator(".trace-slowest").count()) throw new Error("没有标出最慢步骤");
-    const failed = rows.locator('li[data-failed="true"]').filter({ hasText: /运行测试/ });
-    if (!(await failed.innerText()).includes("耗时未知") || !await failed.locator(".trace-track i svg").count()) {
-      throw new Error("未按真实失败记录展示，或错误推测了工具耗时");
-    }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await dialog.getByRole("combobox", { name: "回放速度" }).selectOption("2");
-    const slider = dialog.getByRole("slider", { name: "回放位置" });
-    await button("从头重放").click();
-    await page.waitForFunction(() => Number(document.querySelector('input[aria-label="回放位置"]').value) > 0);
-    await button("暂停").click();
-    await button("继续").waitFor();
-    await checkWidth();
-    await button("结束重放").click();
-    if (await button("结束重放").count()) throw new Error("结束重放后未退出回放状态");
-    await slider.press("Home");
-    if (await rows.getByRole("listitem").count() !== 0) throw new Error("回放起点未从空时间线开始");
-    await slider.press("PageUp");
-    if (Number(await slider.inputValue()) <= 0) throw new Error("键盘无法定位回放位置");
-    await checkWidth();
-    await page.screenshot({ path: "mobile/trace.png" });
     await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "detached" });
-    await show.waitFor();
-    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
-    await input.waitFor();
-    if (await input.inputValue() !== draft) throw new Error("从追踪返回后草稿丢失");
-    return { metrics: values, phases: receipt.phases.length, toolDurationMs: seconds * 1000 };
+    await result.waitFor({ state: "detached" });
+    if (!await show.evaluate(node => node === document.activeElement) || await input.inputValue() !== draft) {
+      throw Error("关闭工作结果后焦点或草稿丢失");
+    }
+    return { phases: receipt.phases.length, toolDurationMs };
   }
 
   async function fixture(action) {
@@ -194,7 +146,7 @@ async (page, checkAvatarFrames) => {
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await page.getByRole("menu", { name: /^导出开发.*的更多操作$/ }).getByRole("menuitem", { name: "成员工作记录" }).click();
   await panel.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
-  await panel.getByRole("button", { name: "用量 " + prompt }).waitFor();
+  await panel.getByRole("button", { name: "查看成员用量" }).waitFor();
   await panel.getByRole("button", { name: "关闭详情" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await avatar.click();
@@ -327,7 +279,7 @@ async (page, checkAvatarFrames) => {
     if (await timeline.getByText(text).count()) throw new Error("停止后仍显示临时文字");
   }
   if (await pending.isVisible() || await stop.isVisible()) throw new Error("停止后仍显示等待回执或停止操作");
-  const trace = await checkTrace();
+  const stoppedWork = await checkStoppedWork((await answer.json()).id);
   async function ask(question, answer) {
     await input.fill(question);
     await input.press("Enter");
@@ -374,5 +326,5 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "mobile/17-reply-trace.png" });
   await detail.getByRole("button", { name: "关闭追踪" }).click();
   await detail.waitFor({ state: "detached" });
-  return { result: "activity-flow-e2e passed", messageY, trace };
+  return { result: "activity-flow-e2e passed", messageY, stoppedWork };
 }

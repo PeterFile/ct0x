@@ -296,7 +296,7 @@ export function SyncMessage({ path, names, message, close, returnFocus }: {
       {retryId ? <>
         <p>{t("子区编号")} <code>{retryId}</code></p>
         <Button variant="secondary" type="button" onClick={() => submit({ id: retryId, title: target?.id === retryId ? target.title : undefined })}>{t("重试原子区同步")}</Button>
-      </> : <p>{t("未能识别原子区，请到「写入待确认」核对。")}</p>}
+      </> : <p>{t("未能识别原子区，请到「收件箱」核对。")}</p>}
     </div> : <>
       <p className="sync-effect">{t("点选活跃子区即把原话发给负责人")}</p>
       <TaskChoices path={path} names={names} choose={task => submit({ id: task.id, title: task.title })} />

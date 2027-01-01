@@ -6,17 +6,9 @@
   background: var(--color-warning-soft);
   overflow-wrap: anywhere;
 }
-.message-recovery .ops-reconcile-controls > summary { min-height: 32px; }
-.message-reconciled .reconcile-receipt {
+.message-reconciled {
   max-width: 35rem;
-  gap: 0;
   padding-block: var(--space-1);
   font-size: var(--text-compact);
   color: var(--color-secondary);
-}
-.message-recovery .ops-reconcile-controls > .ui-accordion-content > div > section,
-.message-recovery > p + p { margin-top: 8px; }
-.message-recovery [role=alert] { color: var(--color-danger); }
-@media (pointer: coarse) {
-  .message-recovery :is(summary, button) { min-height: 44px; }
 }

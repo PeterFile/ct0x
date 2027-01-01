@@ -147,25 +147,45 @@ async page => {
   await assertHidden(one);
   await capture("draft", 390, composer);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("工作区设置").click();
-  const [report] = await Promise.all([
-    page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage"),
-    button("工作区用量").click(),
-  ]);
-  const { items } = await report.json();
+  const ledger = await page.request.get(new URL("/api/v1/me/usage", page.url()).href);
+  const { items } = await ledger.json();
   const rows = items.filter(item => item.direct_chat_id === chatA.id);
   if (rows.length !== 2 || items.filter(item => item.direct_chat_id === chatB.id).length !== 1 ||
-      items.some(item => item.channel_id || item.project_id || item.member_id || item.bot_id !== chatA.bot_id || !item.reply_message_id)) {
-    throw Error("私聊用量没有归入各自的消息和 Bot");
+      items.some(item => item.channel_id || item.project_id || item.member_id || item.bot_id !== chatA.bot_id || !item.reply_message_id) ||
+      new Set(items.map(item => item.reply_message_id)).size !== 3) throw Error("私聊用量没有归入各自的消息和 Bot");
+  const tokens = row => row.input + row.output + row.cache_read + row.cache_write;
+  const expected = items.reduce((sum, item) => sum + tokens(item), 0);
+  if (expected !== 360) throw Error("三轮私聊原始用量不符");
+  const read = group => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.ok() && url.pathname === "/api/v1/me/usage" && url.searchParams.get("summary") === group;
+  });
+  await button("工作区设置").click();
+  const model = read("model");
+  await button("用量分析").click();
+  const report = await (await model).json();
+  const ranking = page.getByRole("region", { name: "用量分布" });
+  const agents = read("agent");
+  await button("按 Agent", ranking).click();
+  const grouped = await (await agents).json();
+  const [agent] = grouped.rankings.agent;
+  if ("items" in report || "items" in grouped || grouped.rankings.agent.length !== 1 ||
+      agent.id !== "bot:" + chatA.bot_id || agent.name !== "林星" || grouped.totals.completed_tasks !== 0 ||
+      [agent, report.totals, grouped.totals].some(row => tokens(row) !== expected)) {
+    throw Error("同一 Bot 的私聊用量未完整汇总，或私聊轮次被计为完成任务");
   }
-  const ledger = page.getByRole("region", { name: "用量明细" });
-  const record = ledger.locator(".usage-record").filter({ hasText: "私聊 " + a }).first();
-  await record.locator("summary").filter({ hasText: "私聊 " + a }).click();
-  await button("查看答复", record).click({ trial: true });
+  const entry = ranking.getByRole("option", { name: /林星.*360.*100%/ });
+  await entry.waitFor();
   if (page.url().includes(chatB.id) || page.url().includes(chatA.id)) throw Error("用量页分享地址包含私聊标识");
-  await capture("usage", 1440, button("查看答复", record));
-  await button("查看答复", record).click();
-  await page.locator('[data-message="' + rows[0].reply_message_id + '"][data-located="true"]').waitFor();
+  await capture("usage", 1440, entry);
+  await page.goBack();
+  await ranking.getByRole("listbox", { name: "模型 Token 占比" }).waitFor();
+  await button("返回工作区").click();
+  await byText(two).first().waitFor();
+  await assertDraft(local);
+  await assertHidden(one);
+  await row(a).click();
+  await page.locator('[data-message="' + rows[0].reply_message_id + '"]').waitFor();
   await byText(one).first().waitFor();
   await assertHidden(two);
   await assertDraft("");

@@ -1,8 +1,9 @@
+import { settingsPages } from "./shell/settings";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { validBranchSource } from "./api/directChats";
 import type { BranchSource } from "./api/types";
 
-const pages = ["general", "schedules", "bots", "profiles", "journal", "usage", "runs", "skills", "providers", "accounts", "remote", "reconcile"] as const;
+const pages = [...settingsPages.map(item => item.id), "schedules", "bots", "profiles"] as const;
 const panels = ["tasks", "sessions", "members", "decisions", "changes", "skills", "experiences", "history"] as const;
 const tabs = ["pending", "unread", "mentions", "answered"] as const satisfies readonly InboxTab[];
 
@@ -39,10 +40,43 @@ function readMessage(params: URLSearchParams) {
   return source;
 }
 
-export function readView(params = viewParams()) {
+function canonicalParams(params: URLSearchParams) {
   const route = params.get("page");
-  const requested = route === "models" ? "providers" : route === "devices" ? "remote" :
-    route === "automation" ? "schedules" : pages.find(key => key === route);
+  if (route === "journal" || route === "runs" || route === "reconcile") {
+    const inbox = new URLSearchParams({ inbox: "pending" });
+    const direct = objectId(params.get("direct"));
+    if (direct) inbox.set("direct", direct);
+    const member = objectId(params.get("member"));
+    if (route === "runs") inbox.set("work", member ?? "history");
+    return inbox;
+  }
+  const page = currentPage(route);
+  if (page === route && page !== "profiles") return params;
+  const next = new URLSearchParams(params);
+  if (page === "profiles") {
+    next.set("page", "bots");
+    next.set("tab", "profiles");
+  } else if (page) next.set("page", page);
+  return next;
+}
+
+function currentPage(route: string | null) {
+  if (route === "providers" || route === "accounts") return "models";
+  if (route === "remote") return "devices";
+  if (route === "schedules") return "automation";
+  return route;
+}
+
+export function normalizeView() {
+  const params = viewParams();
+  const next = canonicalParams(params);
+  if (next !== params) history.replaceState(history.state, "", viewLink(next));
+}
+
+export function readView(input = viewParams()) {
+  const params = canonicalParams(input);
+  const route = params.get("page");
+  const requested = route === "automation" ? "schedules" : pages.find(key => key === route);
   const page = requested === "bots" && params.get("tab") === "profiles" ? "profiles" : requested;
   const panel = !page ? panels.find(key => key === params.get("panel")) : undefined;
   const source = !page && !panel ? readMessage(params) : undefined;
@@ -51,19 +85,12 @@ export function readView(params = viewParams()) {
   const scope = project && channel ? { project, channel } : undefined;
   const inbox = !page ? tabs.find(key => key === params.get("inbox")) : undefined;
   const direct = panel ? undefined : source?.direct_chat_id ?? objectId(page === "usage" ? history.state?.awDirect : params.get("direct"));
-  return { page, panel, scope, inbox, direct, source };
+  const work = inbox === "pending" && params.has("work") ? objectId(params.get("work")) ?? "history" : undefined;
+  return { page, panel, scope, inbox, direct, source, work };
 }
 
-export function viewLink(params: URLSearchParams) {
-  if (params.get("page") === "schedules") {
-    params = new URLSearchParams(params);
-    params.set("page", "automation");
-  }
-  if (params.get("page") === "profiles") {
-    params = new URLSearchParams(params);
-    params.set("page", "bots");
-    params.set("tab", "profiles");
-  }
+export function viewLink(input: URLSearchParams) {
+  const params = canonicalParams(input);
   return location.pathname + location.search + (params.size ? "#aw?" + params : "");
 }
 

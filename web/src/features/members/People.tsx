@@ -4,6 +4,7 @@ import { ModelFields } from "./ModelFields";
 import { defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
 import { useLocale } from "../../i18n";
 import { memberLabels } from "../../memberLabels";
+import { BudgetAction } from "../usage/BudgetAction";
 import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
@@ -238,15 +239,16 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
         <MemberSkills skills={item?.skills} onChange={changed} />
         {editing && <MemberRoutingButton owner={editing.id} providers={providers} />}
       </fieldset>
-      {failure && <p role="alert">{failure}<br />{pending ? t("请先核对成员名单，原请求见「写入待确认」。") : t("请核对后再保存。")}</p>}
+      {failure && <p role="alert">{failure}<br />{pending ? t("请先核对成员名单，原请求见「收件箱」。") : t("请核对后再保存。")}</p>}
       {leaving ? <div className="template-exit">
-        <p role="alert">{pending ? t("退出后，原请求仍保留在「写入待确认」。") + (avatar ? t("头像草稿会丢失。") : "") : t("退出会放弃本次成员修改。")}</p>
+        <p role="alert">{pending ? t("退出后，原请求仍保留在「收件箱」。") + (avatar ? t("头像草稿会丢失。") : "") : t("退出会放弃本次成员修改。")}</p>
         <div className="button-row">
           <Button type="button" variant="secondary" ref={keep} onClick={leave}>{pending ? t("留在此处") : t("继续编辑")}</Button>
           <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={close}>{pending ? t("退出编辑") : t("放弃修改")}</Button>
         </div>
       </div> : <div className="button-row">
         {selected && !pending && <Button type="button" variant="secondary" ref={back} disabled={busy} onClick={() => setEditor("browse")}>{t("更换模板")}</Button>}
+        {editing && <BudgetAction disabled={busy || !!pending} target={{ scope: "member", target_id: editing.id, target_name: editing.name || t("未命名成员") }} />}
         <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable}>{busy ? t("正在保存…") : pending ? t("原样重试") : t("保存成员")}</Button>
       </div>}
     </form>}

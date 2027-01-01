@@ -151,7 +151,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
         {(!unknown || !previous.length) && write.feedback}
         {previous.length > 0 && <p className="subarea-pending" role={unknown ? "alert" : "status"}>
           {same ? t("原请求尚未确认。再次创建将原样重试。") : t("本频道另有未确认的创建请求。使用当前草稿会另建子区。")}
-          {t("可在工作区设置的「写入待确认」里核对。")}
+          {t("可在「收件箱」里核对。")}
         </p>}
       </>}
     <div className="button-row" ref={actions}>

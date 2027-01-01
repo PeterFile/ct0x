@@ -32,18 +32,18 @@ type WorkContext = {
   onMention: (id: string) => void;
   onQuestion: (decision: Decision) => void;
   onTask: (id: string) => void;
-  onRun: (member: Member, turn: string, target: "timeline" | "usage" | "reconcile") => void;
+  onRun: (member: Member, turn: string, target: "timeline" | "reconcile", task?: string) => void;
   onEdit?: (id: string) => void;
   onDocuments?: (bot: { id: string; name: string }) => void;
   onHistory: (member: Member) => void;
-  onRuns: (member: Member) => void;
+  onUsage: (member: Member) => void;
 };
 
 export const MemberWork = createContext<WorkContext | undefined>(undefined);
 
 const groups = { turns: "当前运行", tasks: "负责和受托的任务", history: "历史记录" } as const;
 const delegationLabels = { active: "已委派", waiting_dependencies: "等待依赖", reported: "已回报", suppressed: "已停止" } as const;
-const kinds = { turn: "追踪", task: "负责", delegation: "受托" } as const;
+const kinds = { task: "负责", delegation: "受托" } as const;
 
 const fullMinute = byLocale(locale => new Intl.DateTimeFormat(locale, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
@@ -77,10 +77,10 @@ function WorkRows({ rows, member, context, close }: {
   rows: MemberWorkItem[]; member: Member; context: WorkContext; close: () => void;
 }) {
   const activity = useMemberActivity();
-  function open(item: MemberWorkItem, target: "timeline" | "usage") {
+  function open(item: MemberWorkItem) {
+    if (item.kind === "turn") return context.onRun(member, item.id, "timeline", item.task_id);
     close();
-    if (item.kind === "turn") context.onRun(member, item.id, target);
-    else context.onTask(item.task_id);
+    context.onTask(item.task_id);
   }
   return Object.entries(groups).map(([section, key]) => {
     const title = t(key);
@@ -90,16 +90,12 @@ function WorkRows({ rows, member, context, close }: {
       <strong>{title}</strong>
       {items.map(item => {
         const subject = item.title || t("频道消息");
-        const status = t(kinds[item.kind]) + " " + workStatus(item, member.id, activity);
-        return <div key={item.kind + item.id} className="work-row">
-          <div className="work-entry">
-            <button type="button" className="work-open" aria-label={subject + " " + status}
-              onClick={() => open(item, "timeline")}>{subject}</button>
-            <small aria-hidden="true">{status}</small>
-            <WorkTime at={item.created_at} />
-          </div>
-          {item.kind === "turn" && <Button type="button" variant="link" aria-label={t("用量 {0}", subject)}
-            onClick={() => open(item, "usage")}>{t("用量")}</Button>}
+        const status = (item.kind === "turn" ? "" : t(kinds[item.kind]) + " ") + workStatus(item, member.id, activity);
+        return <div key={item.kind + item.id} className="work-entry">
+          <button type="button" className="work-open" aria-label={subject + " " + status}
+            aria-haspopup={item.kind === "turn" ? "dialog" : undefined} onClick={() => open(item)}>{subject}</button>
+          <small aria-hidden="true">{status}</small>
+          <WorkTime at={item.created_at} />
         </div>;
       })}
     </div>;
@@ -335,10 +331,10 @@ export function WorkMenu({ member, author, recipientTarget, onRecipient, close }
         setMoreOpen(false);
         choose(() => context.onHistory(member));
       }}><Icon name="journal" size={16} />{t("成员工作记录")}<small>{t("频道侧栏")}</small></button>
-      <button type="button" role="menuitem" tabIndex={-1} aria-label={t("Agent 运行日志")} aria-description={t("在工作区设置按成员筛选")} onClick={() => {
+      <button type="button" role="menuitem" tabIndex={-1} aria-label={t("用量分析")} aria-description={t("查看成员用量")} onClick={() => {
         setMoreOpen(false);
-        choose(() => context.onRuns(member));
-      }}><Icon name="runs" size={16} />{t("Agent 运行日志")}<small>{t("工作区设置")}</small></button>
+        choose(() => context.onUsage(member));
+      }}><Icon name="usage" size={16} />{t("用量分析")}<small>{t("按成员筛选")}</small></button>
     </div>, moreButton.current?.closest("dialog[open]") ?? document.body)}
   </>;
 }
@@ -428,8 +424,8 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
       <div className="member-work-summary-meta">
         <span className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>{t("当前 {0}", statusText)}</span>
         {member.role && member.role !== identity.suffix && <WorkRole role={member.role} />}
-        {context && <Button type="button" variant="link" className="member-work-runs" onClick={() => context.onRuns(member)}>
-          <Icon name="runs" size={14} />{t("按此成员查看运行日志")}
+        {context && <Button type="button" variant="link" onClick={() => context.onUsage(member)}>
+          <Icon name="usage" size={14} />{t("查看成员用量")}
         </Button>}
       </div>
     </div>

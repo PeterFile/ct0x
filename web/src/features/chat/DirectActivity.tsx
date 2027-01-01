@@ -1,7 +1,9 @@
 import { t } from "../../i18n/chat";
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { errorText, pendingWrites, request } from "../../api/client";
+import { ApiError, errorText, pendingWrites, request } from "../../api/client";
+import { recordDiagnostic } from "../../api/diagnostics";
+import { t as execution } from "../../i18n/execution";
 import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
@@ -48,17 +50,21 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
         method: "POST", body: { turn_id: turn },
       });
       if (!dialog.current?.open) return;
+      recordDiagnostic("execution.confirmed");
       close();
       onSettled(receipt.turn_id);
     } catch (error) {
-      setFailure(errorText(error));
+      const unknown = error instanceof ApiError && !error.status;
+      recordDiagnostic(unknown ? "execution.unknown" : "execution.failed");
+      setFailure(unknown ? execution("无法确认这次处理结果。请在收件箱核对原操作。") : execution("暂时无法确认工作已停止。请检查现有结果，稍后重新检查。"));
     } finally {
       setBusy(false);
     }
   }
 
   return <div className="live-progress">
-    <Button ref={trigger} type="button" variant="link" className="live-review" disabled={!fresh} onClick={() => {
+    <Button ref={trigger} type="button" variant="link" className="live-review" aria-disabled={!fresh} onClick={() => {
+      if (!fresh) return;
       dialog.current?.showModal();
       cancel.current?.focus();
     }}>{t("核对私聊执行")}</Button>
@@ -72,7 +78,6 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
       </>}>
       <strong className="scope-confirm-name">{chat.title} · {chat.bot_name}</strong>
       <p>{t(directReconcileWarning)}</p>
-      <small className="scope-confirm-name">{t("原轮次")}　{turn}</small>
       {failure && <p role="alert">{failure}</p>}
     </Dialog>, document.body)}
   </div>;
@@ -137,7 +142,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
           <BotLink botId={chat.bot_id} plain><Avatar id={chat.bot_id} size={40} mood={mood} /></BotLink>
           <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : step || (phase && phases[phase]) || t(statuses[state])}</small>
         </div>
-        {data.reason && <p role="alert" className="live-reason">{directRosterNotice(data.reason) ?? data.reason}</p>}
+        {data.reason && state !== "unknown" && <p role="alert" className="live-reason">{directRosterNotice(data.reason) ?? data.reason}</p>}
         {!error && state === "unknown" && validId(data.turn_id) &&
           <ReconcileDirect key={data.turn_id} chat={chat} turn={data.turn_id} fresh={fresh}
             onSettled={turn => { setConfirmed(turn); refresh(); }} />}
@@ -165,7 +170,7 @@ export function DirectRead({ chat, timeline, messages, refresh }: {
       through.current = message.sequence;
       const body = { through_message_id: message.id };
       if (pendingWrites().some(write => write.path === path && (write.body as DirectChat)?.through_message_id === message.id)) {
-        setError(t("已读位置待确认，请到「写入待确认」核对。"));
+        setError(t("已读位置待确认，请到「收件箱」核对。"));
         return;
       }
       void request(path, { method: "POST", body }).then(() => {

@@ -12,9 +12,26 @@ async page => {
   await dialog.waitFor();
   if (!(await button("取消", dialog).evaluate(node => node === document.activeElement))) throw Error("未优先聚焦取消");
   await page.screenshot({ path: "reconcile-1440.png", animations: "disabled" });
+  const activity = "**/direct-chats/*/activity";
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route(activity, async route => { await hold; await route.continue(); }, { times: 1 });
+  await Promise.all([
+    page.waitForRequest(activity),
+    page.evaluate(() => window.dispatchEvent(new Event("online"))),
+  ]);
+  if (!await confirm.isDisabled()) throw Error("刷新私聊时仍能提交核对");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   if (!(await review.evaluate(node => node === document.activeElement))) throw Error("退出核对后焦点丢失");
+  if (!await review.isDisabled()) throw Error("刷新私聊时仍能开始核对");
+  for (const key of ["Enter", "Space"]) {
+    await page.keyboard.press(key);
+    if (await dialog.isVisible()) throw Error("刷新时键盘重新打开了核对弹窗");
+  }
+  await review.click({ force: true });
+  if (await dialog.isVisible()) throw Error("刷新时点击重新打开了核对弹窗");
+  release();
   await page.setViewportSize({ width: 390, height: 844 });
   await review.click();
   await confirm.scrollIntoViewIfNeeded();
@@ -38,7 +55,7 @@ async page => {
   await page.getByText("已收到", { exact: true }).first().waitFor();
   await page.reload();
   const history = page.getByRole("region", { name: "消息时间线" });
-  const notice = history.getByText(/已确认原进程退出/).first();
+  const notice = history.getByText(/已确认工作中断/).first();
   await notice.waitFor();
   if (!await notice.evaluate(node => {
     const list = node.closest('[role="region"]').getBoundingClientRect();

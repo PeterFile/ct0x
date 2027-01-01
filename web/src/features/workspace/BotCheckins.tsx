@@ -219,7 +219,7 @@ function CheckinDialog(props: DialogProps) {
             <div><strong>{label}</strong><time dateTime={item.at}>{formatShortDateTime(item.at)}</time></div>}
           <div>
             {!welcome && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(item, false)}>{t("查看原问题")}</Button>}
-            {pending && !busy ? <span role="status">{t("写入待确认")}</span> :
+            {pending && !busy ? <span role="status">{t("正在确认是否保存")}</span> :
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(item, true)}>{welcome ? t("知道了") : t("忽略")}</Button>}
           </div>
         </section>;

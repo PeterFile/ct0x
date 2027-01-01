@@ -100,3 +100,28 @@ it("极小项的间隔随面积收缩，保留可读的精确值", () => {
   act(() => tiny.focus());
   expect(screen.getByRole("tooltip")).toHaveTextContent("最小项数值1占比<1%");
 });
+
+it("占比模式按余数分配百分比，色块只展示名称和占比，轻触后保留精确值", () => {
+  const data = ["甲", "乙", "丙"].map(id => node(id, 12480));
+  render(<Treemap aria-label="分布" data={data} labelMode="share" valueLabel="Token" format={n => n.toLocaleString("en-US")} />);
+  const tiles = screen.getAllByRole("img");
+  expect(tiles.map(tile => tile.textContent)).toEqual(["甲34%", "乙33%", "丙33%"]);
+  expect(tiles[0]).toHaveAccessibleName("甲，Token 12,480，占比 34%");
+  fireEvent.pointerDown(tiles[0], { pointerType: "touch" });
+  fireEvent.pointerLeave(tiles[0], { pointerType: "touch" });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("甲Token12,480占比34%");
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("占比模式不把极小正值说成零，单分类仍可用键盘取得精确读数", () => {
+  const { rerender } = render(<Treemap aria-label="分布" data={[node("甲", 2000), node("乙", 1)]} labelMode="share" />);
+  expect(screen.getAllByRole("img")[1]).toHaveAccessibleName("乙，数值 1，占比 <1%");
+  rerender(<Treemap aria-label="分布" data={[node("甲", 2000)]} labelMode="share" />);
+  const only = screen.getByRole("img");
+  expect(only.textContent).toBe("甲100%");
+  act(() => only.focus());
+  expect(screen.getByRole("tooltip")).toHaveTextContent("甲数值2000占比100%");
+  fireEvent.keyDown(only, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});

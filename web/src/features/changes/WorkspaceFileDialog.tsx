@@ -30,7 +30,7 @@ export function WorkspaceFileDialog({
   const [result, setResult] = useState<{ data?: WorkspaceFileContent; error?: string; loading: boolean }>({ loading: true });
   const [tab, setTab] = useState<"content" | "diff">("content");
   const { dir, name } = splitFilePath(file.path);
-  const repo = file.repository_name || file.repository_id;
+  const repo = file.repository_name || (file.repository_id && t("未命名仓库"));
   const repository = repo ? repo + " · " : "";
   const worktree = file.source === "worktree" || Boolean(file.tree_id || repo);
 

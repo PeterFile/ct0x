@@ -161,7 +161,7 @@ function Review({ project, status, report, botName, channels, revision, write, o
     const path = suggestionsPath + "/" + encodeURIComponent(item.id) + "/actions";
     const journal = readJournal();
     if (!journal || journal.some(entry => entry.path === path)) {
-      setIssue(t("建议处理结果尚未确认。请先在「写入待确认」核对原请求。"));
+      setIssue(t("建议处理结果尚未确认。请先在「收件箱」核对原请求。"));
       return;
     }
     setIssue("");

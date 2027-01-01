@@ -10,11 +10,11 @@ async page => {
   ] }));
   await page.setViewportSize({ width: 1380, height: 900 });
   await button("工作区设置").click();
-  await button("服务商").click();
-  const section = page.locator("#workspace-page");
+  await button("添加服务").click();
+  const section = page.getByRole("dialog", { name: "添加服务" });
   const find = section.getByRole("searchbox", { name: "搜索服务商" });
   await section.getByText("本机示例", { exact: true }).waitFor();
-  await section.getByText("/usr/bin/local-demo", { exact: true }).waitFor();
+  if (await section.getByText(/\/usr\/bin|\/bin\/codex/).count()) throw Error("暴露本机路径");
   if (await section.getByRole("group", { name: "服务商分类" }).count()) throw Error("仍显示目录分类");
   await page.screenshot({ path: "providers-desktop.png" });
   await find.fill("ChatGPT");

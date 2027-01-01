@@ -52,12 +52,12 @@ export function ChangeHistory({ context, taskId }: Props & { taskId?: string }) 
         return <article key={run.run_id}>
           <header className="ops-author">
             <Avatar id={member_id} size={24} />
-            <MemberName id={member_id} distinguish>{member_name || member_id}</MemberName>
+            <MemberName id={member_id} distinguish>{member_name || t("未命名成员")}</MemberName>
             <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
           </header>
           {taskId ? <p className="change-history-path">{run.files[0].path}
             {run.files.length > 1 && <span>{t("另有 {0} 个文件", run.files.length - 1)}</span>}</p> :
-            <p>#{run.channel_name || channel_id} {run.task_title || run.task_id || t("主频道")}</p>}
+            <p>#{run.channel_name || t("频道")} {run.task_title || (run.task_id ? t("任务") : t("主频道"))}</p>}
           <ChangeSummary run={run} onLocate={locate} placement={taskId ? undefined : "project"} />
           {locate && (reply_message_id || trigger_message_id) && <div className="ops-actions">
             <span aria-hidden="true">{t("定位")}</span>

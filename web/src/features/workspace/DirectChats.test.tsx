@@ -362,7 +362,8 @@ it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复�
   const form = within(await group.findByRole("form", { name: first }));
   expect(form.getByRole("textbox")).toHaveValue("十二月");
   fireEvent.click(form.getByRole("button", { name: "确认答复" }));
-  await waitFor(() => expect(button("收件箱")).toHaveTextContent("待答 1"));
+  await waitFor(() => expect(button("收件箱")).toHaveTextContent("待办 1"));
+  expect(button("收件箱")).toHaveAccessibleDescription(/待我处理 1 项/);
   expect(writes[0]).toMatchObject({ path: base + "/me/decisions/dq_" + a + "/answer",
     body: { version: 1, text: "十二月", direct_source: { direct_chat_id: a, message_id: "m1" } } });
   fireEvent.click(inbox.getByRole("button", { name: "关闭收件箱" }));
@@ -663,8 +664,8 @@ it("切换期间的旧活动响应和后台事件不会串入当前私聊，终�
   expect(reads.some(url => url.startsWith(second + "/messages") && url.includes("after_sequence=1"))).toBe(true);
   activities.set(b, { turn_id: "failed", state: "unknown", reason: "进程退出状态未知" });
   Events.change(b);
-  expect(await screen.findByText("进程退出状态未知")).toBeVisible();
-  expect(screen.getByText("执行结果未知")).toBeVisible();
+  expect(await screen.findByText("执行结果未知")).toBeVisible();
+  expect(screen.queryByText("进程退出状态未知")).toBeNull();
 });
 
 it("页面隐藏时暂停私聊活动读取，回前台仅展示主机已提交的最终回复", async () => {
@@ -752,7 +753,7 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   type("私聊草稿");
   fireEvent.click(button("工作区设置"));
   const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-  fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
+  fireEvent.click(settings.getByRole("button", { name: "通用" }));
   expect(location.hash).toContain("direct=" + a);
   await back();
   await back();
@@ -818,8 +819,8 @@ it("私聊列表不可读时保留未确认写入，重新核对可用后只重�
   options.unavailable = true;
   Events.change(a);
   await screen.findByText(/私聊读取失败/);
-  fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
+  fireEvent.click(button("收件箱"));
+  const journal = within(await screen.findByRole("dialog", { name: "收件箱" }));
   expect(journal.getByRole("button", { name: "重试原请求" })).toBeDisabled();
   expect(journal.queryByRole("button", { name: "清除失效记录" })).toBeNull();
   options.unavailable = false;
@@ -829,7 +830,8 @@ it("私聊列表不可读时保留未确认写入，重新核对可用后只重�
   await waitFor(() => expect(pendingWrites()).toEqual([]));
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
-  fireEvent.click(journal.getByRole("button", { name: "返回工作区" }));
+  fireEvent.click(journal.getByRole("button", { name: "关闭收件箱" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
   expect(input()).toHaveValue("乙草稿");
   fireEvent.click(button("私聊 甲"));
   expect(input()).toHaveValue("");
@@ -868,38 +870,33 @@ it("同一 Bot 的两段私聊各自恢复上次阅读位置", async () => {
   expect(timeline().scrollTop).toBe(325);
 });
 
-it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返回保留用量页和先前会话", async () => {
-  const { feeds, fetcher } = setup([chat(a, "访谈"), chat(b, "周报")]);
-  feeds.set(b, [message(b, "周报提问"), message(b, "周报答复", 2)]);
+it("从私聊进入用量分析，分组切换不泄露会话，后退与退出保留草稿", async () => {
+  const { fetcher } = setup([chat(a, "访谈"), chat(b, "周报")]);
   const usage = { input: 10, output: 8, cache_read: 0, cache_write: 0 };
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
-    if (url === base + "/me/budgets") return Response.json({ revision: 0, limits: [], rates: [], pending: [] });
     if (!url.startsWith(base + "/me/usage?")) return fetcher(url, init);
     return Response.json({
       totals: { ...usage, calls: 1, aggregates: 0, unknown_costs: 1, unknown_cache_writes: 0 },
-      items: [{ ...usage, id: "r", kind: "call", time: "2026-12-26T10:00:00Z", direct_chat_id: b,
-        project_id: "", channel_name: "周报", bot_id: bot.id, member_id: "", member_name: bot.name, model: "校对模型",
-        session_id: "s", cost_basis: "unknown", message_id: "m1", reply_message_id: "m2" }],
-      rankings: {}, days: [], next_cursor: "",
+      rankings: { account: [], model: [{ ...usage, id: "model", name: "校对模型" }],
+        agent: [{ ...usage, id: "bot:" + bot.id, name: bot.name }] }, days: [],
     });
   });
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "私聊 访谈" }));
   type("访谈草稿");
   fireEvent.click(button("工作区设置"));
-  fireEvent.click(button("工作区用量"));
+  fireEvent.click(button("用量分析"));
   await act(() => vi.dynamicImportSettled());
   const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-  fireEvent.click(await settings.findByText("林青 校对模型"));
+  expect(await settings.findByRole("option", { name: /校对模型/ })).toBeVisible();
   expect(location.hash).not.toContain(a);
-  fireEvent.change(settings.getByLabelText("排行维度"), { target: { value: "session" } });
+  fireEvent.click(settings.getByRole("button", { name: "按 Agent" }));
+  expect(await settings.findByRole("option", { name: /林青/ })).toBeVisible();
   expect(location.hash).not.toContain("direct=");
-  fireEvent.click(settings.getByRole("button", { name: "查看答复" }));
-  expect((await screen.findByText("周报答复")).closest("article")).toHaveAttribute("aria-current", "location");
-  expect(location.hash).toBe("#aw?direct=" + b);
+  expect(settings.queryByRole("button", { name: "查看答复" })).toBeNull();
   await back();
   const previous = within(screen.getByRole("region", { name: "工作区设置" }));
-  expect(await previous.findByText("私聊 周报")).toBeVisible();
+  expect(await previous.findByRole("option", { name: /校对模型/ })).toBeVisible();
   fireEvent.click(previous.getByRole("button", { name: "返回工作区" }));
   expect(input()).toHaveValue("访谈草稿");
 });
@@ -919,9 +916,9 @@ it("核对私聊执行须明确确认，取消后保留焦点，成功后只更�
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog", { name: "核对私聊执行" });
   expect(dialog).toHaveTextContent("复核");
-  expect(dialog).toHaveTextContent("old");
+  expect(dialog).not.toHaveTextContent("old");
   expect(dialog).toHaveTextContent(/可能已生效/);
-  expect(dialog).toHaveTextContent(/核实进程已退出/);
+  expect(dialog).toHaveTextContent(/系统核实/);
   expect(dialog).toHaveTextContent(/不会重发原消息/);
   expect(dialog).toHaveTextContent(/排队.*可能/);
   expect(dialog).toHaveTextContent(/费用/);
@@ -972,7 +969,8 @@ it("不允许核对缺少轮次的旧状态，切换到新的未知轮次后必�
   activities.set(a, { state: "unknown", turn_id: " ", reason: "缺少轮次" });
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "私聊 复核" }));
-  await screen.findByText("缺少轮次");
+  await screen.findByText("执行结果未知");
+  expect(screen.queryByText("缺少轮次")).toBeNull();
   expect(screen.queryByRole("button", { name: "核对私聊执行" })).toBeNull();
   activities.set(a, { state: "unknown", turn_id: "old" });
   Events.change(a);
@@ -980,11 +978,11 @@ it("不允许核对缺少轮次的旧状态，切换到新的未知轮次后必�
   const confirm = button("确认标记为失败");
   activities.set(a, { state: "unknown", turn_id: "new", reason: "新的未知轮次" });
   Events.change(a);
-  await screen.findByText("新的未知轮次");
+  await waitFor(() => expect(confirm).not.toBeInTheDocument());
   expect(screen.queryByRole("dialog", { name: "核对私聊执行" })).toBeNull();
   fireEvent.click(confirm);
   fireEvent.click(button("核对私聊执行"));
-  expect(screen.getByRole("dialog", { name: "核对私聊执行" })).toHaveTextContent("new");
+  expect(screen.getByRole("dialog", { name: "核对私聊执行" })).not.toHaveTextContent("new");
   fireEvent.click(button("取消"));
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => url.endsWith("/activity") ?
     Response.json({ error: { message: "暂不可用" } }, { status: 503 }) : fetcher(url, init));
@@ -1007,27 +1005,29 @@ it("无法核实退出时保留原稿，错配回执只能由用户按原轮次�
   fireEvent.click(await screen.findByRole("button", { name: "核对私聊执行" }));
   const dialog = within(screen.getByRole("dialog", { name: "核对私聊执行" }));
   fireEvent.click(dialog.getByRole("button", { name: "确认标记为失败" }));
-  expect(await dialog.findByRole("alert")).toHaveTextContent("进程尚未退出");
+  expect(await dialog.findByRole("alert")).toHaveTextContent("暂时无法确认工作已停止");
   expect(writes).toHaveLength(1);
   expect(pendingWrites()).toEqual([]);
   fireEvent.click(dialog.getByRole("button", { name: "确认标记为失败" }));
-  await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent("回执与原请求不符"));
+  await waitFor(() => expect(dialog.getByRole("alert")).toHaveTextContent("无法确认这次处理结果"));
   expect(pendingWrites()).toHaveLength(1);
   fireEvent.click(dialog.getByRole("button", { name: "取消" }));
   expect(screen.queryByText("已将本轮标记为失败，未重发原消息。")).toBeNull();
   expect(input()).toHaveValue("继续核对");
-  fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
+  fireEvent.click(button("收件箱"));
+  const journal = within(await screen.findByRole("dialog", { name: "收件箱" }));
   const row = within(journal.getByRole("article", { name: /复核.*核对私聊执行/ }));
   expect(row.getByText(/排队.*可能/)).toBeVisible();
-  expect(row.getByText(/原轮次.*old/)).toBeVisible();
+  expect(row.queryByText(/原轮次|old/)).toBeNull();
+  expect(pendingWrites()[0].body).toEqual({ turn_id: "old" });
   expect(writes).toHaveLength(2);
   activities.set(a, { state: "failed", turn_id: "old", reason: "已核对失败" });
   fireEvent.click(row.getByRole("button", { name: "重试原请求" }));
   await waitFor(() => expect(pendingWrites()).toEqual([]));
   expect(writes).toHaveLength(3);
   expect(writes[2]).toEqual(writes[1]);
-  fireEvent.click(journal.getByRole("button", { name: "返回工作区" }));
+  fireEvent.click(journal.getByRole("button", { name: "关闭收件箱" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
   expect(await screen.findByText("已核对失败")).toBeVisible();
   expect(input()).toHaveValue("继续核对");
 });
@@ -1044,12 +1044,12 @@ it("旧核对回执晚到时不改变新未知轮次，也不续用先前的确�
   expect(button("正在核对…")).toBeDisabled();
   activities.set(a, { turn_id: "next", state: "unknown", reason: "下一轮待核对" });
   Events.change(a);
-  await screen.findByText("下一轮待核对");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "正在核对…" })).toBeNull());
   await act(async () => finish(Response.json({ direct_chat_id: a, turn_id: "old", state: "failed" })));
   expect(screen.queryByText("已将本轮标记为失败，未重发原消息。")).toBeNull();
   expect(writes).toHaveLength(1);
   fireEvent.click(button("核对私聊执行"));
-  expect(screen.getByRole("dialog", { name: "核对私聊执行" })).toHaveTextContent("next");
+  expect(screen.getByRole("dialog", { name: "核对私聊执行" })).not.toHaveTextContent("next");
 });
 
 const retired = { ...chat(a, "复核"), project_name: project.name, read_only: true };
@@ -1201,8 +1201,8 @@ it("只有服务端确认只读后才能清除待确认发送与核对，已读�
   options.unavailable = true;
   render(<App />);
   await screen.findByText(/私聊读取失败/);
-  fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
+  fireEvent.click(button("收件箱"));
+  const journal = within(await screen.findByRole("dialog", { name: "收件箱" }));
   const verify = () => journal.getByRole("button", { name: "核对已读回执" });
   const retries = await journal.findAllByRole("button", { name: "重试原请求" });
   expect(retries).toHaveLength(2);

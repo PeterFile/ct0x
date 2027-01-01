@@ -4,7 +4,7 @@ import type { AgentRun } from "../../api/types";
 import { TraceDialog } from "./TraceDialog";
 import type { TraceStats } from "./models";
 import { stubDialogMethods } from "../../test/dialog";
-import OperationsPanel from "../operations";
+import { TraceHost } from "../../test/TraceHost";
 import type { ApiRequest } from "../operations/shared";
 
 stubDialogMethods();
@@ -36,23 +36,21 @@ const graph = {
 function panel(trace: unknown, read: (id: string) => unknown = () => peer) {
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method && options.method !== "GET") throw Error("回放只读");
-    if (url === "/api/v1/me/session-logs") return { items: [anchor], next_cursor: "" };
     if (url === path + "/root") return anchor;
     if (url === path + "/root/trace") return trace;
     return read(url.slice(path.length + 1));
   });
-  const props = { section: "runs" as const, members: [], request: request as ApiRequest };
-  const view = render(<OperationsPanel {...props} revision={0} />);
-  return { request, refresh: () => view.rerender(<OperationsPanel {...props} revision={1} />) };
+  const props = { runId: anchor.id, overview: true, request: request as ApiRequest };
+  const view = render(<TraceHost {...props} revision={0} />);
+  return { request, refresh: () => view.rerender(<TraceHost {...props} revision={1} />) };
 }
 
 async function openTrace() {
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
   fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
   return within(await screen.findByRole("dialog", { name: "追踪" }));
 }
 
-it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其他成员和迟到的变更", async () => {
+it("变更跟随终态和选中轮次，原消息与追踪复用摘要，忽略其他成员和迟到的变更", async () => {
   let finish!: (result: unknown) => void;
   const delayed = new Promise(resolve => { finish = resolve; });
   const file = { key: "note", path: "原稿.md", type: "add", additions: 1, deletions: 0 };
@@ -61,7 +59,6 @@ it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其�
   const summary = /个文件有变更/;
   const reads: string[] = [];
   const request = async (url: string) => {
-    if (url === "/api/v1/me/session-logs") return { items: [anchor] };
     if (url === path + "/root") return { ...anchor, has_changes: completed };
     if (url === path + "/root/trace") return graph;
     if (url === path + "/peer") return { ...peer, has_changes: true };
@@ -77,9 +74,8 @@ it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其�
     return { items: [record] };
   };
   let completed = false;
-  const show = (revision: number) => <OperationsPanel section="runs" members={[]} revision={revision} request={request as ApiRequest} />;
+  const show = (revision: number) => <TraceHost runId={anchor.id} overview revision={revision} request={request as ApiRequest} />;
   const view = render(show(0));
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
   await screen.findByRole("button", { name: "查看追踪" });
   expect(screen.queryByRole("button", { name: summary })).toBeNull();
   expect(reads).toEqual([]);
@@ -150,7 +146,7 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，单击成员�
   expect(trace.getByRole("button", { name: /委派.*复核/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /交回.*小林/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /汇总续办/ })).toHaveTextContent("1 秒");
-  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me/session-logs", path + "/root", path + "/root/trace"]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path + "/root", path + "/root/trace"]);
   const search = trace.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "复核" } });
   expect(trace.queryByText(/汇总续办/)).toBeNull();
@@ -165,7 +161,7 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，单击成员�
   const slider = trace.getByRole("slider");
   fireEvent.change(slider, { target: { value: "800" } });
   expect(slider).toHaveValue("800");
-  expect(request.mock.calls).toHaveLength(4);
+  expect(request.mock.calls).toHaveLength(3);
 });
 
 it("委派两端即使同名也能按完整姓名和轮次选择对应记录，且不显示冗余元数据", async () => {
@@ -241,7 +237,7 @@ it("选择器承接范围和成员，搜索只筛步骤，无记录与无匹配�
   expect(choice).toHaveFocus();
   expect(trace.queryByText("没有匹配的步骤")).toBeNull();
   expect(dialog.querySelector(".trace-switch .avatar-art")).toBeInTheDocument();
-  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me/session-logs", path + "/root", path + "/root/trace"]);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([path + "/root", path + "/root/trace"]);
 });
 
 it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限变化后撤下关联", async () => {
@@ -268,7 +264,7 @@ it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限�
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(await screen.findByRole("alert")).toHaveTextContent("不可用");
   expect(screen.queryByLabelText("切换追踪轮次")).toBeNull();
-  expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  expect(screen.queryByLabelText("协作全程用量")).toBeNull();
 });
 
 it("未取得可信终点时，不把更新时间或整轮汇总当作时长和模型调用", async () => {

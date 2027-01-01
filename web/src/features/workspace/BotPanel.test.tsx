@@ -157,6 +157,32 @@ it("资料库按需加载，失败不复用旧数据，仅展示此私聊可用�
   expect(screen.getByText(bot.role)).toBeVisible();
 });
 
+it("保存后复核权限范围，焦点跟随同一计划，用户已移走焦点时不抢回", async () => {
+  let current = plan;
+  const { rerender } = mount((path, init) => {
+    if (path === plans) return page([current]);
+    if (path.endsWith("/preview")) return Response.json({ times: [stamp] });
+    if (path === "/api/v1/schedules/plan" && init.method === "PUT") {
+      current = { ...plan, title: "每日晨报", version: plan.version + 1 };
+      return Response.json(current);
+    }
+  });
+  fireEvent.click(await screen.findByText(plan.title));
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  fireEvent.click(button("编辑计划"));
+  fireEvent.change(screen.getByLabelText("计划名称"), { target: { value: "每日晨报" } });
+  await waitFor(() => expect(button("保存修改")).toBeEnabled());
+  fireEvent.click(button("保存修改"));
+  await waitFor(() => expect(button("每日晨报")).toHaveFocus());
+  rerender(<BotPanel {...props} scopeRevision={1} />);
+  expect(screen.queryByText("每日晨报")).toBeNull();
+  await waitFor(() => expect(button("每日晨报")).toHaveFocus());
+  rerender(<BotPanel {...props} scopeRevision={2} />);
+  button("关闭详情").focus();
+  await screen.findByText("每日晨报");
+  expect(button("关闭详情")).toHaveFocus();
+});
+
 it("私聊收到计划更新就重读，编辑中另一页暂停后保留草稿并拦住旧版本", async () => {
   let current: Schedule[] = [];
   const { writes, rerender } = mount(path => {
@@ -178,6 +204,11 @@ it("私聊收到计划更新就重读，编辑中另一页暂停后保留草稿�
   expect(button("保存修改")).toBeDisabled();
   fireEvent.click(button("保存修改"));
   expect(writes.filter(write => !write.path.endsWith("/preview"))).toEqual([]);
+  rerender(<BotPanel {...props} chatRevision={1} scopeRevision={1} />);
+  await waitFor(() => expect(button("编辑计划")).toBeEnabled());
+  fireEvent.click(button("返回计划"));
+  fireEvent.click(button("放弃草稿"));
+  await waitFor(() => expect(button("编辑计划")).toHaveFocus());
 });
 
 it("文档重新核对时隐藏旧内容，拒绝当前 Bot 以外的文件", async () => {

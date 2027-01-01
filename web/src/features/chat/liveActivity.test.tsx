@@ -191,31 +191,44 @@ it.each([
   ["failed", "内部/路径", "执行失败"],
   ["truncated", "第一行\n第二行", "回复中断"],
   ["not_started", "内部\\路径", "未能启动"],
-])("实时回执只说明一次 %s，保留查看日志的路径且不展示私有原因 %#", (state, reason, label) => {
+])("实时回执只说明一次 %s，提供下一步且不展示私有原因 %#", (state, reason, label) => {
   const send = liveRun();
   send(1, { text: "不是已发送的回复" });
   render(<LiveActivity {...props} activity={send(2, { closed: true, state, reason })} />);
   expect(screen.getByRole("status").textContent).toBe(label);
-  expect(screen.getByText("请查看运行日志")).toBeVisible();
+  expect(screen.getByText("请先检查已有结果和文件，再决定是否重试。")).toBeVisible();
   expect(screen.getByRole("article").textContent).not.toContain(reason);
   expect(screen.queryByText("不是已发送的回复")).toBeNull();
 });
 
+it.each([
+  "已请求停止，执行结果未确认。请核对原运行。在确认前，执行锁会保留。",
+  "已请求停止。暂时无法确认是否完成，不会自动重做。",
+  "已请求停止。暂时无法确认是否完成，不会自动重做。请先核对原消息或任务中的结果。",
+])("未核实取消时保留不确定性和原消息，隐藏执行锁 %#", reason => {
+  const activity = liveRun()(1, { state: "unknown", closed: true, reason });
+  render(<LiveActivity {...props} activity={activity} />);
+  expect(screen.getByRole("status")).toHaveTextContent("暂时无法确认是否完成，不会自动重做。");
+  expect(screen.getByRole("status")).toHaveTextContent("请先核对原消息或任务中的结果。");
+  expect(screen.getByText("已请求停止本轮。")).toBeVisible();
+  expect(screen.queryByText(/执行锁|已停止/)).toBeNull();
+});
+
 it("说明保留执行锁时仅可写的原成员提供一个核对入口", () => {
   const onRun = vi.fn();
-  const work = { revision: 0, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const work = { revision: 0, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() };
   const activity = liveRun()(1, { state: "unknown", closed: true, reason: "请核对原运行。在确认前，执行锁会保留。" });
   const view = (readOnly: boolean, known: boolean) => <MemberWork value={{ ...work, readOnly }}>
     <LiveActivity {...props} names={known ? props.names : new Map()} activity={activity} />
   </MemberWork>;
   const { rerender } = render(view(false, true));
-  expect(screen.getByRole("status").textContent).toBe("结果未知，核实前保留执行锁。");
+  expect(screen.getByRole("status").textContent).toBe("暂时无法确认是否完成，不会自动重做。请先核对原消息或任务中的结果。");
   fireEvent.click(screen.getByRole("button", { name: "核对原运行" }));
   expect(onRun).toHaveBeenCalledExactlyOnceWith(props.names.get("m1"), "t1", "reconcile");
   for (const next of [view(true, true), view(false, false)]) {
     rerender(next);
     expect(screen.queryByRole("button", { name: "核对原运行" })).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("核实前保留执行锁");
+    expect(screen.getByRole("status")).toHaveTextContent("不会自动重做");
   }
 });
 
@@ -353,7 +366,7 @@ it("只展示当前动作，弹窗里实时更新已完成、进行中和失败�
   expect(steps.getByRole("status")).toHaveTextContent(/本轮.*7 个步骤.*1 项失败/);
   expect(summary.closest("summary")).not.toHaveTextContent("失败");
   fireEvent.click(steps.getByText("检查2"));
-  expect(steps.getByText(/请先在运行日志中核对影响，再重试/)).toBeVisible();
+  expect(steps.getByText(/请先检查已有结果和文件，再决定是否重试/)).toBeVisible();
   expect(steps.queryByText(/此操作未成功/)).toBeNull();
   expect(steps.getByText("检查0")).not.toBeVisible();
   expect(steps.getByText("检查2")).toBeVisible();
@@ -601,7 +614,7 @@ it("Bot 作者重入后的流式、当前回复和终态均保留成员 ID，不
   const former = { ...current, id: "m0", status: "left" as const };
   const members = [former, current];
   const names = new Map(members.map(item => [item.id, item]));
-  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() };
   const send = liveRun();
   const open = vi.fn();
   const view = (activity: ReturnType<typeof send>) => <MemberWork value={work}>
@@ -723,7 +736,7 @@ it("增员和子区入口插在同一流式回复之前，续写和发布不改�
 
 it("子区的待核对回执直接定位到原成员与原轮次，不自动确认", () => {
   const onRun = vi.fn();
-  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() };
   const send = liveRun();
   const activity = send(1, { closed: true, state: "unknown", attempt_id: "attempt", reason: "等待核对" });
   const view = (readOnly: boolean) => <MemberWork value={{ ...work, readOnly }}>
@@ -738,7 +751,7 @@ it("子区的待核对回执直接定位到原成员与原轮次，不自动确�
 });
 
 it("实时回复不渲染垂直引导线，头像与名称及图形管理员标识同处标题行，标题与正文间距放大且时间右对齐", () => {
-  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() };
   const send = liveRun();
   const active = send(1, { text: "正在整理结果", phase: "working" });
   const view = render(<MemberWork value={work}>
@@ -796,15 +809,15 @@ it("实时回复不渲染垂直引导线，头像与名称及图形管理员标�
   expect(css).toContain("transform: scale(1.5);");
 });
 
-it("查看本轮日志立即关闭实时步骤并跳转，退场中重开不会被旧回调打断", async () => {
+it("查看工作结果立即关闭实时步骤并跳转，退场中重开不会被旧回调打断", async () => {
   const onRun = vi.fn();
-  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() };
   const activity = liveRun()(1, { tools: [{ ...read, state: "failed" }] });
   render(<MemberWork value={work}><LiveActivity {...props} activity={activity} /></MemberWork>);
   const steps = openSteps();
   const finish = holdDialogExit(screen.getByRole("dialog"));
   fireEvent.click(steps.getByText("读取样例"));
-  fireEvent.click(steps.getByRole("button", { name: "查看本轮日志" }));
+  fireEvent.click(steps.getByRole("button", { name: "查看工作结果" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(onRun).toHaveBeenCalledExactlyOnceWith(props.names.get("m1"), "t1", "timeline");
   openSteps();

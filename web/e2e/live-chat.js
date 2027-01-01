@@ -102,9 +102,9 @@ async (page, checkAvatarFrames) => {
   await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   await page.getByRole("button", { name: "工作区设置" }).click();
   await page.locator(".settings-switch").click();
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
-  await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
-  await page.screenshot({ path: "journal-mobile.png" });
+  await page.getByRole("navigation", { name: "工作区导航" }).locator('[data-route="general"]').click();
+  await page.getByRole("heading", { name: "界面语言" }).waitFor();
+  await page.screenshot({ path: "settings-draft-mobile.png" });
   await page.getByRole("button", { name: "返回工作区", exact: true }).click();
   await page.getByRole("button", { name: "折叠侧栏", exact: true }).click();
   if (await input.inputValue() !== "稍后补充的草稿") throw new Error("navigation lost the draft");
@@ -198,6 +198,8 @@ async (page, checkAvatarFrames) => {
   await failedReply.waitFor();
   if (await timeline.getByText(answer, { exact: true }).count() !== 1) throw new Error("刷新后答复重复");
   await checkAvatarFrames(page, history, { name: "history" });
+  if (await latest.isVisible()) await latest.click();
+  await latest.waitFor({ state: "hidden" });
   await page.screenshot({ path: "chat-recovered.png" });
   await page.setViewportSize({ width: 1440, height: 490 });
   await page.waitForFunction(() => {
@@ -331,9 +333,9 @@ async (page, checkAvatarFrames) => {
 
   await input.fill("请回复，本轮模拟故障，隐藏技术诊断");
   await input.press("Enter");
-  const hidden = timeline.getByRole("article").filter({ hasText: "请查看运行日志" });
+  const hidden = timeline.getByRole("article").filter({ hasText: "请先检查已有结果和文件，再决定是否重试。" });
   await hidden.getByText("执行失败", { exact: true }).waitFor();
-  await hidden.getByText("请查看运行日志", { exact: true }).waitFor();
+  await hidden.getByText("请先检查已有结果和文件，再决定是否重试。", { exact: true }).waitFor();
   if (await hidden.count() !== 1 || (await hidden.innerText()).includes("提供方报告执行失败")) throw new Error("重复提示了执行失败");
   if (await timeline.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
@@ -442,19 +444,23 @@ async (page, checkAvatarFrames) => {
   await input.waitFor();
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
 
-  await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
-  await page.getByRole("button", { name: "工作区设置" }).click();
-  await page.locator(".settings-switch").click();
-  await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
-  const runs = page.getByRole("region", { name: "运行列表" });
-  await runs.getByRole("button", { name: /^已完成/ }).first().click();
-  const runDetails = page.getByRole("region", { name: "运行详情" });
-  const technical = runDetails.getByText("查看技术标识", { exact: true }).first();
-  const runId = runDetails.getByText("运行 ID", { exact: true });
-  await technical.waitFor();
-  if (await runId.isVisible()) throw new Error("run ID was visible before expanding technical details");
-  await technical.press("Enter");
-  await runId.waitFor();
-  await page.screenshot({ path: "run-technical-evidence.png" });
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  await page.getByRole("dialog", { name: "频道成员", exact: true }).getByRole("button", { name: /^成员头像 导出开发/ }).click();
+  await page.getByRole("menu", { name: /^导出开发/ }).getByRole("menuitem", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "成员工作记录" }).click();
+  const records = page.getByRole("group", { name: "历史记录" });
+  const finished = records.getByRole("button", { name: / 已完成$/ }).and(records.locator('[aria-haspopup="dialog"]')).first();
+  const detailResponse = page.waitForResponse(response => /\/me\/agent-runs\/[^/]+$/.test(new URL(response.url()).pathname) && response.ok());
+  await finished.click();
+  const record = await (await detailResponse).json();
+  const result = page.getByRole("dialog", { name: "工作结果", exact: true });
+  await result.getByText("已完成", { exact: true }).waitFor();
+  await result.getByRole("button", { name: "查看交付文件" }).waitFor();
+  if (record.state !== "succeeded" || !record.id || (await result.innerText()).includes(record.id) ||
+      await result.getByText(/查看技术标识|运行 ID|进程诊断|查看追踪|核验进程/).count()) throw new Error("工作结果不符或泄露了内部信息");
+  await page.screenshot({ path: "work-result-mobile.png", animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await result.waitFor({ state: "detached" });
+  if (!await finished.evaluate(node => node === document.activeElement)) throw new Error("关闭工作结果后没有回到原记录");
   return "live-chat-e2e passed";
 }

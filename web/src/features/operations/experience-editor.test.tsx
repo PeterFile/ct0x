@@ -162,10 +162,10 @@ it("保存与日志重试都逐字段核对原经验和来源，拒绝错配并�
   }
   const confirmed = vi.fn();
   render(<Journal onRetry={confirmed} />);
-  const row = screen.getByRole("article", { name: /field.*talk.*项目经验.*保存经验/ });
+  const row = screen.getByRole("article", { name: /原项目.*原频道.*项目经验.*保存经验/ });
   expect(row).toHaveTextContent(body.problem);
-  fireEvent.click(within(row).getByText("请求详情"));
-  expect(row.textContent).toContain("原始消息　original\n确认消息　original\n任务报告　r1");
+  expect(within(row).queryByText("请求详情")).toBeNull();
+  expect(row).not.toHaveTextContent(/original|r1|field|talk/);
   const original = pendingWrites()[0];
   click("重试原请求");
   await screen.findByText("已收到项目经验请求的回执。");

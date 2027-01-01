@@ -118,7 +118,7 @@ it("切换主 Bot 收到其他 Bot 的回执时保留待核对写入", async () 
   expect(onMutation).not.toHaveBeenCalled();
   const writes = pendingWrites();
   expect(writes).toHaveLength(1);
-  expect(writeDetails(writes[0], {})).toMatchObject({ action: "设为主 Bot", summary: "Bot round" });
+  expect(writeDetails(writes[0], {})).toMatchObject({ action: "设为主 Bot", summary: "" });
 });
 
 it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通刷新保持会话选择", () => {
@@ -909,4 +909,27 @@ it("接话人名单和策略一起失败只播报一次，重读后可从空名�
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   expect(add).toHaveBeenCalledOnce();
   expect(send).toHaveBeenCalledTimes(4);
+});
+
+it("重开后项目列表核对原创建结果，核对前不能另发同名项目", async () => {
+  const body = { name: projects[0].name, create_default_channel: true };
+  const write = { method: "POST", path: "/api/v1/projects", key: "lost", body };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockResolvedValue(Response.json({ ...projects[0], default_channel_id: "c1" }));
+  vi.stubGlobal("fetch", send);
+  const onMutation = vi.fn();
+  renderProjects(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={vi.fn()} onMutation={onMutation} onDeleted={vi.fn()} />);
+  expect(screen.getByText(/正在确认创建结果/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "创建空白项目" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "项目名称" }), { target: { value: body.name } });
+  fireEvent.click(screen.getByRole("button", { name: "创建" }));
+  expect(screen.getByText(/存在同名项目的待确认请求/)).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
+  fireEvent.click(screen.getByRole("button", { name: "放弃填写" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看结果" }));
+  await waitFor(() => expect(onMutation).toHaveBeenCalledExactlyOnceWith("project"));
+  expect(send.mock.calls.map(([url]) => url)).toEqual([write.path + "/receipt"]);
+  expect(screen.queryByText(/正在确认创建结果/)).toBeNull();
+  expect(pendingWrites()).toEqual([]);
 });

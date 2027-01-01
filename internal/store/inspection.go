@@ -150,7 +150,7 @@ func (r repository) RecoverInspections(at time.Time) error {
 		return err
 	}
 	return r.exec(`UPDATE inspections SET result=json_set(result,'$.state','failed','$.finished_at',?,
-		'$.error','服务重启，巡检已中断。请在工作区用量中核对费用') WHERE result->>'$.state'='running'`, stamp(at))
+		'$.error','服务重启，巡检已中断。请在用量分析中核对费用') WHERE result->>'$.state'='running'`, stamp(at))
 }
 
 const suggestionSelect = `SELECT s.item,s.root_key FROM suggestions s JOIN projects p ON p.id=s.project_id WHERE p.workspace_id=?`

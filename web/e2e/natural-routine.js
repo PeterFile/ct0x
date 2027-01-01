@@ -31,7 +31,8 @@ async page => {
       control.click(),
     ]);
     const body = reply.request().postDataJSON();
-    if (!reply.ok() || body.action !== action || !body.review_id || Object.keys(body).length !== 2) throw Error("决策输入或回执错误");
+    if (!reply.ok() || !reply.request().headers()["idempotency-key"] || body.action !== action || !body.review_id ||
+        Object.keys(body).length !== 2) throw Error("决策输入、幂等键或回执错误");
     return reply.json();
   };
   const preview = async (card, title, zone) => {
@@ -47,7 +48,7 @@ async page => {
   const capture = async (name, control) => {
     await page.mouse.move(1, 1);
     await frame();
-    await button("写入待确认").waitFor({ state: "hidden" });
+    if (await text(chat, "提交结果待核对，请重新读取原方案。").count()) throw Error("原方案显示了未确认的提交");
     if (await panel.isVisible()) {
       await button("新建计划", panel).and(panel.locator("button:enabled")).waitFor();
       if (name !== "new-1440") await text(panel, "花店例行工作").waitFor();
@@ -120,6 +121,7 @@ async page => {
   const added = await decide(button("添加", cards.nth(0)), "add");
   if (added.state !== "created" || added.source_id !== first.id || added.saved.next_at !== start ||
       added.saved.target.direct_chat_id !== first.direct_chat_id || added.saved.version !== 1) throw Error("添加回执或首次时间不匹配");
+  await text(cards.first(), "已确认").waitFor();
   await checkNotice(0, "已创建定时工作");
   await button("销售日报", panel).waitFor();
   await capture("saved-1440", notices.first());
@@ -127,7 +129,9 @@ async page => {
     const before = decisions;
     await entry.click();
     const automation = role(page, "region", "自动化");
-    await role(automation, "region", "计划详情").waitFor();
+    const details = role(automation, "region", "计划详情");
+    await text(details, "查看计划消息").click();
+    await text(details, added.saved.target.content).waitFor();
     const params = new URLSearchParams(new URL(page.url()).hash.slice(4));
     if (params.get("page") !== "automation" || params.get("schedule") !== added.saved.id || params.get("direct") !== first.direct_chat_id) {
       throw Error("未定位原私聊确认的计划");
@@ -145,6 +149,7 @@ async page => {
   const updated = await decide(button("确认修改", edit), "update");
   if (updated.state !== "updated" || updated.saved.id !== added.saved.id || updated.saved.next_at !== changed ||
       updated.saved.version !== 2 || updated.saved.target.content !== "汇总销售日报") throw Error("更新了错误的目标或时间");
+  await text(edit, "已确认").waitFor();
   await checkNotice(1, "已更新定时工作");
   await panel.getByText("每周一 15:00 · Asia/Shanghai", { exact: true }).waitFor();
   await button("关闭详情", panel).click();

@@ -1,4 +1,4 @@
-async page => {
+async (page, openMemberWork) => {
   page.setDefaultTimeout(12000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
@@ -18,17 +18,19 @@ async page => {
   await button("停止运行").waitFor();
   await page.getByRole("region", { name: "回复进度" }).getByText("正在思考", { exact: true }).waitFor();
   await input.fill("保留原频道草稿");
-  await button("工作区设置").click();
-  await button("Agent 运行日志").click();
-  const response = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(r.url()) && r.ok());
-  const directory = page.getByRole("region", { name: "运行列表" });
-  await directory.getByRole("button", { name: /运行中.*记录核验员/ }).click();
+  const { panel: directory, records, result: panel } = await openMemberWork(page, "记录核验员");
+  const turn = records.find(row => row.kind === "turn" && row.section === "turns" && row.title === prompt);
+  if (!turn || turn.state !== "running") throw Error("当前成员工作记录缺少所选运行");
+  const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + turn.id) && r.ok());
+  const entry = directory.getByRole("group", { name: "当前运行" }).getByRole("button", { name: /^请检查新版 CSV 的列名。/ });
+  await entry.click();
   const run = await (await response).json();
-  const panel = page.getByRole("region", { name: "运行详情" });
+  if (run.id !== turn.id || run.trigger?.content !== prompt) throw Error("取消操作未指向原消息");
   const heading = panel.getByText("取消运行", { exact: true });
   const submit = button("确认请求取消", panel);
   await heading.press("Enter");
-  await panel.locator(".run-cancel form p").filter({ hasText: "记录核验员 运行 " + run.id }).waitFor();
+  await panel.getByText("记录核验员 运行", { exact: true }).waitFor();
+  if ((await panel.innerText()).includes(run.id)) throw Error("取消确认泄漏内部编号");
   await panel.getByText("仅请求停止本轮执行，实际结果以终态回执为准。").waitFor();
   await heading.press("Enter");
   if (await submit.isVisible() || requests.length) throw new Error("未确认就发起了取消");
@@ -43,8 +45,8 @@ async page => {
   if (!result.ok() || receipt.id !== run.id || receipt.project_id !== run.project_id || receipt.state !== "cancel_requested") {
     throw new Error("取消回执与原运行不符");
   }
-  await panel.locator(".run-heading .run-state").filter({ hasText: /^已终止$/ }).waitFor();
-  await panel.getByText("取消请求时间", { exact: true }).waitFor();
+  await panel.getByText("已终止", { exact: true }).waitFor();
+  await panel.getByText(/^取消请求时间 .+/).waitFor();
   if (requests.length !== 1 || requests[0].method() !== "POST" || !requests[0].headers()["idempotency-key"] ||
       !requests[0].url().endsWith("/projects/" + run.project_id + "/attempts/" + run.id + "/cancel") ||
       await submit.count() || await heading.count() || (await panel.innerText()).includes("等待执行终态回执")) {
@@ -52,6 +54,8 @@ async page => {
   }
   await page.screenshot({ path: "terminal.png" });
   await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await button("返回聊天", directory).click();
   await input.waitFor();
   if (await input.inputValue() !== "保留原频道草稿") throw new Error("取消运行后草稿丢失");
   return "log-cancel-e2e passed";

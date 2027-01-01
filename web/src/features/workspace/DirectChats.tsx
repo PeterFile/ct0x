@@ -102,7 +102,7 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
   const worktree = useBranchWorktree(project, unavailable, list.projectRevision + providerRevision + revision);
   const blocked = busy || loading || !!bots.error || !!branch?.chat?.read_only || worktree.enabled && !worktree.base;
   const recovery = pending && !busy && (!bot || blocked)
-    ? <p role="alert">{t("分支创建结果待确认。请关闭窗口，到「写入待确认」核对原请求。")}</p> : null;
+    ? <p role="alert">{t("分支创建结果待确认。请关闭窗口，到「收件箱」核对原请求。")}</p> : null;
   const headingText = branch ? t("新建分支") : t("新建私聊");
   const description = branch && <p className="branch-description">
     {t("复制「{0}」中截至此处的历史，包含这条消息。创建时不会重发，附件只保留名称。", branch.title)}
@@ -130,7 +130,7 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
     const original = worktree.enabled ? pendingWrites().find(write => write.path === branchesPath && write.method === "POST" &&
       JSON.stringify(write.body) === JSON.stringify(body)) : undefined;
     if ((pending && original?.key !== pendingKey) || (original && original.branchProject !== branchProject)) {
-      return setFailure(t("原请求已变化或已处理，请到「写入待确认」核对。"));
+      return setFailure(t("原请求已变化或已处理，请到「收件箱」核对。"));
     }
     const key = worktree.enabled ? original?.key ?? crypto.randomUUID() : undefined;
     setFailure("");

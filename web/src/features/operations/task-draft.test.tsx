@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { pendingWrites, request } from "../../api/client";
@@ -319,15 +319,17 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   await screen.findByText(/写入结果未知/);
   fireEvent.click(screen.getByRole("checkbox", { name: "接口仓" }));
   fixture.fail = false;
-  click("写入待确认");
-  expect(await screen.findByText(/仓库顺序.*web.*studio/)).toBeVisible();
+  click("收件箱");
+  await screen.findByRole("dialog", { name: "收件箱" });
+  expect(await screen.findByText("按原顺序使用 2 个仓库", { exact: false })).toBeVisible();
   expect(screen.getByText("任务消费上限 5.15 美元", { exact: false })).toBeVisible();
   click("重试原请求");
   await screen.findByText("已收到子区请求的回执。");
   expect(fixture.writes[0]).toMatchObject({ body: { kind: "coding", assignee_member_id: "one",
     depends_on: ["upstream"], repository_ids: ["web", "studio"] } });
   expect(fixture.writes[1]).toEqual(fixture.writes[0]);
-  click("返回工作区");
+  click("关闭收件箱");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
   expect(screen.getByRole("region", { name: "新建任务" })).toBeVisible();
   click("关闭详情");
   click("频道侧栏");
@@ -423,7 +425,8 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   if (edited) change("任务目标", "修改后的目标");
   fixture.fail = false;
-  click("写入待确认");
+  click("收件箱");
+  await screen.findByRole("dialog", { name: "收件箱" });
   click("重试原请求");
   await screen.findByText("已收到子区请求的回执。");
   expect(fixture.writes).toHaveLength(2);
@@ -434,7 +437,8 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].body).not.toHaveProperty("requirement");
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
   expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
-  click("返回工作区");
+  click("关闭收件箱");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
   expect(screen.getByLabelText("任务目标")).toHaveValue(edited ? "修改后的目标" : "");
   click("关闭详情");
   click("频道侧栏");

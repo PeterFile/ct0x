@@ -151,3 +151,42 @@
   .ui-treemap-tile, .ui-treemap-tip { border: 1px solid CanvasText; }
   .ui-treemap-tile:is([data-active], [aria-selected=true])::after { border: 2px solid Highlight; }
 }
+.ui-treemap-share {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1);
+  height: 100%;
+  padding-inline: var(--space-1);
+  pointer-events: none;
+  color: var(--color-heading);
+  font-variant-numeric: tabular-nums;
+}
+.ui-treemap-share > span:first-child:not(:only-child) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-treemap-share > span:last-child { font-size: var(--text-meta); }
+.ui-treemap[data-labels=share][data-single] .ui-treemap-share {
+  flex-direction: row;
+  padding-inline: var(--space-4);
+  justify-content: space-between;
+}
+.ui-treemap[data-labels=share] .ui-treemap-tip {
+  max-height: none;
+  z-index: 1;
+}
+.ui-treemap[data-labels=share][data-single] .ui-treemap-tip {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-2);
+}
+.ui-treemap[data-labels=share][data-single] .ui-treemap-tip-title {
+  contain: none;
+  min-width: 0;
+  margin: 0;
+}
+.ui-treemap[data-labels=share][data-single] .ui-treemap-tip > div { flex: none; margin: 0; }

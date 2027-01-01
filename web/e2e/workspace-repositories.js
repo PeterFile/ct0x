@@ -125,9 +125,8 @@ async page => {
   if (await web.getAttribute("aria-pressed") !== "true" || !(await diff.innerText()).includes("工作树未合入")) {
     throw Error("逐仓审阅未保留网页仓选中状态或合入信息");
   }
-  await review.getByText("查看来源标识", { exact: true }).click();
-  await review.getByText("起始提交", { exact: true }).waitFor();
-  await review.getByText("查看来源标识", { exact: true }).click();
+  if (await review.getByText(/查看来源标识|执行尝试|起始提交|差异版本/).count() ||
+      /\b[a-f0-9]{32,64}\b/i.test(await review.locator("header").innerText())) throw Error("逐仓审阅显示内部标识");
   await page.screenshot({ animations: "disabled", path: "390-review.png" });
   await button("打开项目变更", review).press("Enter");
   await review.waitFor({ state: "detached" });

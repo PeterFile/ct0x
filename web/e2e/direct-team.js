@@ -132,7 +132,7 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "核对私聊执行", exact: true });
   await button("确认标记为失败", dialog).click();
   await dialog.waitFor({ state: "hidden" });
-  await timeline.getByText(/已确认原进程退出/).first().waitFor();
+  await timeline.getByText(/已确认工作中断/).first().waitFor();
   await request("核对后继续工作");
   await timeline.getByText("核对后可继续。", { exact: true }).waitFor();
   await checkMemory(true);

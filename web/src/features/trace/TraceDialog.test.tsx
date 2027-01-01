@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
-import OperationsPanel from "../operations";
+import { TraceHost } from "../../test/TraceHost";
 import type { ApiRequest } from "../operations/shared";
 
 stubDialogMethods();
@@ -11,11 +11,10 @@ const at = (seconds: number) => new Date(Date.UTC(2026, 10, 21, 9, 0, seconds)).
 async function open(detail: object) {
   const run = { id: "current", member_id: "worker", member_name: "数据成员", trust: "trusted_local", state: "succeeded", created_at: at(0), ...detail };
   const request = vi.fn(async (path: string) => path.endsWith("/current") ? run : { items: [run], next_cursor: "" });
-  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
-  const list = within(await screen.findByRole("region", { name: "运行列表" }));
-  const state = run.state === "failed" ? /^失败 / : run.state === "running" ? /^运行中 / : /^已完成 /;
-  fireEvent.click(await list.findByRole("button", { name: state }));
-  return within(await screen.findByRole("region", { name: "运行详情" }));
+  render(<TraceHost runId={run.id} revision={0} request={request as ApiRequest} />);
+  const host = within(screen.getByRole("region", { name: "消息" }));
+  await host.findByRole("button", { name: "查看追踪" });
+  return host;
 }
 
 async function showTrace(detail: ReturnType<typeof within>) {
@@ -128,7 +127,7 @@ it("追踪先保护组合输入再清空搜索，关闭后不抢回用户移走�
   act(() => dialog.close());
   expect(entry).toHaveFocus();
   expect(dialog).toBeInTheDocument();
-  const filter = screen.getByLabelText("按成员筛选");
+  const filter = screen.getByRole("button", { name: "返回对话" });
   filter.focus();
   await act(async () => finish());
   expect(dialog).not.toBeInTheDocument();
@@ -410,10 +409,12 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
   }
 });
 
-it("没有步骤不显示空追踪，计划文字不会成为实际记录", async () => {
+it("缺少步骤时提示没有记录，计划文字不会成为实际步骤", async () => {
   const detail = await open({ public_explanation: "计划核对", receipt: { finished_at: at(1) } });
-  expect(await detail.findByText("计划核对")).toBeVisible();
-  expect(detail.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  await showTrace(detail);
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.queryByText("计划核对")).toBeNull();
+  expect(trace.getByText("本轮没有公开步骤")).toBeVisible();
 });
 
 it("不从阶段、更新时间或不可信回执推算调用次数、时长和成本", async () => {

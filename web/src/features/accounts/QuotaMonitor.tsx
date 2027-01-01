@@ -185,7 +185,7 @@ export function QuotaShortcut({
       className="quota-shortcut"
       data-warning={hasWarning || undefined}
       data-danger={hasDanger || undefined}
-      aria-label={alerts.length ? t("查看账号与额度，{0} 条提醒", alerts.length) : t("查看账号与额度")}
+      aria-label={alerts.length ? t("查看模型与账号，{0} 条提醒", alerts.length) : t("查看模型与账号")}
     >
       <span className="quota-tray-prefix">{t("剩余")}</span>
       {showChips ? (

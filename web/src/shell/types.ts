@@ -1,7 +1,8 @@
 import type { ReactNode, RefObject } from "react";
+import type { SettingsPage } from "./settings";
 import type { IconName } from "../Icon";
 
-export type ShellNavigation = { id: IconName; label: string; reminder?: string };
+export type ShellNavigation = { label: string } & ({ id: IconName; icon?: IconName } | { id: SettingsPage; icon: IconName });
 
 export interface AppShellProps {
   projects: ReactNode;

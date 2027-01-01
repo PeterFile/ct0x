@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { budgetsPath, type BudgetReport } from "../../api/budgets";
 import type { ApiRequest } from "../operations/shared";
-import { Budgets } from "./Budgets";
+import { stubDialogMethods } from "../../test/dialog";
+import { BoundBudgetDialog, Budgets } from "./Budgets";
+
+stubDialogMethods();
 
 const limit = { scope: "workspace", target_id: "", limit_usd: 50 } as const;
 const rate = { provider_id: "pi", model: "small", input_tokens: 10000, output_tokens: 1000,
@@ -21,16 +24,17 @@ async function open(send: (path: string, options?: Parameters<ApiRequest>[1]) =>
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const enter = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦，支持零金额结算", async () => {
+it("同一时刻相同预留的两轮使用可见序号区分，确认发送原执行编号，取消还焦，支持零金额结算", async () => {
   const pending = ["shared-1", "shared-2"].map(turn_id => ({ ...report.pending[0], turn_id }));
   const request = vi.fn().mockResolvedValue({ ...report, pending });
   await open(request);
   const buttons = screen.getAllByRole("button", { name: "核对费用" });
-  expect(buttons[1]).toHaveAccessibleDescription("执行 shared-2");
+  expect(buttons[1]).toHaveAccessibleDescription("第 2 项");
   fireEvent.click(buttons[1]);
   const input = screen.getByLabelText("实际费用（美元）");
   expect(input).toHaveFocus();
-  expect(screen.getByText("shared-2")).toBeVisible();
+  expect(screen.getByText(/第 2 项/)).toBeVisible();
+  expect(screen.queryByText(/shared-2/)).toBeNull();
   expect(screen.queryByText(/shared-1/)).toBeNull();
   expect(screen.getByText(/无法撤销/)).toBeVisible();
   press("取消");
@@ -44,7 +48,7 @@ it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦�
   expect(request).toHaveBeenCalledWith(budgetsPath + "/settle", { method: "POST", body: { turn_id: "shared-2", actual_usd: 0 } });
 });
 
-it("同名同频道且编号前缀重叠时显示完整标识，改动搜索不会误用上一个目标", async () => {
+it("同名同频道时按稳定顺序消歧且不暴露内部编号，改动搜索不会误用上一个目标", async () => {
   const members = ["shared-prefix-1", "shared-prefix-2"].map(id => ({ id, name: "小月", channel_name: "发布" }));
   const request = vi.fn(async (path: string, _options?: Parameters<ApiRequest>[1]) => path.includes("/targets") ? { items: members } : report);
   await open(request);
@@ -52,14 +56,15 @@ it("同名同频道且编号前缀重叠时显示完整标识，改动搜索不�
   enter("预算范围", "member");
   const field = screen.getByRole("combobox", { name: "成员" });
   fireEvent.focus(field);
-  expect(await screen.findByRole("option", { name: "小月 发布 shared-prefix-1" })).toBeVisible();
-  fireEvent.click(screen.getByRole("option", { name: "小月 发布 shared-prefix-2" }));
+  expect(await screen.findByRole("option", { name: "小月 发布 第 1 项" })).toBeVisible();
+  fireEvent.click(screen.getByRole("option", { name: "小月 发布 第 2 项" }));
   expect(field).toHaveValue("小月 发布");
-  expect(field).toHaveAccessibleDescription("shared-prefix-2");
-  expect(screen.getByText("shared-prefix-2", { selector: "code" })).toBeVisible();
+  expect(field).toHaveAccessibleDescription("第 2 项");
+  expect(screen.getByText("第 2 项")).toBeVisible();
+  expect(screen.queryByText(/shared-prefix/)).toBeNull();
   expect(screen.queryByRole("listbox")).toBeNull();
   enter("成员", "小月");
-  await screen.findByRole("option", { name: /shared-prefix-1/ });
+  await screen.findByRole("option", { name: /第 1 项/ });
   fireEvent.keyDown(field, { key: "Escape" });
   expect(field).toHaveAttribute("aria-expanded", "false");
   expect(field).toHaveValue("小月");
@@ -107,9 +112,9 @@ it("移除只针对完整编号，取消移除回到原按钮，超出额度不�
   const request = vi.fn().mockResolvedValue({ ...report, limits: [{ ...report.limits[0], remaining_usd: -1 }, ...limits] });
   await open(request);
   expect(screen.getByText("超出 $1.00 / $50.00")).toBeVisible();
-  const remove = /移除成员日预算 小周 same-member-b/;
+  const remove = /移除成员日预算 小周 第 2 项/;
   press(remove);
-  expect(screen.getByText(/移除「成员日预算 小周 same-member-b」/)).toBeVisible();
+  expect(screen.getByText(/移除「成员日预算 小周 第 2 项」/)).toBeVisible();
   expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
   press("取消");
   expect(screen.getByRole("button", { name: remove })).toHaveFocus();
@@ -394,5 +399,43 @@ it("价格中的 Token 数量必须为正整数，清空后不会把上次的值
   await screen.findByText("设置已保存。");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
     revision: 3, limits: [limit], rates: [{ ...rate, input_tokens: 1 }],
+  } });
+});
+
+it.each(["project", "member", "task"] as const)("从 %s 配置只能为当前对象设限，不重新提交父表单", async scope => {
+  const request = vi.fn().mockResolvedValue(report);
+  const parent = vi.fn();
+  const close = vi.fn();
+  const target = { scope, target_id: "target-x", target_name: "本周汇总" };
+  render(<form onSubmit={parent}>
+    <BoundBudgetDialog target={target} trigger={null} request={request} onClose={close} />
+  </form>);
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByText(/本周汇总/);
+  expect(dialog.queryByLabelText("预算范围")).toBeNull();
+  expect(dialog.queryByText(/target-x/)).toBeNull();
+  enter("预算上限（美元）", "9.5");
+  press("保存预算");
+  await act(async () => {});
+  expect(parent).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [limit, { scope, target_id: "target-x", limit_usd: 9.5 }], rates: [rate],
+  } });
+});
+
+it("从任务设置移除已有上限需确认，保留同名其他任务与价格", async () => {
+  const target = { scope: "task" as const, target_id: "a", target_name: "报表" };
+  const rows = ["a", "b"].map(target_id => ({ ...report.limits[0], ...target, target_id }));
+  const request = vi.fn().mockResolvedValue({ ...report, limits: rows });
+  render(<BoundBudgetDialog target={target} trigger={null} request={request} onClose={vi.fn()} />);
+  expect(await screen.findByLabelText("预算上限（美元）")).toHaveValue(50);
+  press("移除消费上限");
+  expect(screen.getByText(/新一轮执行不再受此预算限制/)).toBeVisible();
+  expect(request).toHaveBeenCalledOnce();
+  press("确认移除");
+  await act(async () => {});
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [{ scope: "task", target_id: "b", limit_usd: 50 }], rates: [rate],
   } });
 });

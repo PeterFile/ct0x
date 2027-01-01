@@ -49,7 +49,7 @@ export function AccountField({ provider, owner, changed }: { provider?: DriverSp
       </Select>
     </label>
     {account && <input type="hidden" name="auth_revision" value={account.auth_revision} />}
-    <small>{choices.length === 0 ? t("请在工作区设置的“账号与额度”中添加账号。") :
+    <small>{choices.length === 0 ? t("请在工作区设置的“模型与账号”中添加账号。") :
       account && (account.paused || !account.auth_present) ? t("此账号不可用，请切换账号或恢复登录。") :
         t("新选择从下一轮生效，正在执行的任务继续使用原账号。")}</small>
   </div>;

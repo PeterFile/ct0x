@@ -125,7 +125,7 @@ it("忽略只提交原种类、身份与版本，退出后不会自动发出另�
   expect(locate).not.toHaveBeenCalled();
 });
 
-it("回执错配留在写入待确认中，不能用卡片再次忽略", async () => {
+it("回执错配时保留原操作，不能用卡片再次忽略", async () => {
   const { id, kind, version } = item;
   const read = vi.fn(async (url: string) => url === path ? respond([item]) : Response.json({ kind, id, version: 2 }));
   vi.stubGlobal("fetch", read);
@@ -136,7 +136,7 @@ it("回执错配留在写入待确认中，不能用卡片再次忽略", async (
   render(<View writes={writes} />);
   fireEvent.click(await screen.findByRole("button", { name: "查看跟进" }));
   expect(screen.queryByRole("button", { name: "忽略" })).toBeNull();
-  expect(screen.getByText("写入待确认")).toBeVisible();
+  expect(screen.getByText("正在确认是否保存")).toBeVisible();
   expect(read.mock.calls.filter(([url]) => url === dismiss)).toHaveLength(1);
 });
 

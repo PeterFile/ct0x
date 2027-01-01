@@ -90,6 +90,7 @@ it.each([false, true])("合回受限仍可预览和确认同步，单仓路径�
   const confirm = await find("确认同步");
   expect(writes).toHaveLength(0);
   expect(dialog().getByText(/保留.*副本/)).toBeVisible();
+  expect(dialog().queryByText(/bbbbbbbbbb/)).toBeNull();
   expect(dialog().getByText(/源分支.*模型.*发布/)).toBeVisible();
   if (single) expect(dialog().getByText(/已包含/)).toBeVisible();
   fireEvent.click(confirm);
@@ -107,7 +108,9 @@ it("答复后中断的执行在原尝试同步，用户重试时提交失败尝�
   const { writes } = await openReview({ failed: true });
   click("预览同步");
   fireEvent.click(await find("确认同步"));
-  await screen.findByRole("article", { name: /网页仓.*当前副本.*执行 owner/ });
+  const row = await screen.findByRole("article", { name: /网页仓.*当前副本/ });
+  expect(row).not.toHaveAccessibleName(/owner|bbbbbbbbbb/);
+  expect(row).not.toHaveTextContent(/owner|bbbbbbbbbb/);
   expect(writes).toHaveLength(1);
   click("关闭任务工作树");
   click("任务依赖图");
@@ -204,8 +207,9 @@ it.each(["串仓", "错误树", "断线", "待确认", "刷新失败"])("%s 后�
   expect(screen.queryByText("工作树已同步，原副本已保留。")).toBeNull();
   unmount();
   render(<Journal onRetry={vi.fn()} />);
-  const journal = within(screen.getByRole("article", { name: /工作树 web\/1 仓库 web 同步工作树/ }));
-  expect(journal.getByText("仓库 网页仓 · 目标提交 bbbbbbbbbb")).toBeVisible();
+  const journal = within(screen.getByRole("article", { name: /同步工作树/ }));
+  expect(journal.getByText("仓库 网页仓")).toBeVisible();
+  expect(journal.queryByText(/bbbbbbbbbb|web\/1/)).toBeNull();
   fireEvent.click(journal.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到同步工作树请求的回执。");
   expect(pendingWrites()).toEqual([]);
@@ -275,7 +279,10 @@ it("迟到的历史回执不能覆盖新副本，原键可以核销该次同步"
   fireEvent.click(await find("确认同步"));
   expect(await dialog().findByRole("alert")).toHaveTextContent("同步回执与原工作树不符");
   click("关闭审阅");
-  const current = within(await screen.findByRole("article", { name: /网页仓.*当前副本.*cccccccccc/ }));
+  const currentRow = await screen.findByRole("article", { name: /网页仓.*当前副本/ });
+  expect(currentRow).not.toHaveAccessibleName(/cccccccccc/);
+  expect(currentRow).not.toHaveTextContent(/cccccccccc/);
+  const current = within(currentRow);
   expect(current.getByRole("button", { name: "安全释放工作树" })).toBeDisabled();
   const [saved] = pendingWrites();
   await expect(request(saved.path, { ...saved, body: { revision: "sealed", merge_version: "other" } })).rejects.toMatchObject({ status: 409 });
@@ -339,4 +346,22 @@ it.each([
   expect(pendingWrites()).toEqual(removed ? [] : [originalWrite]);
   if (removed) expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
   else expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+});
+
+it("任务内只查原合回结果，异分支回执不清理，确认后不再次提交", async () => {
+  const path = endpoint + owner + "/apply-worktree";
+  const body = { revision: "sealed", mode: "new_branch", new_branch: "review/final" };
+  const original = { method: "POST", key: "original", path, body };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([original]));
+  const branches = ["other", "refs/heads/review/final"];
+  const { writes } = await openReview({ single: true, reply: url =>
+    url === path + "/receipt" ? { branch: branches.shift(), applied: true } : undefined });
+  click("仅查看合回结果");
+  expect(await dialog().findByRole("alert")).toHaveTextContent("尚未确认合回结果");
+  expect(pendingWrites()).toEqual([original]);
+  click("仅查看合回结果");
+  expect(await dialog().findByText("已合回 review/final。")).toBeVisible();
+  expect(pendingWrites()).toEqual([]);
+  expect(writes).toEqual(Array(2).fill({ url: path + "/receipt", key: original.key, body }));
+  expect(dialog().queryByRole("button", { name: "仅查看合回结果" })).toBeNull();
 });

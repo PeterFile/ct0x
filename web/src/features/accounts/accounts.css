@@ -1,7 +1,7 @@
-.accounts-tab-body {
+.model-accounts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-4);
 }
 .account-heading {
   display: flex;
@@ -9,19 +9,16 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.account-heading[data-interactive="true"] {
-  cursor: pointer;
-  border-radius: var(--radius-sm);
-  padding-block: 4px;
-  transition: background-color var(--motion-fast) var(--motion-ease);
-}
-.account-heading[data-interactive="true"]:hover {
-  background: var(--color-hover);
-}
 .account-heading > :last-child { margin-inline-start: auto; flex: none; }
 .account-heading > div:first-of-type { min-width: 0; }
 .account-heading > div:first-of-type:last-child { flex: 1; margin-inline-start: 0; }
-.account-list-heading { font-size: var(--text-compact); color: var(--color-secondary); }
+.model-accounts h2 { color: var(--color-heading); font-size: var(--text-body); font-weight: var(--weight-semibold); }
+.new-agent-model { border-block-end: var(--border-rule); padding-block: var(--space-2) var(--space-4); }
+.new-agent-model .account-heading { flex-wrap: wrap; }
+.new-agent-model .account-heading > :last-child { max-width: min(100%, 26rem); }
+.new-agent-model p { color: var(--color-secondary); font-size: var(--text-compact); }
+.account-preferences { border-block-start: var(--border-rule); padding-block-start: var(--space-4); }
+.account-preferences > button { justify-self: start; }
 .account-heading p, .account-group small {
   font-size: var(--text-compact);
   color: var(--color-secondary);
@@ -42,17 +39,6 @@
   gap: 6px var(--space-3);
 }
 .account-row .account-heading > div:first-child { flex: 1 1 10rem; }
-.account-row .account-heading .button-row { margin-inline-start: 0; gap: var(--space-1); }
-.account-row .account-heading .button-row button {
-  color: var(--color-secondary);
-  background: transparent;
-  border-color: transparent;
-  padding-inline: 6px;
-}
-.account-row .account-heading .button-row button:is([aria-expanded="true"], :hover:not(:disabled)) {
-  background: var(--color-hover-strong);
-  color: var(--color-heading);
-}
 .account-group .account-warning { display: block; color: var(--color-warning); }
 .account-editor[hidden] { display: none; }
 .account-editor {
@@ -60,14 +46,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   padding-block: var(--space-2);
-}
-.account-editor code {
-  background: var(--color-surface);
-  border-radius: var(--radius-control);
-  padding: var(--space-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: all;
 }
 .account-editor label:where(:not(.ui-kit *)) {
   display: grid;
@@ -83,23 +61,21 @@
   gap: var(--space-2);
 }
 .account-fields button { min-height: var(--control-height); }
-.account-editor .account-remove { margin-inline-start: auto; }
 @container operations (width < 30rem) {
   .account-heading { gap: var(--space-2); }
   .account-row { margin-inline-start: 0; }
   .account-fields { grid-template-columns: minmax(0, 1fr) auto; }
   .account-fields > :first-child { grid-column: 1 / -1; }
-  .account-editor .account-remove { margin-inline-start: 0; }
 }
 
 .account-assignments { font-size: var(--text-meta); overflow-wrap: anywhere; }
 .account-assignment { padding: 4px 0 0 14px; }
 @media (pointer: coarse) {
   .account-assignments .button-link,
-  .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])):where(:not(.ui-kit *)) {
+  .model-accounts :is(button, summary, select, input:not([type="checkbox"])):where(:not(.ui-kit *)) {
     min-height: 44px;
     min-width: 44px;
   }
   .account-editor .ui-field > div,
-  .ops[data-section="accounts"] .ops-body label:has(input[type="checkbox"]) { min-height: 44px; }
+  .model-accounts label:has(input[type="checkbox"]) { min-height: 44px; }
 }

@@ -24,7 +24,6 @@ import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice
 import { confirmedAnswer, sameAnswerSource, sameDirectOrigin } from "../../api/answers";
 import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data } from "../../ui/ReadState";
-import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { query, usePage, useWrite } from "../operations/shared";
 import { projectMarks } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, questionTitle, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
@@ -322,16 +321,6 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
       {failure && <p role="alert">{failure}</p>}
     </Card>;
   }
-  const versionNeeded = !!pending || invalid || handover;
-  const metadata = <div className="decision-metadata">
-    {versionNeeded && <span>{t("事项版本 {0}", decision.version)}</span>}
-    {versionNeeded && decision.task_revision !== undefined && <span>{t("任务版本 {0}", decision.task_revision)}</span>}
-    <TechnicalFacts rows={[
-      [t("私聊 ID"), privateChat ? decision.direct_chat_id : undefined],
-      [t("事项 ID"), decision.id], [t("项目 ID"), decision.project_id], [t("频道 ID"), decision.channel_id], [t("任务 ID"), decision.task_id],
-      [t("事项版本"), versionNeeded ? undefined : decision.version], [t("任务版本"), versionNeeded ? undefined : decision.task_revision],
-    ]} />
-  </div>;
   const identity = <div className="decision-author">
     {(!inline || answered) && <>
       {direct ? <BotPortrait bot={{ id: direct.bot_id, avatar: direct.bot_avatar }} size={20} /> :
@@ -340,12 +329,12 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
     </>}
     <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? t("CLI 操作确认") : privateChat ? t("私聊提问") : t(labels[decision.kind])}</span>
     {(!inline || answered) && decision.created_at && <DecisionTime value={decision.created_at} />}
-    {(!inline || versionNeeded) && (!answered || detailsOpen) && metadata}
+    {pending && !busy && <span>{t("正在确认回答")}</span>}
   </div>;
   if (cardKind === "question" && !answered) return <Card className="decision-card question-card" ref={card} tabIndex={-1}
     aria-label={inbox || list ? origin : undefined} onFocusCapture={editor.retain}>
     {!inline && source}
-    {(!inline || versionNeeded) && identity}
+    {(!inline || !!pending || invalid || handover) && identity}
     <QuestionCard decision={receipt} inline={inline} waitingLabel={waitingLabel} draft={draft.question} update={question => update({ ...draft, question })}
       busy={busy} pending={pendingAnswer} invalid={invalid} unavailable={readFailed || direct?.read_only} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
@@ -469,10 +458,12 @@ const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处�
 const empty = { unread: "暂无未读消息", mentions: "暂无未读提及", pending: "暂无待决事项", answered: "暂无已答回执" } as const;
 
 type InboxProps = {
+  pendingActions?: ReactNode;
+  pendingActionsActive?: boolean;
   activeTab?: InboxTab;
   onTab?: (tab: InboxTab) => void;
   items?: Decision[];
-  count: number;
+  count: number | undefined;
   waiting: ReadonlySet<string>;
   error?: string;
   revision: number;
@@ -509,10 +500,10 @@ function InboxDecisions({ row, target, reminder, onChoose, summary, onAnswer, on
       decision.channel_id ? onOrigin : undefined} />);
 }
 
-export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisionError }: {
-  count: number; summary: InboxSummary; open: boolean; onOpen: () => void; unreadError?: string; decisionError?: string;
+export function InboxTrigger({ count, summary, open, onOpen, unreadError }: {
+  count: number | undefined; summary: InboxSummary; open: boolean; onOpen: () => void; unreadError?: string;
 }) {
-  const label = [unreadError ? t("未读消息读取失败") : t("未读消息 {0} 条", summary.unread), decisionError ? t("待答读取失败") : t("待我处理 {0} 项", count)].join(t("，"));
+  const label = [unreadError ? t("未读消息读取失败") : t("未读消息 {0} 条", summary.unread), count === undefined ? t("待办读取不完整") : t("待我处理 {0} 项", count)].join(t("，"));
   return <button type="button" className="notification-button inbox-trigger" aria-label={t("收件箱")}
     aria-description={label} data-route="inbox" aria-haspopup="dialog" aria-expanded={open}
     onMouseDown={event => event.preventDefault()} onClick={onOpen}>
@@ -520,8 +511,8 @@ export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisi
     <span className="inbox-trigger-label">{t("收件箱")}</span>
     {unreadError ? <span className="inbox-unread">{t("未读未知")}</span> : summary.unread > 0 &&
       <span className="inbox-unread" role="status" aria-live="off" aria-label={t("未读消息：{0}", summary.unread)}>{t("未读 {0}", summary.unread)}</span>}
-    {decisionError ? <span className="notification-count">{t("待答未知")}</span> : count > 0 &&
-      <span className="notification-count" role="status" aria-live="off" aria-label={t("待我处理：{0}", count)}>{t("待答 {0}", count)}</span>}
+    {count === undefined ? <span className="notification-count">{t("待办未知")}</span> : count > 0 &&
+      <span className="notification-count" role="status" aria-live="off" aria-label={t("待我处理：{0}", count)}>{t("待办 {0}", count)}</span>}
   </button>;
 }
 
@@ -545,8 +536,8 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
   }, [open]);
   const { project_name: project, channel_name: name, subarea_name: area } = row.origin;
   const label = row.direct ? t("私聊 {0}", row.direct.title) : [project, name, area].filter(Boolean).join(" / ");
-  const count = row.count ? (tab === "answered" ? t("本页 {0}", row.count) : row.count) : t("写入待确认");
-  const detail = !row.count ? t("写入待确认") : tab === "answered" ? t("本页 {0} 项", row.count) :
+  const count = row.count ? (tab === "answered" ? t("本页 {0}", row.count) : row.count) : t("正在确认回答");
+  const detail = !row.count ? t("正在确认回答") : tab === "answered" ? t("本页 {0} 项", row.count) :
     row.waiting ? t("{0} 项可答，{1} 项待确认", row.count, row.waiting) : t("{0} 项", row.count);
   return <div className="inbox-channel" ref={container}>
     <div className="inbox-row">
@@ -569,7 +560,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
 }
 
 export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
-  focused, onOrigin, onJump, onDirect, directError, directChecking, onRefresh, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
+  focused, onOrigin, onJump, onDirect, directError, directChecking, onRefresh, onAnswer, onRead, onClose, feedback, pendingActions, pendingActionsActive, activeTab, onTab }: InboxProps) {
   const [target, setTarget] = useState(focused && answerDraftKey(focused));
   const [reminder, setReminder] = useState(!!focused);
   useEffect(() => {
@@ -651,9 +642,10 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   if (source !== selectedSource) setSource(selectedSource);
   const visibleSections = Array.from(sections).filter(([project]) => selectedSource === "all" || selectedSource === "project-" + project);
   const content = <>
+    {tab === "pending" && pendingActions}
     {messages && (write.busy ? <p role="status">{t("正在标为已读　{0}", mark)}</p> : result && <>
       {write.feedback}
-      {result === "unknown" && <p>{t("可到工作区设置的「写入待确认」核对原已读范围。")}</p>}
+      {result === "unknown" && <p>{t("可到「收件箱」核对原已读范围。")}</p>}
     </>)}
     {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={t("私聊未读消息读取失败，{0}", directError)} />}
     {direct.length > 0 && (selectedSource === "all" || selectedSource === "direct") && <section className="inbox-project" aria-label={t("私聊")}>
@@ -675,7 +667,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     <Data data={messages ? !loading || undefined : decisions} error={failure} label={t(tabs[tab])}
       retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
       {missing && <p className="inbox-missing" role="status">{t("未找到原版本的问题。请查待答或已答回执。")}</p>}
-      {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
+      {!failure && !missing && !(tab === "pending" && pendingActionsActive) && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
         <EmptyState compact announce={false} variant="no-results" align="center" className="inbox-empty"
           title={tab === "answered" && receipts.before ? t("本页没有已答回执") : t(empty[tab])} />}
       {!failure && visibleSections.map(([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>

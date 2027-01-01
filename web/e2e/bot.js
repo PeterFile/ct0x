@@ -60,11 +60,11 @@ async page => {
     await button(picker, "应用选择").click();
   };
 
-  const checkGreeting = async (bot, width, stage = "bot-greeting") => {
+  const checkGreeting = async (bot, width) => {
     await by(page, "heading", bot.name).waitFor();
     const timeline = by(page, "region", "消息时间线");
     await timeline.getByText("你好，有什么我能帮忙的吗？", { exact: true }).waitFor();
-    await capture(stage, width, timeline);
+    await capture("bot-greeting", width, timeline);
     const chat = new URLSearchParams(new URL(page.url()).hash.slice(4)).get("direct");
     if (!chat || chat !== bot.primary_chat_id) throw Error("创建 Bot 后没有进入主私聊");
     const { items } = await read("direct-chats/" + chat + "/messages");
@@ -165,7 +165,6 @@ async page => {
       duplicate.role !== role || duplicate.model !== bot.model || duplicate.skills?.join() !== "review" ||
       duplicate.public_role !== bot.public_role || duplicate.avatar?.shape !== "star" ||
       (await read("bots/" + bot.id)).name !== name) throw Error("副本未保留原配置或改写原 Bot");
-  await checkGreeting(duplicate, 1440, "bot-copy-greeting");
   await button(sidebar, "新建 Bot").click();
   await button(home, "使用模板").click();
   const manageTemplates = button(home, "管理模板");

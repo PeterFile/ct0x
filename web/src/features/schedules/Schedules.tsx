@@ -1,5 +1,5 @@
 import { t } from "../../i18n/schedules";
-import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
 import { api, ApiError, channelPath, errorText, query, readJournal, readPages, request } from "../../api/client";
 import { validId } from "../../api/directChats";
 import { useCatalog, useQuery, useRead as useCatalogRead } from "../../api/queries";
@@ -444,7 +444,7 @@ export function Schedules({
 }
 
 export function ScheduleDetails({ plan, bot, choices, newPlan, targetRevision, disabled, revision, refresh, refreshTarget, openSource, openMemory, onOpenReport, edit, compact }: {
-  compact?: { expanded: boolean; summary: (control: ReactNode) => ReactNode };
+  compact?: { expanded: boolean; editRef?: Ref<HTMLButtonElement>; summary: (control: ReactNode) => ReactNode };
   plan: Schedule;
   bot?: Bot;
   choices: ScheduleChoices;
@@ -614,11 +614,12 @@ export function ScheduleDetails({ plan, bot, choices, newPlan, targetRevision, d
       {!compact && canResume && !inspection.blocked && <Button size="sm" variant="secondary" disabled={locked || target.blocked || inProgress || !!error}
         onClick={() => void change("resume")}>{t("恢复")}</Button>}
       {routine && plan.state !== "completed" && !inspection.blocked &&
-        <Button size="sm" variant="secondary" disabled={locked || target.blocked || inProgress || !!error || loading} onClick={event => edit(event.currentTarget)}>{t("编辑计划")}</Button>}
+        <Button size="sm" variant="secondary" ref={compact?.editRef} disabled={locked || target.blocked || inProgress || !!error || loading}
+          onClick={event => edit(event.currentTarget)}>{t("编辑计划")}</Button>}
       <Button size="sm" variant="ghost" className="schedule-stop" ref={stop} disabled={locked} onClick={() => setConfirm(plan.version)}>{t("停用")}</Button>
     </div>)}
     {!journal && <AlertBanner size="sm" variant="warning" title={t("无法读取本浏览器的暂存记录。请恢复本地存储后再核对计划。")} />}
-    {journal && unconfirmed && !write.busy && <AlertBanner size="sm" variant="warning" title={t("操作尚未确认，请先到「写入待确认」核对原请求。")} />}
+    {journal && unconfirmed && !write.busy && <AlertBanner size="sm" variant="warning" title={t("操作尚未确认，请先到「收件箱」核对原请求。")} />}
     {write.feedback}
     {!wrong && extra && <section className="ws-stack" aria-label={t("未结束的运行")}>
       <h3>{t("未结束的运行")}</h3>

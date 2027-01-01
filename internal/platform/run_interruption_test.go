@@ -67,7 +67,8 @@ func TestRunInterruptionPersistsBeforeAcceptanceAndRedactsLiveReason(t *testing.
 			waitFor(t, func() bool {
 				for _, frame := range f.s.Events().(domain.LiveActivityBus).LiveActivityFrames(f.scope, nil) {
 					if frame.TurnID == run.ID && frame.State == domain.RunUnknown {
-						if strings.Contains(frame.Reason, "private") || !strings.Contains(frame.Reason, tc.want) || !strings.Contains(frame.Reason, "核对") {
+						if strings.Contains(frame.Reason, "private") || !strings.Contains(frame.Reason, tc.want) || !strings.Contains(frame.Reason, "核对") ||
+							!strings.Contains(frame.Reason, "暂时无法确认是否完成") || !strings.Contains(frame.Reason, "不会自动重做") {
 							t.Fatalf("unexpected visible reason: %q", frame.Reason)
 						}
 						return true

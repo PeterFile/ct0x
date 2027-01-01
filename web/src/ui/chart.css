@@ -174,3 +174,40 @@
   .ui-chart-periods line { stroke: ButtonText; }
   .ui-chart-periods button[data-highlight=true] rect { fill: Highlight; }
 }
+.ui-chart[data-variant=bars] {
+  --chart-inset: 4.5em;
+}
+.ui-chart[data-variant=bars] .ui-chart-periods {
+  inset: var(--space-3) 0 var(--space-2) var(--chart-inset);
+  border-block: var(--border-rule);
+}
+.ui-chart-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: absolute;
+  inset: var(--space-3) auto var(--space-2) 0;
+  font-size: var(--text-meta);
+  line-height: 1;
+  text-align: end;
+}
+.ui-chart-scale span:first-child { transform: translateY(-50%); }
+.ui-chart-scale span + span { transform: translateY(50%); }
+.ui-chart[data-variant=bars] .ui-chart-axis { margin-inline-start: var(--chart-inset); }
+.ui-chart-bar {
+  position: absolute;
+  inset: auto 15% 0;
+  max-width: 3rem;
+  margin-inline: auto;
+  min-height: 1px;
+  background: var(--series-1);
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  opacity: .65;
+  pointer-events: none;
+}
+.ui-chart-bar[data-zero] { min-height: 2px; background: var(--color-muted); }
+.ui-chart-periods button[data-highlight=true] .ui-chart-bar { opacity: 1; }
+@media (forced-colors: active) {
+  .ui-chart-bar { background: ButtonText; forced-color-adjust: none; }
+  .ui-chart-periods button[data-highlight=true] .ui-chart-bar { background: Highlight; }
+}

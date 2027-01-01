@@ -7,22 +7,22 @@ it("页面载入失败只重试当前页，保留外部编辑和最新上下文"
   const request = vi.fn();
   const load = vi.fn().mockRejectedValueOnce(new Error("internal path"))
     .mockResolvedValue({ default: ({ context }: { context: { revision: number } }) => <p>当前版本 {context.revision}</p> });
-  const Usage = deferredPage("工作区用量", load);
+  const Usage = deferredPage("用量分析", load);
   function Panel({ revision }: { revision: number }) {
     const write = useWrite(request, vi.fn());
     return <><input aria-label="聊天草稿" /><Usage context={{ revision, members: [], request }} write={write} /></>;
   }
   const page = render(<Panel revision={1} />);
-  expect(screen.getByRole("status")).toHaveTextContent("正在读取工作区用量…");
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取用量分析…");
   fireEvent.change(screen.getByLabelText("聊天草稿"), { target: { value: "未发的正文" } });
   const failure = await screen.findByRole("alert");
-  expect(failure).toHaveTextContent("工作区用量页面载入失败");
+  expect(failure).toHaveTextContent("用量分析页面载入失败");
   expect(failure).not.toHaveTextContent("internal path");
   expect(screen.queryByRole("status")).toBeNull();
   page.rerender(<Panel revision={2} />);
   expect(load).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "重新载入页面" }));
-  expect(screen.getByRole("status")).toHaveTextContent("正在读取工作区用量…");
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取用量分析…");
   expect(await screen.findByText("当前版本 2")).toBeVisible();
   expect(screen.getByLabelText("聊天草稿")).toHaveValue("未发的正文");
   page.rerender(<Panel revision={3} key="reopen" />);

@@ -89,7 +89,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
     const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
       <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3>{deadline}{waitingLabel && <span>{waitingLabel}</span>}</div>
-      {unavailable ? <p role="status">{t("无法核实当前操作，请到工作区设置的「Agent 运行日志」核对。")}</p> : <>
+      {unavailable ? <p role="status">{t("无法核实当前操作，请回到原消息或收件箱查看最新状态。")}</p> : <>
         <code className="native-operation">{question.facts}</code>
         <p>{t("确认只对这一次操作有效。普通消息不会批准操作。")}</p>
         {busy ? <p role="status">{t("正在发送确认…")}</p> : pending ? <div className="decision-retry">

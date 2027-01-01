@@ -132,7 +132,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
     {missing && !context.loadingMembers && <AlertBanner variant="danger" size="sm"
       title={t("负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。")} />}
     {!write.busy && pending.length > 0 && <p role="status" className="task-create-pending">
-      {same ? t("原请求尚未确认，可原样重试。可在「写入待确认」中核对。") : t("本频道有待确认的创建请求。使用当前草稿将另建子区。可在「写入待确认」中核对。")}
+      {same ? t("原请求尚未确认，可原样重试。可在「收件箱」中核对。") : t("本频道有待确认的创建请求。使用当前草稿将另建子区。可在「收件箱」中核对。")}
     </p>}
     <div className="button-row task-create-actions">
       {hasTaskContent(draft) && <Button ref={discardTrigger} type="button" variant="ghost" className="task-discard-trigger" disabled={write.busy} onClick={() => {

@@ -1,21 +1,21 @@
-async page => {
+async (page, openMemberWork) => {
   page.setDefaultTimeout(8000);
   const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "项目").click();
   await button(page, "另一个频道").click();
-  await button(page, "工作区设置").click();
-  await button(page, "Agent 运行日志").click();
-  const list = page.getByRole("region", { name: "运行列表" });
+  await page.getByRole("heading", { name: "另一个频道", exact: true }).waitFor();
+  await button(page, "群").click();
+  const timeline = page.getByRole("region", { name: "消息时间线" });
+  const answer = timeline.getByRole("article").filter({ hasText: "样本已核对。" });
   const requests = [];
   page.on("request", request => {
     if (new URL(request.url()).pathname.endsWith("/trace")) requests.push(request.method());
   });
   const detail = page.waitForResponse(r => /\/me\/agent-runs\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok());
   const traced = page.waitForResponse(r => r.url().endsWith("/trace") && r.ok());
-  await button(list, /^已完成/).first().click();
+  await button(answer, /查看追踪.*1 个失败/).press("Enter");
   const run = await (await detail).json();
-  await button(page, "查看追踪").click();
   const dialog = page.getByRole("dialog", { name: "追踪" });
   await dialog.waitFor();
   if (await page.locator("dialog:modal").count() !== 1) throw Error("追踪叠加了模态窗口");
@@ -92,6 +92,22 @@ async page => {
   await button(dialog, "清空步骤搜索").click();
   await page.setViewportSize({ width: 390, height: 844 });
   const slider = dialog.getByRole("slider", { name: "回放位置" });
+  const speed = dialog.getByRole("combobox", { name: "回放速度" });
+  await speed.selectOption("1");
+  await button(dialog, "从头重放").click();
+  await page.waitForFunction(() => Number(document.querySelector('input[aria-label="回放位置"]').value) > 0);
+  await button(dialog, "暂停").click();
+  await button(dialog, "继续").waitFor();
+  await button(dialog, "结束重放").click();
+  if (await button(dialog, "结束重放").count()) throw Error("结束后仍在重放");
+  if (await page.evaluate(() => CSS.supports("appearance", "base-select"))) {
+    await speed.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    if (await speed.inputValue() !== "10" || !await speed.evaluate(el => el === document.activeElement)) {
+      throw Error("窄屏回放调速丢失选择或焦点");
+    }
+  }
   await slider.press("Home");
   if (await entries.count() !== 0) throw Error("回放起点应从空步骤列表开始");
   await slider.press("PageUp");
@@ -113,10 +129,20 @@ async page => {
   if (!run.reply || run.reply_message_id !== record.reply_message_id || record.message_id !== run.trigger?.id) {
     throw Error("回复或触发消息无实际来源");
   }
-  await button(dialog, "定位成员回复").press("Enter");
+  await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   if (requests.length !== 1 || requests[0] !== "GET") throw Error("本轮追踪重复读取或写入");
-  const timeline = page.getByRole("region", { name: "消息时间线" });
+  async function locate(label) {
+    const { panel, records, result } = await openMemberWork(page, "表格分析");
+    if (!records.some(row => row.kind === "turn" && row.id === run.id && row.title === run.trigger.content)) {
+      throw Error("成员工作记录不包含原始轮次");
+    }
+    await button(panel, /^核对这份样本 已完成$/).press("Enter");
+    await result.getByText(run.reply.content, { exact: true }).waitFor();
+    await button(result, label).press("Enter");
+    await result.waitFor({ state: "detached" });
+  }
+  await locate("定位成员回复");
   const located = timeline.locator('[data-located="true"]');
   await located.getByText(run.reply.content, { exact: true }).waitFor();
   if (await located.getAttribute("data-message") !== run.reply.id) throw Error("未回到发出答复的频道");
@@ -127,13 +153,10 @@ async page => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "工作区设置").click();
-  await button(page, "Agent 运行日志").click();
-  await button(list, /^已完成/).first().click();
-  await button(page, "定位触发消息").press("Enter");
+  await locate("定位触发消息");
   await located.getByText(run.trigger.content, { exact: true }).waitFor();
   if (await located.getAttribute("data-message") !== run.trigger.id || requests.some(method => method !== "GET")) {
-    throw Error("运行日志未只读定位触发消息");
+    throw Error("工作结果未只读定位触发消息");
   }
   await page.screenshot({ path: "trigger-desktop.png" });
   return { result: "model-trace-e2e passed", metrics, commandBars, requests };

@@ -66,7 +66,9 @@ it("按需汇总本任务各页工作树，只能释放选中且已停止的轮�
     ] };
     if (url.endsWith("/release-worktree")) return { ...released, id: "other" };
   });
-  const row = within(await screen.findByRole("article", { name: /other/ }));
+  const selected = await screen.findByRole("article", { name: "第 1 轮" });
+  expect(selected).not.toHaveTextContent(/other|执行标识/);
+  const row = within(selected);
   expect(screen.getAllByRole("article")).toHaveLength(5);
   expect(screen.getAllByRole("button", { name: "安全释放工作树" })).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: /丢弃工作树/ })).toHaveLength(1);

@@ -19,7 +19,7 @@ async page => {
   await page.route("**/api/v1/providers", route => route.fulfill({ json: [
     { id: "meter", display_name: "额度助手", capabilities: { quota: true } },
     { id: "claude", display_name: "Claude Code", capabilities: { quota: true } },
-    { id: "pi", display_name: "Pi", capabilities: { accounts: true },
+    { id: "pi", display_name: "Pi", install: "installed", capabilities: { accounts: true },
       account_spec: { home_env_var: "FIXTURE_HOME", credential_file: "session.local", login_command_template: "fixture login" } },
   ] }));
   await page.route("**/api/v1/me/quotas**", route => {
@@ -31,7 +31,7 @@ async page => {
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
-  const shortcut = button("查看账号与额度，1 条提醒");
+  const shortcut = button("查看模型与账号，1 条提醒");
   await shortcut.waitFor();
   await shortcut.getByText("68%").waitFor();
   await shortcut.getByText("59%").waitFor();
@@ -51,23 +51,29 @@ async page => {
   await popover.getByText("5h 剩余").first().waitFor();
   await popover.getByText("周剩余").waitFor();
   await page.screenshot({ path: "quota-popover.png" });
-  await popover.getByRole("button", { name: "管理账号与额度" }).click();
+  await popover.getByRole("button", { name: "管理模型与账号" }).click();
   const settings = page.locator("#workspace-page");
-  await settings.getByText("剩余 18%").waitFor();
+  await settings.getByText("剩余 18%", { exact: true }).waitFor();
   await settings.getByText(/余额 120 积分/).waitFor();
   await settings.getByText(/额外消费 20 \/ 40 USD/).waitFor();
   await page.screenshot({ path: "quota-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "quota-mobile.png" });
   if (await settings.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("额度页面横向溢出");
-  if (await button("添加 额度助手 账号").count() || await button("刷新Pi 本机配置额度").count()) throw Error("混用了账号与额度能力");
+  await button("管理Pi").click();
+  if (await button("添加 额度助手 账号").count() || await page.getByRole("menuitem", { name: "刷新额度" }).count()) {
+    throw Error("混用了账号与额度能力");
+  }
+  await page.keyboard.press("Escape");
   await settings.getByRole("button", { name: "知道了", exact: true }).click();
-  await settings.getByText(/达到 80% 提醒线/).waitFor({ state: "detached" });
-  await button("刷新额度助手 本机配置额度").click();
+  await settings.getByText(/剩余不高于 20% 时提醒/).waitFor({ state: "detached" });
+  await button("管理额度助手").click();
+  await page.getByRole("menuitem", { name: "刷新额度", exact: true }).click();
   await settings.getByText(/余额 119 积分/).waitFor();
   const thresholdInput = settings.getByRole("spinbutton");
   const thresholdSaved = page.waitForResponse(res => res.url().endsWith("/api/v1/me/quotas") && res.request().method() === "PUT");
-  await thresholdInput.fill("78");
+  if (await thresholdInput.inputValue() !== "20") throw Error("剩余阈值显示错误");
+  await thresholdInput.fill("22");
   await thresholdInput.blur();
   await thresholdSaved;
   if (report.threshold !== 78) throw Error("提醒线未保存");
@@ -81,7 +87,7 @@ async page => {
   current.windows[0].resets_at = new Date(Date.now() - 60000).toISOString();
   await button("返回工作区").click();
   await page.reload();
-  await button("查看账号与额度").click();
+  await button("查看模型与账号").click();
   await popover.getByText("待确认恢复", { exact: true }).waitFor();
   const progress = popover.getByRole("progressbar", { name: "额度助手 5h 额度" });
   if (await progress.getAttribute("aria-valuenow") !== "18") throw Error("重置到期不能提前恢复额度");

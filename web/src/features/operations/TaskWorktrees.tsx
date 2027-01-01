@@ -6,7 +6,6 @@ import { useCatalog } from "../../api/queries";
 import type { Attempt, Task, WorktreeDiscardInput } from "../../api/types";
 import { matchesOwner, releasedWorktree, worktreeCopies, worktreeOwner, type WorktreeCopy } from "../../api/worktrees";
 import { Button } from "../../ui/Button";
-import { Disclosure } from "../../ui/Accordion";
 import { Data } from "../../ui/ReadState";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { formatDateTime } from "../../ui/format";
@@ -51,7 +50,7 @@ function taskTrees(task: Task, attempts: Attempt[]) {
       rows.push({ attempt, round, tree });
     }
     for (const repository_id of selected.slice(trees.length)) {
-      rows.push({ attempt, round, tree: { id: "", repository_id, name: repository_id, worktree: null, current: false } });
+      rows.push({ attempt, round, tree: { id: "", repository_id, name: t("第 {0} 个仓库", selected.indexOf(repository_id) + 1), worktree: null, current: false } });
     }
   }
   return { rows, repositories };
@@ -100,9 +99,9 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
   const running = !["succeeded", "failed", "not_started", "aborted", "truncated", "failed_reconciled", "aborted_after_crash"].includes(attempt.state);
   const member = context.members.find(member => member.id === attempt.actor_id);
   const updated = formatDateTime(attempt.updated_at);
-  const copy = tree.copy && t(copyNames[tree.copy]);
-  const base = tree.sync?.target_commit ?? tree.worktree?.base_commit;
-  const title = [t("第 {0} 轮", round), tree.name, member?.name, copy, copy && base?.slice(0, 10)].filter(Boolean).join(" · ");
+  const copy = tree.copy === "superseded" ? t("历史副本 {0}", (attempt.worktree_syncs?.findIndex(item => item.tree_id === tree.id) ?? 0) + 1)
+    : tree.copy && t(copyNames[tree.copy]);
+  const title = [t("第 {0} 轮", round), tree.name, member?.name, copy].filter(Boolean).join(" · ");
   const byline = [t("第 {0} 轮", round), member?.name].filter(Boolean).join(" · ");
   const blocked = context.readOnly || stale || running || !active;
   const confirming = action?.kind === "release" && action.revision === context.revision && action.updated === attempt.updated_at;
@@ -128,17 +127,13 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     <div className="task-worktree-heading"><strong>{tree.name} {t("· 尚未创建")}</strong><span>{runStates[attempt.state]}</span></div>
     <p>{byline}</p>
   </article>;
-  return <article aria-label={t("{0} · 执行 {1}", title, attempt.id)}>
+  return <article aria-label={title}>
     <div className="task-worktree-heading">
       <strong>{tree.name || t("工作树")} · {copy && copy + " · "}{active ? running ? t("使用中") : t("已保留") : t("已释放")}</strong>
-      <span>{runStates[attempt.state]} · {t("任务版本 {0}", attempt.task_revision)}</span>
+      <span>{runStates[attempt.state]}</span>
     </div>
-    <p>{byline}{copy && base && <> · {t("基线")} <code>{base.slice(0, 10)}</code></>} · <time dateTime={attempt.updated_at}>{t("更新于 {0}", updated)}</time></p>
-    {active && tree.copy === "pending" && <p role="status">{t("同步尚未确认。请在「写入待确认」重试原请求，或核对后清理此副本。")}</p>}
-    <Disclosure label={t("执行标识")}>
-      <div>{t("执行")} <code>{attempt.id}</code></div>
-      {tree.repository_id && <><div>{t("仓库")} <code>{tree.repository_id}</code></div><div>{t("工作树")} <code>{tree.id}</code></div></>}
-    </Disclosure>
+    <p>{byline} · <time dateTime={attempt.updated_at}>{t("更新于 {0}", updated)}</time></p>
+    {active && tree.copy === "pending" && <p role="status">{t("同步尚未确认。请在「收件箱」重试原请求，或核对后清理此副本。")}</p>}
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && tree.copy !== "pending" && <Button type="button" variant="secondary" disabled={write.busy || stale}
@@ -160,7 +155,7 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
       </div>
     </>}
     {pending && !write.busy && <p role="status">{pending === publication ? t("发布结果待核对，请打开「GitHub 发布」。") :
-      t("本轮有写入尚未确认，请到「写入待确认」核对原请求。")}</p>}
+      t("本轮有写入尚未确认，请到「收件箱」核对原请求。")}</p>}
     {action?.kind === "publication" && <WorktreePublicationDialog key={publication + ":" + actionKey} endpoint={endpoint + "/worktree"}
       repositories={repositories} tree={tree}
       attempt={attempt} task={task} identifier={title} context={context} write={write} stale={stale} pending={pending}

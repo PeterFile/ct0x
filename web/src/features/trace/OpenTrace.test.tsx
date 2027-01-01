@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
-import OperationsPanel from "../operations";
+import { TraceHost } from "../../test/TraceHost";
 import type { ApiRequest } from "../operations/shared";
 
 stubDialogMethods();
@@ -11,10 +11,9 @@ it("追踪脚本失败时保留本轮记录，重试只载入弹窗，关闭后�
   const run = { id: "turn", member_id: "member", member_name: "小林", state: "succeeded", trust: "trusted_local", created_at,
     receipt: { state: "succeeded", phases: [{ phase: "thinking", sequence: 1, started_at: created_at }] } };
   const request = vi.fn(async (path: string) => path.endsWith("/turn") ? run : { items: [run] });
-  render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={0} />);
-  fireEvent.click(await screen.findByRole("button", { name: /^已完成/ }));
-  const detail = within(await screen.findByRole("region", { name: "运行详情" }));
-  const entry = detail.getByRole("button", { name: "查看追踪" });
+  render(<TraceHost runId={run.id} revision={0} request={request as ApiRequest} />);
+  const detail = within(screen.getByRole("region", { name: "消息" }));
+  const entry = await detail.findByRole("button", { name: "查看追踪" });
   entry.focus();
   const failed = vi.fn(() => { throw new Error("internal module URL"); });
   vi.doMock("./TraceDialog", failed);
@@ -27,7 +26,7 @@ it("追踪脚本失败时保留本轮记录，重试只载入弹窗，关闭后�
     expect(alert).toHaveTextContent("追踪载入失败。");
     expect(alert).not.toHaveTextContent("internal module URL");
     expect(entry).toHaveAttribute("aria-expanded", "true");
-    expect(detail.getByRole("list", { name: "运行时间线" })).toBeVisible();
+    expect(detail.getByRole("button", { name: "返回对话" })).toBeVisible();
     expect(screen.queryByRole("dialog")).toBeNull();
   } finally {
     vi.doUnmock("./TraceDialog");

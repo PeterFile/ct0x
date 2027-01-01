@@ -1,4 +1,5 @@
 import { t } from "../../i18n/chat";
+import { errorMessage } from "../../i18n/remote";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CircleDot, Layers, User } from "lucide-react";
 import { Icon } from "../../Icon";
@@ -182,7 +183,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       const items = (entry.body as DeadLetterInput)?.items;
       return !Array.isArray(items) || items.some(item => letters.some(letter => letter.id === item?.id));
     })) {
-      setIssue(t("有处理结果尚未确认。请先到「写入待确认」核对原请求。"));
+      setIssue(t("有处理结果尚未确认。请先到「收件箱」核对原请求。"));
       return;
     }
     setIssue("");
@@ -243,8 +244,8 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
             {timestamp(letter.failed_at)}
           </header>
           <Original text={message.content} />
-          <p><span>{t(stages[letter.stage])} · {t(states[letter.state])}</span>　{letter.reason}</p>
-          {letter.advice && <p>{letter.advice}</p>}
+          <p><span>{t(stages[letter.stage])} · {t(states[letter.state])}</span>　{errorMessage(letter.reason)}</p>
+          {letter.advice && <p>{errorMessage(letter.advice)}</p>}
           <Disclosure label={t("重试历史")}>
             <ol>
               <li>{timestamp(message.created_at)} {t("发送原消息 #{0}", message.sequence)}</li>

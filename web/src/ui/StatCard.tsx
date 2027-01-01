@@ -1,6 +1,6 @@
 import { getLocale } from "../i18n";
 import { t } from "../i18n/ui";
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useInView } from "motion/react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import { fastSpring, useReduce } from "./useReduce";
@@ -47,7 +47,7 @@ function useWidth(fallback: number) {
 
 type StatDefinition = Pick<StatCardProps, "className" | "label"> & {
   as: "definition";
-  value: string;
+  value: ReactNode;
   long?: boolean;
 };
 

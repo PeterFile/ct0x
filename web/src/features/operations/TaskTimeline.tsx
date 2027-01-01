@@ -694,8 +694,9 @@ function TriggerRow({ entry, roster, names }: {
   </li>;
 }
 
-function CardRow({ entry, roster, names }: {
+function CardRow({ entry, roster, names, taskId }: {
   entry: TimelineCardEntry;
+  taskId: string;
   roster: Map<string, Member>;
   names: ReturnType<typeof recipientNames>;
 }) {
@@ -704,8 +705,8 @@ function CardRow({ entry, roster, names }: {
   const description = useId();
   const { actor, run } = entry;
   const member = actor ? roster.get(actor) : undefined;
-  const openRun = run && member && work ? () => work.onRun(member, run, "timeline") : undefined;
-  const reconcileRun = run && member && work ? () => work.onRun(member, run, "reconcile") : undefined;
+  const openRun = run && member && work ? () => work.onRun(member, run, "timeline", taskId) : undefined;
+  const reconcileRun = run && member && work ? () => work.onRun(member, run, "reconcile", taskId) : undefined;
   const toggleable = !!entry.report || entry.body.length > 100 || entry.body.split("\n").length > 2;
   const showAbnormalRecord = !entry.reconcilable && !entry.failed && (
     entry.sourceKind === "aborted" || entry.sourceKind === "aborted_after_crash" || entry.sourceKind === "truncated"
@@ -796,7 +797,7 @@ function CardRow({ entry, roster, names }: {
   </li>;
 }
 
-export function TaskTimeline({ activity, context }: Props) {
+export function TaskTimeline({ task, activity, context }: Props) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const container = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ row: Element; y: number; panel: Element } | null>(null);
@@ -839,7 +840,7 @@ export function TaskTimeline({ activity, context }: Props) {
       <ol className="task-timeline-list">
         {group.entries.map(entry => entry.kind === "trigger"
           ? <TriggerRow key={entry.id} entry={entry} roster={roster} names={names} />
-          : <CardRow key={entry.id} entry={entry} roster={roster} names={names} />)}
+          : <CardRow key={entry.id} entry={entry} roster={roster} names={names} taskId={task.id} />)}
       </ol>
     </div>)}
   </div>;

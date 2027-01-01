@@ -22,7 +22,7 @@ it("原生多题按可见题意区分来源，同名问题仍定位自己的事�
   await act(async () => {
     render(<MemberActivity runs={new Map()} fresh offline={false} decisions={[original, later]}>
       <MemberWork value={{ revision: 0, readOnly: false, questionSource: () => "讨论", onQuestion,
-        onRun: vi.fn(), onRuns: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
+        onRun: vi.fn(), onUsage: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
         <MemberWorkPanel member={member} onClose={vi.fn()} />
       </MemberWork>
     </MemberActivity>);
@@ -42,10 +42,10 @@ it("旧页读取失败显示原因，原位重试和返回最新各只请求一�
     return Response.json(requests.length === 3 ? { items: [], next_cursor: "page-2" } : latest);
   });
   const onRun = vi.fn();
-  const onRuns = vi.fn();
+  const onUsage = vi.fn();
   const close = vi.fn();
   render(<MemberWork value={{ revision: 0, readOnly: true, decisionError: "待答权限不足",
-    onRun, onRuns, onMention: vi.fn(), onTask: vi.fn(), onQuestion: vi.fn(), onHistory: vi.fn() }}>
+    onRun, onUsage, onMention: vi.fn(), onTask: vi.fn(), onQuestion: vi.fn(), onHistory: vi.fn() }}>
     <MemberWorkPanel member={member} onClose={close} />
   </MemberWork>);
   const more = () => screen.findByRole("button", { name: "查看更早记录" });
@@ -69,6 +69,6 @@ it("旧页读取失败显示原因，原位重试和返回最新各只请求一�
   const path = "/api/v1/projects/p/channels/c/members/m/work?";
   expect(requests).toEqual(["limit=12", "before=page-2&limit=12", "before=page-2&limit=12", "limit=12"].map(params => path + params));
   expect(onRun).not.toHaveBeenCalled();
-  expect(onRuns).not.toHaveBeenCalled();
+  expect(onUsage).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 });

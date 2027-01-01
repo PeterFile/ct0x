@@ -20,9 +20,6 @@
 .task-worktree-heading strong { color: var(--color-heading); font-size: var(--text-small); }
 .task-worktrees article > p { margin: 0; }
 .task-worktrees article time { color: var(--color-muted); font-variant-numeric: tabular-nums; }
-.task-worktrees article details { font-size: var(--text-meta); color: var(--color-muted); }
-.task-worktrees article summary { cursor: pointer; }
-.task-worktrees article code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .task-worktrees article > .button-row { margin-block-start: var(--space-2); }
 .task-worktrees article > .button-row button { font-size: var(--text-compact); padding-inline: 8px; }
 .task-worktrees .button-row .task-worktree-discard { margin-inline-start: auto; }

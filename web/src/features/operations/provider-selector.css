@@ -4,16 +4,6 @@
   min-width: 0;
   gap: var(--space-2);
 }
-.provider-selector code {
-  white-space: pre-wrap;
-  user-select: text;
-  word-break: normal;
-  overflow-wrap: anywhere;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  font-size: var(--text-compact);
-}
 .ops .ops-provider .provider-selector form {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2);
@@ -30,11 +20,9 @@
   font-weight: var(--weight-normal);
   margin-inline-start: var(--space-2);
 }
-.ops .provider-configured > summary { color: var(--color-secondary); font-size: var(--text-compact); }
 @container operations (width < 28rem) {
   .ops .ops-provider .provider-selector form { grid-template-columns: minmax(0, 1fr); }
   .ops .ops-provider .provider-selector form > button { justify-self: end; }
-  .provider-path-review { grid-row: 2; }
 }
 @media (pointer: coarse) {
   .ops .provider-selector :is(select, summary, button) { min-height: 44px; }

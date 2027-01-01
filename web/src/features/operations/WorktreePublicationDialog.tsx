@@ -189,7 +189,7 @@ export default function WorktreePublicationDialog({ endpoint: worktreePath, tree
         {snapshot.pull_request && <p>{t("导回的外部评论会作为资料保存在任务中，不会触发执行。")}</p>}
         {!current && <p>{t("仅当前已完成的执行可以发布变更。")}</p>}
         {outstanding && <p role="alert">{canRefresh ? t("有操作尚未确认，请刷新 GitHub 状态核对。") :
-          t("请重新读取发布记录。若仍未发布，请先核对远端，再到「写入待确认」清除记录。")}</p>}
+          t("请重新读取发布记录。若仍未发布，请先核对远端，再到「收件箱」清除记录。")}</p>}
         {snapshot.pr_state === "OPEN" && current && !next && !uncertain && <p>{t("暂不能合并。请核对提交、CI、评审与仓库限制，再刷新 GitHub 状态。")}</p>}
         {read.loading && <p role="status">{t("正在更新发布记录…")}</p>}
       </>}

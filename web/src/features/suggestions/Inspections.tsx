@@ -1,4 +1,5 @@
 import { t } from "../../i18n/schedules";
+import { errorMessage } from "../../i18n/remote";
 import { useState } from "react";
 import { budgetsPath, type BudgetReport } from "../../api/budgets";
 import { channelPath, query, request } from "../../api/client";
@@ -51,7 +52,7 @@ export function Budget({ target, report }: { target: InspectionTarget; report?: 
         <p>{t("未设置此模型的按量单价。")}</p>}
       {limits?.length ? limits.map(limit => <p key={limit.scope}>
         {t("{0} 剩余 {1} / {2}", scopes[limit.scope], money(limit.remaining_usd), money(limit.limit_usd))}
-      </p>) : <p>{t("暂无适用预算，请在工作区用量中设置。")}</p>}
+      </p>) : <p>{t("暂无适用预算，请在用量分析中设置。")}</p>}
     </>}
   </div>;
 }
@@ -131,7 +132,7 @@ export function InspectionSummary({ run, bot }: { run: Inspection; bot: string }
     </header>
     <p>{t("发现 {0} 项，新增 {1} 项。检查 {2} 条线索、{3} 个文件。", run.found, run.added, run.source_count, run.files_read)}</p>
     {run.partial && <p className="suggestion-warning">{t("仅检查了部分内容。")}</p>}
-    {run.error && <p role="alert">{run.error}</p>}
+    {run.error && <p role="alert">{errorMessage(run.error)}</p>}
     <p className="suggestion-line suggestion-cost">
       <span>{run.provider_id}</span><span>{run.model}</span><span><Charge run={run} /></span>
       {run.usage && <span {...tokenHint([run.usage.input_tokens, run.usage.output_tokens],
@@ -203,7 +204,7 @@ export function Inspections({ project, channels, botName, revision, write, recon
             <span>{t("授权于")} {timestamp(grant.created_at)}</span>
           </header>
           <Budget target={grant} report={budget.data} />
-          {failed?.grant_id === grant.id && <p role="alert">{t("巡检失败。{0}", failed.error || t("请核对巡检记录。"))}</p>}
+          {failed?.grant_id === grant.id && <p role="alert">{t("巡检失败。{0}", failed.error ? errorMessage(failed.error) : t("请核对巡检记录。"))}</p>}
           {grant.unavailable && <p className="suggestion-warning">{grant.unavailable}</p>}
           <div className="suggestion-line suggestion-actions">
             <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void revoke(grant)}>{t("撤销授权")}</Button>

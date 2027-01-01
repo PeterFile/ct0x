@@ -12,6 +12,7 @@ import { Data } from "../../ui/ReadState";
 import { TimeHint } from "../../ui/RecordDisplay";
 import { Switch } from "../../ui/Switch";
 import type { Write } from "../operations/shared";
+import { usePendingSetting } from "./usePendingSetting";
 import { percent, Quotas, remaining } from "./QuotaMonitor";
 import {
   formatQuotaDetails,
@@ -29,7 +30,7 @@ function AlertRow({ alert, report, providers, write }: { alert: QuotaAlert; repo
   return <AlertBanner
     size="sm"
     variant={alert.threshold === 100 ? "danger" : "warning"}
-    title={<span id={titleId}>{t("{0}已用 {1}，{2}", label, percent(alert.used_percent), alert.threshold === 100 ? t("额度已耗尽") : t("达到 {0}% 提醒线", alert.threshold))}</span>}
+    title={<span id={titleId}>{t("{0}剩余 {1}，{2}", label, percent(100 - alert.used_percent), alert.threshold === 100 ? t("额度已耗尽") : t("剩余不高于 {0}% 时提醒", 100 - alert.threshold))}</span>}
     action={{
       label: t("知道了"),
       disabled: write.busy,
@@ -45,6 +46,7 @@ type QuotaOptions = Pick<QuotaReport, "monitoring" | "threshold">;
 
 export function useQuotaEditor(write: Write) {
   const state = useContext(Quotas);
+  const uncertain = usePendingSetting(item => item.path === quotasPath && item.method === "PUT");
   const [override, setOverride] = useState<QuotaOptions>();
   const pending = useRef<QuotaOptions | undefined>(undefined);
   const data = state?.data;
@@ -55,7 +57,7 @@ export function useQuotaEditor(write: Write) {
   const { reload } = state;
   const monitoring = override?.monitoring ?? data?.monitoring ?? false;
   const threshold = override?.threshold ?? data?.threshold ?? 80;
-  const disabled = write.busy && write.path !== quotasPath;
+  const disabled = uncertain || write.busy && write.path !== quotasPath;
 
   async function save(next: QuotaOptions) {
     if (!data || disabled) return;
@@ -81,7 +83,7 @@ export function useQuotaEditor(write: Write) {
     reload();
   }
 
-  return { state, write, disabled, monitoring, threshold, save };
+  return { state, write, disabled, monitoring, threshold, save, uncertain };
 }
 
 export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; editor: NonNullable<ReturnType<typeof useQuotaEditor>> }) {
@@ -93,30 +95,31 @@ export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; 
           checked={monitoring}
           disabled={disabled}
           label={t("额度低时提醒")}
-          aria-description={monitoring ? t("同一周期达到提醒线、95% 和 100% 时各提醒一次。") : t("开启后自动刷新并提醒，关闭时仍可手动刷新。")}
+          aria-description={monitoring ? t("同一周期剩余额度降至提醒线、5% 和 0% 时各提醒一次。") : t("开启后自动刷新并提醒，关闭时仍可手动刷新。")}
           onCheckedChange={checked => void save({ monitoring: checked, threshold })}
         />
         {monitoring && <div className="quota-threshold">
-          <span>{t("已用达到")}</span>
+          <span>{t("剩余不高于")}</span>
           <NumberInput
             name="threshold"
-            aria-label={t("已用达到 % 时提醒")}
+            aria-label={t("剩余不高于 % 时提醒")}
             unit="%"
             size="sm"
             disabled={disabled}
             required
-            min={1}
-            max={94}
+            min={6}
+            max={99}
             step={1}
-            value={threshold}
+            value={100 - threshold}
             onValueChange={next => {
-              if (!Number.isInteger(next) || next < 1 || next > 94) return;
-              void save({ monitoring, threshold: next });
+              if (!Number.isInteger(next) || next < 6 || next > 99) return;
+              void save({ monitoring, threshold: 100 - next });
             }}
           />
           <span>{t("时提醒")}</span>
         </div>}
       </div>
+      {editor.uncertain && <p role="status">{t("正在确认是否保存。可在收件箱查看原操作。")}</p>}
       {monitoring && data.alerts?.map(alert => <AlertRow key={alert.id} alert={alert} report={data} providers={providers} write={write} />)}
     </section>}
   </Data>;
@@ -124,7 +127,21 @@ export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; 
 
 const statuses = { ok: "", unknown: "暂未取得额度", login: "请重新登录", unsupported: "暂不支持查询额度" } as const;
 
-export function AccountUsage({ provider, account, write }: { provider: DriverSpec; account?: ProviderAccount; write: Write }) {
+export function quotaRefresh(provider: DriverSpec, account: ProviderAccount | undefined, write: Write,
+  state: NonNullable<ReturnType<typeof useQuotaEditor>>["state"] | undefined) {
+  const item = state?.data?.items?.find(q => q.provider_id === provider.id && q.account_id === (account?.id ?? "")
+    && (!account || q.auth_revision === account.auth_revision));
+  if (!provider.capabilities.quota || !state?.data || item?.status === "unsupported") return [];
+  const name = provider.display_name + " " + (account?.label || t("本机配置"));
+  return [{ id: "refresh", label: t("刷新额度"), disabled: write.busy, onSelect: async () => {
+    const target = { provider_id: provider.id, account_id: account?.id ?? "" };
+    if (await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, t("已检查{0}的额度。", name))) state.reload();
+  } }];
+}
+
+export function AccountUsage({ provider, account, write, inMenu = false }: {
+  provider: DriverSpec; account?: ProviderAccount; write: Write; inMenu?: boolean;
+}) {
   const state = useContext(Quotas);
   const [now, setNow] = useState(Date.now);
   const item = state?.data?.items?.find(q => q.provider_id === provider.id && q.account_id === (account?.id ?? "")
@@ -136,20 +153,15 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     const timer = window.setInterval(() => setNow(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, [hasReset]);
-  if (!state?.data || !item) return null;
+  if (!state?.data) return null;
+  if (!item) return <small>{t("暂未取得额度")}</small>;
   const label = (provider.display_name || provider.id) + " " + (account?.label || t("本机配置"));
   const stale = Boolean(item.stale || state.error);
   const info = formatQuotaDetails(item, { includePlan: true });
   const threshold = state.data.threshold;
-  const statusText = item.status === "ok" ? "" : t(statuses[item.status]);
-  const captionText = [!account && t("本机配置"), statusText].filter(Boolean).join(" ");
-  const canRefresh = Boolean(provider.capabilities.quota) && item.status !== "unsupported";
-
-  async function refresh() {
-    const target = { provider_id: provider.id, account_id: account?.id ?? "" };
-    const result = await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, t("已检查{0}的额度。", label));
-    if (result) state?.reload();
-  }
+  const statusText = item.status === "ok" ? !reportedWindows(item).length && !info ? t("暂未取得额度") : "" : t(statuses[item.status]);
+  const captionText = [!account && t("本机配置"), statusText, stale && !item.updated_at && t("数据已过期")].filter(Boolean).join(" ");
+  const refresh = inMenu ? undefined : quotaRefresh(provider, account, write, state)[0];
 
   return <div
     className={"quota-details" + (account ? "" : " quota-host")}
@@ -157,7 +169,7 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     aria-label={t("{0}额度", label)}
     aria-description={item.updated_at ? t("更新于 {0}", formatDateTime(item.updated_at)) : undefined}
   >
-    {(captionText || (stale && item.updated_at) || canRefresh) && <div className="quota-caption">
+    {(captionText || (stale && item.updated_at) || refresh) && <div className="quota-caption">
       <small>
         {captionText}
         {stale && item.updated_at && <>
@@ -166,7 +178,7 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
           <TimeHint at={item.updated_at} short />
         </>}
       </small>
-      {canRefresh && <Button type="button" variant="link" onClick={refresh}
+      {refresh && <Button type="button" variant="link" onClick={refresh.onSelect}
         disabled={write.busy} aria-label={t("刷新{0}额度", label)}>{t("刷新额度")}</Button>}
     </div>}
     {item.ordinary_usage_allowed === false && <span className="quota-unavailable">{t("普通额度不可用")}</span>}

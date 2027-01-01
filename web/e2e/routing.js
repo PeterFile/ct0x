@@ -26,7 +26,6 @@ async page => {
   ] }));
   await page.setViewportSize({ width: 1280, height: 960 });
   await button("工作区设置").click();
-  await button("账号与额度").click();
   await page.getByText("1 位成员使用此账号").click();
   await button("设置小海的自动切换").click();
   const panel = page.getByRole("region", { name: "成员自动切换" });

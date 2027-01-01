@@ -13,7 +13,7 @@ import { exactTokens, formatDateTime, formatShortDateTime, formatTokens, statusT
 import { Progress } from "../../ui/Progress";
 import { TokenBudget, TokenDistribution } from "../../ui/TokenBudget";
 import { Data } from "../../ui/ReadState";
-import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
+import { TimeHint } from "../../ui/RecordDisplay";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
 import { CostLimits, count, tokenParts, UsageRecords, UsageSummary } from "../usage/UsageFacts";
@@ -162,7 +162,7 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
     {(error || mismatch) && <Button variant="secondary" type="button" onClick={retry} disabled={loading}>{t("重试读取用量")}</Button>}
     {verified && <>
       <Disclosure label={<>{t("用量构成与费用")}<CostLimits totals={data.totals} /></>}>
-        <UsageSummary totals={data.totals} showTotal={false}
+        <UsageSummary totals={data.totals}
           breakdown={<TokenDistribution parts={parts} total={tokens} rows />} />
       </Disclosure>
     </>}
@@ -234,14 +234,7 @@ function SessionDetail({ session, target, path, context, write }: {
         {mismatch ? history.firstControl : history.controls}
       </Disclosure>}
     </section>
-    <TechnicalFacts rows={[
-      [t("会话代次"), session.generation], [t("服务商 ID"), session.provider_id], [t("更新时间"), <TimeHint at={session.updated_at} className="session-time" empty={t("时间未检测")} fallbackAsText />],
-      [t("采样时间"), verified?.window?.observed_at && <TimeHint at={verified.window.observed_at} className="session-time" empty={t("时间未检测")} fallbackAsText />],
-      [t("成员 ID"), session.member_id], [t("会话 ID"), session.id], [t("任务 ID"), session.task_id],
-      [t("上下文版本"), session.context_revision], [t("已交付到消息序号"), session.delivered_through_sequence],
-      [t("压缩覆盖序号"), session.compacted_through_sequence], [t("压缩覆盖消息 ID"), session.compacted_through_message_id],
-      [t("延续自"), session.resumed_from_session_id], [t("归档时间"), session.archived_at && <TimeHint at={session.archived_at} className="session-time" empty={t("时间未检测")} fallbackAsText />],
-    ]} />
+    {session.archived_at && <p className="session-note">{t("归档时间")} <TimeHint at={session.archived_at} className="session-time" empty={t("时间未检测")} fallbackAsText /></p>}
   </article>;
 }
 

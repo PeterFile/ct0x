@@ -419,9 +419,9 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(screen.getByText("估算")).toBeVisible();
   expect(screen.queryByRole("button", { name: /切换会话/ })).toBeNull();
   expect(screen.getByText("本轮峰值 暂不可用")).toBeVisible();
-  fireEvent.click(screen.getByText("查看技术标识"));
-  expect(screen.getByText("本轮峰值 暂不可用")).toBeVisible();
-  expect(screen.getByText("采样时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
+  expect(screen.queryByText("查看技术标识")).toBeNull();
+  expect(screen.getByRole("region", { name: "上下文占用" }).querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
+  expect(screen.queryByText(/会话 ID|成员 ID|上下文版本|压缩覆盖序号/)).toBeNull();
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
   expect(history.getByText("触发方式未知 原生压缩")).toBeVisible();
@@ -491,6 +491,8 @@ it("展开本代用量才分页，明细、会话日志和压缩历史互不换�
   expect(request.mock.calls.some(([url]) => url === details)).toBe(false);
   fireEvent.click(trigger);
   fireEvent.click(await section.findByText("小雨 A"));
+  expect(section.queryByText(/会话 ID|运行 ID|查看技术标识/)).toBeNull();
+  expect(section.queryByText(/^(?:first|run|worker|receipt)$/)).toBeNull();
   expect(jump).not.toHaveBeenCalled();
   fireEvent.click(section.getByRole("button", { name: "定位消息" }));
   fireEvent.click(section.getByRole("button", { name: "查看答复" }));

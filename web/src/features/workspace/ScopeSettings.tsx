@@ -1,10 +1,11 @@
 import { t } from "../../i18n/workspace";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
-import { errorText, request } from "../../api/client";
+import { type ReactNode, useSyncExternalStore, useId, useLayoutEffect, useRef, useState } from "react";
+import { errorText, request, subscribeJournal, unconfirmedWrites } from "../../api/client";
 import { projectChatWarning } from "./writeDetails";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
+import { BudgetAction } from "../usage/BudgetAction";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -127,6 +128,8 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
   const [failure, setFailure] = useState("");
   const [invalid, setInvalid] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const unconfirmed = useSyncExternalStore(subscribeJournal, () =>
+    unconfirmedWrites().some(write => write.path === path && write.method === "PATCH"));
   const pending = saved?.target === target ? saved.body : undefined;
   const originalName = pending?.name ?? target.name;
   const originalDescription = pending?.description ?? target.description ?? "";
@@ -159,6 +162,7 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
 
   async function update(body: ScopeUpdate) {
     if (busy || parentArchived || (archived && body.archived !== false)) return;
+    if (unconfirmed) return setFailure(t("正在确认是否保存。可在收件箱查看原操作。"));
     setFailure("");
     setBusy(true);
     try {
@@ -204,6 +208,7 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
   function fields(onAdd?: () => void, memberRevision?: number, navigation?: ReactNode) {
     return parentArchived ? <p>{t("所属项目已归档，频道历史只读。请先在项目设置中恢复项目。")}</p> :
       archived ? <p>{t("{0}已归档，历史只读。恢复后可继续协作。", kind)}</p> : <>
+        {unconfirmed && !busy && <p role="status">{t("正在确认是否保存。可在收件箱查看原操作。")}</p>}
         <Input key="name" name="name" ref={field} value={name} required disabled={busy}
           label={<span className="ws-field-label">{t("名称")}<span className="ws-required" aria-hidden="true">*</span></span>}
           error={invalid ? t("请输入名称。") : undefined}
@@ -353,6 +358,8 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
       {failure && <AlertBanner id={issue} size="sm" variant="danger" title={failure} />}
     </> : <>
       {fields(onOpenMembers && (() => leave("members")))}
+      {settings.type === "project" && editable && <BudgetAction disabled={busy}
+        target={{ scope: "project", target_id: settings.target.id, target_name: settings.target.name }} />}
       {failure && <AlertBanner size="sm" variant="danger" title={failure} />}
       <div className="tree-danger-row">
         <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description={t("进入名称确认")} onClick={() => {

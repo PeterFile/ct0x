@@ -1,6 +1,5 @@
 async page => {
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
-  const search = name => page.getByRole("searchbox", { name, exact: true });
   const selected = async (name, lang) => {
     const active = page.getByRole("button", { name, exact: true, pressed: true });
     await active.waitFor();
@@ -18,8 +17,25 @@ async page => {
   if (page.url() !== route) throw Error("切换语言改变了当前页面");
   await page.reload();
   await selected("English", "en-US");
-  await button("Providers").click();
-  await search("Search providers").waitFor();
+  await button("Large").click();
+  await button("Models and accounts").click();
+  await button("Add service").waitFor();
+  await page.setViewportSize({ width: 312, height: 675 });
+  const switcher = page.locator(".settings-switch");
+  const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
+  const checkHeader = async () => {
+    const title = await switcher.boundingBox();
+    const action = await page.locator(".settings-actions button").first().boundingBox();
+    if (!title || !action || title.x + title.width > action.x && title.y + title.height > action.y) {
+      throw Error("放大后标题和操作重叠");
+    }
+  };
+  await checkHeader();
+  await switcher.click();
+  await button("Usage analytics", navigation).click();
+  await button("Manage spending limits").waitFor();
+  await checkHeader();
+  if (await button("Last 30 days").evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("日期选项被截断");
   await button("Back to workspace").click();
   await button("Workspace settings").click();
   await page.setViewportSize({ width: 390, height: 844 });

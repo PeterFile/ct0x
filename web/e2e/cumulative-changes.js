@@ -28,8 +28,8 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByRole("region", { name: "文件差异" }).getByText("提问前的内容", { exact: true }).waitFor();
   await page.screenshot({ path: "diff-mobile.png" });
-  await dialog.getByText("查看来源标识", { exact: true }).click();
-  await dialog.getByText("续办尝试", { exact: true }).waitFor();
+  await dialog.getByText(/这里显示本轮差异。续办时可能已修改或删除本轮内容/).waitFor();
+  if (await dialog.getByText(/查看来源标识|续办尝试|执行尝试|起始提交|差异版本/).count()) throw new Error("续办差异显示内部标识");
   if (!(await dialog.innerText()).includes("续办工作树已合入 review/continued") ||
       await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("窄屏续办去向不完整");
   await page.screenshot({ path: "dialog-mobile.png" });

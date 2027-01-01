@@ -4,7 +4,7 @@ async page => {
   const prompt = "请检查新版 CSV 的列名。";
   const chat = page.getByRole("button", { name: "返回工作区", exact: true });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const dialog = page.getByRole("dialog", { name: "追踪" });
+  const dialog = page.getByRole("dialog", { name: "工作结果" });
   const panel = page.getByRole("complementary", { name: "频道详情" });
   const menu = page.getByRole("menu", { name: /^导出开发/ });
   const more = page.getByRole("menu", { name: /^导出开发.*的更多操作$/ });
@@ -18,7 +18,7 @@ async page => {
     await more.getByRole("menuitem", { name: "成员工作记录" }).click();
     const records = await (await response).json();
     await panel.getByRole("heading", { name: /^导出开发.*工作记录$/ }).waitFor();
-    await panel.getByRole("button", { name: "按此成员查看运行日志" }).waitFor();
+    await panel.getByRole("button", { name: "查看成员用量" }).waitFor();
     await panel.getByRole("region", { name: "最近工作记录" }).waitFor();
     const selected = records.items.find(item => item.kind === "turn" && item.title === prompt && item.state === "aborted");
     if (!selected) throw new Error("成员历史缺少已停止的运行");
@@ -30,59 +30,46 @@ async page => {
   await page.keyboard.press("Escape");
   await history.waitFor();
   const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + id) && r.ok());
-  await history.getByRole("button", { name: /追踪.*已停止/ }).click();
+  const entry = history.getByRole("button", { name: /^请检查新版 CSV 的列名。 已停止$/ });
+  await entry.click();
   const run = await (await response).json();
-  await dialog.getByRole("listitem").filter({ hasText: "读取样例" }).waitFor();
-  await dialog.getByRole("listitem").filter({ hasText: "运行测试" }).waitFor();
-  await page.screenshot({ path: "mobile/member-trace.png" });
+  await dialog.getByText("已终止", { exact: true }).waitFor();
+  if (run.state !== "aborted" || await dialog.getByText(/读取样例|运行测试|查看追踪|执行回执/).count() ||
+    (await dialog.innerText()).includes(id)) throw new Error("成员工作结果与原记录不符或显示了技术内容");
+  await dialog.getByRole("button", { name: "查看交付文件" }).waitFor();
+  await page.screenshot({ path: "mobile/member-result.png" });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  if (!await entry.evaluate(button => document.activeElement === button)) throw new Error("关闭工作结果后没有回到原记录");
+  await entry.click();
   await dialog.getByRole("button", { name: "定位触发消息" }).press("Enter");
   await dialog.waitFor({ state: "detached" });
   const located = page.getByRole("region", { name: "消息时间线" }).locator('[data-located="true"]');
   await located.getByText(prompt, { exact: true }).waitFor();
   if (await located.getAttribute("data-message") !== run.trigger?.id || await input.inputValue() !== draft) {
-    throw new Error("头像追踪没有定位本轮触发消息或未保留草稿");
+    throw new Error("工作结果没有定位本轮触发消息或未保留草稿");
   }
   await page.screenshot({ path: "mobile/member-origin.png" });
   if (await openHistory() !== id) throw new Error("头像再次打开后轮次不一致");
-  await history.getByRole("button", { name: "用量 " + prompt }).click();
-  const usage = page.getByRole("heading", { name: "本轮用量", exact: true });
-  await usage.waitFor();
-  if (!await usage.evaluate(node => document.activeElement === node) || await dialog.count()) {
-    throw new Error("未直接定位到所选轮次的用量");
-  }
-  const table = page.getByRole("table", { name: "本轮用量" });
-  const first = page.getByRole("button", { name: "首次调用", exact: true });
-  if (await first.getAttribute("aria-expanded") !== "false" || await table.getByRole("columnheader").count() !== 2) {
-    throw new Error("首次调用没有默认收起");
-  }
-  await first.press("Enter");
-  const headers = await table.getByRole("columnheader").allInnerTexts();
-  if (headers.join() !== "指标,累计,首次调用") throw new Error("两种口径没有分列");
-  const figures = await table.evaluate(node => [1, 2].map(column =>
-    Object.fromEntries([...node.tBodies[0].rows].map(row => {
-      const cell = row.cells[column];
-      return [row.cells[0].textContent, cell.querySelector("[aria-description]")?.getAttribute("aria-description").replace(/ Token$/, "") ?? cell.textContent];
-    }))));
-  for (const [index, record] of [run.receipt.usage, run.receipt.first_call_usage].entries()) {
-    const item = figures[index];
-    const number = value => value.toLocaleString("zh-CN");
-    const percentage = record.input_tokens ? new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 })
-      .format(record.cache_read_tokens / record.input_tokens) : "无输入 Token";
-    if (item["输入 Token"] !== number(record.input_tokens) || item["输出 Token"] !== number(record.output_tokens) ||
-        item["缓存读取 Token"] !== number(record.cache_read_tokens) || item["缓存命中率"] !== percentage) {
-      throw new Error("成员用量与原始回执不一致");
-    }
-  }
-  const inputUsage = table.getByText("1.02K", { exact: true });
-  await inputUsage.evaluate(async node => {
-    node.scrollIntoView({ block: "center", behavior: "instant" });
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const usage = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/me/usage" && url.searchParams.get("member_id") === run.member_id && response.ok();
   });
-  await inputUsage.click();
-  await page.getByRole("tooltip").filter({ hasText: run.receipt.usage.input_tokens.toLocaleString("zh-CN") + " Token" }).waitFor();
-  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "查看成员用量" }).click();
+  const { rankings, totals } = await (await usage).json();
+  const { input: uncached, cache_read, cache_write, output } = totals;
+  if (!rankings.member.some(member => member.id === run.member_id) ||
+      uncached + cache_read + cache_write !== run.receipt.usage.input_tokens || output !== run.receipt.usage.output_tokens ||
+      cache_read !== run.receipt.usage.cache_read_tokens || cache_write !== run.receipt.accounting.cache_write_tokens) {
+    throw new Error("总用量与所选成员的回执不符");
+  }
+  const filters = new URLSearchParams(new URL(page.url()).hash.slice(4));
+  if (filters.get("page") !== "usage" || filters.get("member") !== run.member_id) throw new Error("成员筛选丢失");
+  await page.getByText("总 Token", { exact: true }).first().waitFor();
   await page.screenshot({ path: "mobile/member-usage.png" });
   await chat.click();
-  if (await input.inputValue() !== draft) throw new Error("查看成员追踪后草稿丢失");
-  return { result: "member-work-e2e passed", figures };
+  await history.waitFor();
+  await panel.getByRole("button", { name: "返回聊天" }).click();
+  if (await input.inputValue() !== draft) throw new Error("查看成员用量后草稿丢失");
+  return "member-work-e2e passed";
 }

@@ -47,7 +47,7 @@ it("请求待确认时保留错误与核对说明，下一次写入以新回执�
   const submit = screen.getByRole("button", { name: "提交" });
   await act(async () => { fireEvent.click(submit); });
   act(() => vi.advanceTimersByTime(60000));
-  expect(screen.getByRole("alert")).toHaveTextContent("保存 未取得回执。请在「写入待确认」核对原请求。");
+  expect(screen.getByRole("alert")).toHaveTextContent("保存 未取得回执。请在「收件箱」核对原请求。");
   expect(screen.getByText("/save 未确认")).toBeVisible();
   expect(refresh).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(submit); });

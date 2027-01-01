@@ -15,7 +15,7 @@ import { ScrollRail, type ScrollMark } from "../../ui/ScrollRail";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
-import { api, ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { api, ApiError, checkRemoteWrite, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directMemoryCandidate, previewDirectMemory } from "../../api/directMemory";
 import { DirectMemoryCard, type MemoryNotice } from "./DirectMemory";
 import { confirmedAnswer } from "../../api/answers";
@@ -1187,7 +1187,8 @@ export function Chat({
     if (!event.repeat) event.currentTarget.form?.requestSubmit();
   }
 
-  async function send(steer_turn_id?: string) {
+  async function send(steer_turn_id?: string, checkOnly = false) {
+    if (checkOnly && (!pending || pending.path !== messagesPath || answering)) return;
     if (readOnly || reviewingMemory || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
       (steer_turn_id && (pending || answering))) return;
     sending.current = true;
@@ -1239,7 +1240,12 @@ export function Chat({
       setMemory(undefined);
       const submission = direct && !pending && !direct.branch && !body.reply_to_message_id && !body.attachment_ids?.length ?
         { ...body, timezone: localZone } : body;
-      const result = await request<MessageResult>(messagesPath, { method: "POST", body: submission, key: pending?.key });
+      const result = checkOnly ? pending && await checkRemoteWrite(pending, new AbortController().signal) as MessageResult | undefined :
+        await request<MessageResult>(messagesPath, { method: "POST", body: submission, key: pending?.key });
+      if (!result) {
+        setFailure(t("暂时无法确认，原消息与草稿已保留。"));
+        return;
+      }
       if (clearSentDraft(messagesPath, body) && alive.current) {
         setDraft(emptyDraft);
         setCompletion(null);
@@ -1253,7 +1259,8 @@ export function Chat({
     } catch (error) {
       const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
       const action = answering ? t("答复") : original?.steer_turn_id || steer_turn_id ? t("本轮补充") : t("消息");
-      if (rejected) setFailure(t("{0}未获接受：{1}", action, errorText(error)));
+      if (checkOnly) setFailure(t("暂时无法确认，原消息与草稿已保留。"));
+      else if (rejected) setFailure(t("{0}未获接受：{1}", action, errorText(error)));
       else if (!(error instanceof ApiError && !error.status && error.message === "写入结果未知。可使用原请求重试。" &&
           pendingChatWrite(path, subareaId))) {
         setFailure(errorText(error));
@@ -1340,7 +1347,7 @@ export function Chat({
         {!checkin && feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? t("本子区暂无历史消息") : t("暂无历史消息")} />}
         {!rows.length && historyFailure}
-        <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
+        <LiveActivity history={rows} reviewing={recovery.reviewing} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, share, files, decision, hasQuestionCard, linkedTask, notice, constraint, receipt, outgoing, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
@@ -1564,7 +1571,7 @@ export function Chat({
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
                   {!direct && (message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
-                    <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
+                    <MessageRouting recovery={recovery.byMessage.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly} onDeadLetters={onDeadLetters}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {canDecision && decision && <Button type="button" variant="link" className="message-decision" onClick={() => onDecision(decision)}
@@ -1758,14 +1765,15 @@ export function Chat({
             </div>}
             {original && !writing && <section className="original-message" aria-label={t("待确认的原消息")}>
               <header role="alert"><strong>{original.steer_turn_id ? t("原补充") : t("原消息")} {t("发送结果未知")}</strong>
-                <span>{t("原请求只读，重试不含新草稿")}</span>
+                <Button type="button" variant="link" disabled={!canSend} onClick={() => void send(undefined, true)}>{t("查看发送结果")}</Button>
+                <span>{t("仅重试原消息，保留新草稿。")}</span>
               </header>
               <div className="original-content" tabIndex={0}>
-                {original.queue_turn_id && <p>{t("排队轮次")} {original.queue_turn_id}</p>}
-                {original.steer_turn_id && <p>{t("原运行")} {original.steer_turn_id}</p>}
-                {!!original.recipient_member_ids?.length && <p>{t("原收件人")} {original.recipient_member_ids.map(recipientName).join(t("、"))}</p>}
+                {original.queue_turn_id && <p>{t("排队发送")}</p>}
+                {original.steer_turn_id && <p>{t("补充本轮")}</p>}
+                {!!original.recipient_member_ids?.length && <p>{t("原收件人")} {original.recipient_member_ids.map(id => names.get(id)?.recipient ?? t("成员")).join(t("、"))}</p>}
                 {original.reply_to_message_id && <p className="original-reply">
-                  {t("原回复对象")} {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+                  {t("原回复对象")} {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : t("原消息暂不可用")}
                 </p>}
                 {!!original.references?.length && <div role="group" aria-label={t("原引用，只读")}>
                   <ReferenceList items={original.references} />
@@ -2050,7 +2058,7 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     event.preventDefault();
     if (busy || !valid || !pending && missing) return;
     if (!readJournal() || previous()?.key !== pending?.key) {
-      setFailure(t("原安排记录已变化，请先到「写入待确认」核对。"));
+      setFailure(t("原安排记录已变化，请先到「收件箱」核对。"));
       return;
     }
     const body = retryBody ?? { failure_id: failureId, recipient_member_ids: recipient ? [recipient] : undefined };
@@ -2076,7 +2084,7 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     {busy ? <p role="status">{t("正在发送安排…")}</p> : pending ? valid ? <div>
       <strong>{t("安排结果待确认")}</strong>
       <p>{original?.length ? t("原请求收件人 {0}", original.map(name).join(t("、"))) : t("原请求沿用上次安排")}</p>
-    </div> : <p role="alert">{t("无法识别原请求，请到「写入待确认」核对。")}</p> : <>
+    </div> : <p role="alert">{t("无法识别原请求，请到「收件箱」核对。")}</p> : <>
       <label>{t("重新安排给")}<Select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
         <option value="">{t("沿用上次安排")}</option>
         {missing && <option value={recipient} disabled>{name(recipient)}{t("（不可用）")}</option>}

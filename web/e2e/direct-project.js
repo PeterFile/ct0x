@@ -1,4 +1,4 @@
-async page => {
+async (page, openMemberWork) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
   await button("项目").click();
@@ -23,21 +23,19 @@ async page => {
     throw new Error("独立提交或冲突生成了空变更");
   }
   await page.screenshot({ path: "project-selective-commit.png" });
-  await button("工作区设置").click();
-  await button("Agent 运行日志").click();
-  const runs = page.getByRole("region", { name: "运行列表" });
-  await runs.getByRole("button", { name: /^已完成.*3 轮/ }).click();
-  if (await runs.getByRole("button").count() !== 1) throw Error("同一原生会话应只占一行");
-  const detail = page.getByRole("region", { name: "运行详情" });
-  await detail.getByText("工作位置", { exact: true }).waitFor();
-  await detail.getByText(/切换轮次/).click();
-  const rounds = detail.getByRole("list", { name: "会话轮次" });
-  await rounds.getByRole("button").nth(2).waitFor();
+  const { panel, records, result: detail } = await openMemberWork(page, "执行成员");
+  const turns = records.filter(row => row.kind === "turn" && row.section === "history");
+  if (new Set(turns.map(row => row.id)).size !== 3 || turns.length !== 3) throw Error("原有三次工作缺失或重复");
+  const rounds = panel.getByRole("group", { name: "历史记录" });
+  for (const row of turns) await rounds.getByText(row.title, { exact: true }).waitFor();
   await page.screenshot({ path: "session-rounds.png" });
+  const selected = turns.find(row => row.title === "把标题改成新标题，保留原有草稿");
+  if (!selected) throw Error("成员记录缺少首次修改");
+  const loaded = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + selected.id) && r.ok());
   await rounds.getByRole("button", { name: /把标题改成新标题，保留原有草稿/ }).click();
-  await detail.getByRole("list", { name: "运行时间线" }).getByText("把标题改成新标题，保留原有草稿", { exact: true }).waitFor();
-  await detail.getByText("工作位置", { exact: true }).waitFor();
-  await detail.getByText("项目原目录", { exact: true }).waitFor();
+  const run = await (await loaded).json();
+  if (run.id !== selected.id || run.trigger?.content !== selected.title || !run.has_changes) throw Error("原目录变更与所选消息不符");
+  await detail.getByText("标题已更新", { exact: true }).waitFor();
   await page.screenshot({ path: "project-run-directory.png" });
   const summary = detail.getByRole("button", { name: /1 个文件有变更.*原目录 运行期间观察到/ });
   await summary.click();

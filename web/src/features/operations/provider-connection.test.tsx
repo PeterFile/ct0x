@@ -1,3 +1,4 @@
+import { stubDialogMethods } from "../../test/dialog";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites, request, type ApiRequest } from "../../api/client";
@@ -5,6 +6,8 @@ import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { Journal } from "../workspace/Journal";
 import OperationsPanel from ".";
+
+stubDialogMethods();
 
 const configuration = "/api/v1/providers/orbit/configuration";
 
@@ -26,12 +29,14 @@ const change = (control: HTMLElement, value: string) => fireEvent.change(control
 
 async function setup(initial: ProviderStatus, send: (choice: Partial<ConnectionModel>) => Promise<unknown>) {
   const read = async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === "/api/v1/me/accounts") return [];
     if (path === "/api/v1/providers") return [initial];
     if (path === configuration && options?.method === "POST") return send(options.body as Partial<ConnectionModel>);
     if (path === "/api/v1/providers/candidates" || path === "/api/v1/providers/discovered") return [];
     throw new Error(path);
   };
   render(<OperationsPanel section="providers" revision={0} members={[]} request={read as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加服务" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Orbit/ }));
 }
 
@@ -115,7 +120,7 @@ it.each([true, false])("原键重试须收到原厂商和完整模型的回执�
   }
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article", { name: automatic ? "orbit 连接配置 使用默认模型" : "orbit 连接配置 保存模型选择" })).toBeVisible();
+  expect(screen.getByRole("article", { name: automatic ? "工作区 连接配置 使用默认模型" : "工作区 连接配置 保存模型选择" })).toBeVisible();
   expect(screen.getByText(automatic ? /重试将清除指定模型/ : "deepseek/one/two/three")).toBeVisible();
   fireEvent.click(button("重试原请求"));
   await waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith(write, model));
@@ -137,12 +142,13 @@ it("未检测的驱动可以先保存连接配置，未声明能力的驱动不�
     return [];
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={read as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加服务" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Other/ }));
   expect(screen.queryByLabelText("模型选择")).toBeNull();
   expect(screen.queryByRole("button", { name: /检测并连接/ })).toBeNull();
   fireEvent.click(button("返回服务商"));
   fireEvent.click(button("Orbit 待检测"));
-  expect(screen.queryByRole("button", { name: "保存版本" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "指定运行程序" })).toBeNull();
   expect(save()).toHaveAccessibleDescription("重检默认模型");
   fireEvent.click(save());
   expect(await screen.findByText("已请求重新检测 Orbit 默认模型。")).toBeVisible();
@@ -167,6 +173,7 @@ it("切换驱动时分别保留手填草稿和候选，迟到的回执仅清除�
     return [];
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={read as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加服务" }));
   fireEvent.click(await screen.findByRole("button", { name: /^Orbit/ }));
   change(pick(), "manual");
   change(input("厂商"), "private");

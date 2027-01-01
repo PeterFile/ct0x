@@ -23,7 +23,7 @@ import {
   reportedWindows,
 } from "./quotaFormat";
 
-export type QuotaRoute = "usage" | "accounts";
+export type QuotaRoute = "usage" | "models";
 
 export interface QuotaEntry {
   providerId: string;
@@ -276,9 +276,9 @@ export function QuotaPopover({
           <Button
             type="button"
             variant="icon"
-            aria-label={t("账号与额度设置")}
+            aria-label={t("模型与账号设置")}
             data-tip={t("设置")}
-            onClick={() => jump("accounts")}
+            onClick={() => jump("models")}
           >
             <Icon name="sliders" size={14} />
           </Button>
@@ -358,7 +358,7 @@ export function QuotaPopover({
                       disabled={canClickRefresh && isRefreshing}
                       onClick={() => {
                         if (canClickRefresh) onRefreshEntry(entry);
-                        else jump("accounts");
+                        else jump("models");
                       }}
                     >
                       <span>{actionText}</span>
@@ -492,11 +492,11 @@ export function QuotaPopover({
 
       <footer className="quota-popover-footer">
         <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("usage")}>
-          <span>{t("使用详情")}</span>
+          <span>{t("用量分析")}</span>
           <Icon name="chevronRight" size={14} />
         </Button>
-        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("accounts")}>
-          <span>{t("管理账号与额度")}</span>
+        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("models")}>
+          <span>{t("管理模型与账号")}</span>
           <Icon name="chevronRight" size={14} />
         </Button>
       </footer>

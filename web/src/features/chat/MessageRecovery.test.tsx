@@ -49,30 +49,30 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   ], submit);
   await act(async () => render(chat()));
   const [origin, next] = screen.getAllByRole("article");
-  const open = await within(origin).findByText("小林 运行结果待核对");
-  expect(within(next).queryByText("小林 运行结果待核对")).toBeNull();
-  expect(next).toHaveTextContent("等待对账");
+  const open = await within(origin).findByText("小林 暂时无法确认是否完成");
+  expect(within(next).queryByText("小林 暂时无法确认是否完成")).toBeNull();
+  expect(next).toHaveTextContent("等待确认结果");
   expect(submit).not.toHaveBeenCalled();
-  expect(open).toHaveTextContent("核对不会重发原消息");
+  expect(open).toHaveTextContent("暂时无法确认是否完成");
   fireEvent.click(open);
-  expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
-  fireEvent.click(within(origin).getByRole("button", { name: /核验进程/ }));
+  expect(screen.getByText(/不会重发原消息/)).toBeVisible();
+  fireEvent.click(within(origin).getByRole("button", { name: "检查结果" }));
   expect(await screen.findByText("导出.csv")).toBeVisible();
-  const check = screen.getByRole("checkbox", { name: /已复核原生执行变更/ });
+  const check = screen.getByRole("checkbox", { name: /我已检查并接受当前文件修改/ });
   expect(submit).toHaveBeenCalledWith({ process: identity, mode: "one_click_no_write_ops" });
-  const confirm = screen.getByRole("button", { name: "确认二级对账" });
+  const confirm = screen.getByRole("button", { name: "确认并结束" });
   fireEvent.click(confirm);
   expect(submit).toHaveBeenCalledTimes(1);
   fireEvent.click(check);
   fireEvent.click(confirm);
-  await screen.findByText("小林 已核对，对账后确认失败。未重发原消息。");
-  expect(within(origin).getAllByText(/已核对，对账后确认失败/)).toHaveLength(1);
-  fireEvent.click(within(origin).getByText("查看对账审计标识"));
-  expect(within(origin).getByText("audit")).toBeVisible();
+  await screen.findByText("小林 工作已中断，未重发原消息。");
+  expect(within(origin).getAllByText(/工作已中断/)).toHaveLength(1);
+  expect(within(origin).queryByText("audit")).toBeNull();
+  expect(origin).not.toHaveTextContent(/执行锁|PID|PGID|进程诊断|Boot ID/);
   expect(within(next).queryByText("查看对账审计标识")).toBeNull();
   expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", native_revision: "seen" });
   expect(submit).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 暂时无法确认是否完成")).toBeNull();
 });
 
 it("核对列表失败在首条匹配原文显示原因，重读不触发结算", async () => {
@@ -87,11 +87,12 @@ it("核对列表失败在首条匹配原文显示原因，重读不触发结算"
     return Response.json({ items: [source, queued] });
   }));
   render(chat());
-  const retry = await screen.findByRole("button", { name: "重试读取待核对运行" });
+  const retry = await screen.findByRole("button", { name: "重新检查" });
   expect(retry.closest("article")).toHaveTextContent(source.content);
-  expect(screen.getByRole("alert")).toHaveTextContent("进程清单不可用");
+  expect(screen.getByRole("alert")).toHaveTextContent("暂时无法读取工作结果");
+  expect(screen.queryByText(/进程清单/)).toBeNull();
   fireEvent.click(retry);
-  await screen.findByText("小林 运行结果待核对");
+  await screen.findByText("小林 暂时无法确认是否完成");
   expect(attempts).toBe(2);
   expect(writes).not.toHaveBeenCalled();
 });
@@ -100,13 +101,13 @@ it("断线时收起核对操作，重连复查后不显示其他入口已处理�
   const attempts = vi.fn((): UnknownAttempt[] => [unknown]);
   serve([source], attempts);
   const view = await act(async () => render(chat()));
-  await screen.findByText("小林 运行结果待核对");
+  await screen.findByText("小林 暂时无法确认是否完成");
   view.rerender(chat(false));
-  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 暂时无法确认是否完成")).toBeNull();
   attempts.mockReturnValue([]);
   view.rerender(chat(true));
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
-  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 暂时无法确认是否完成")).toBeNull();
 });
 
 it("普通和只读消息不读取进程记录", async () => {
@@ -118,7 +119,7 @@ it("普通和只读消息不读取进程记录", async () => {
   await act(async () => render(chat()));
   expect(screen.getByText(source.content)).toBeVisible();
   expect(attempts).not.toHaveBeenCalled();
-  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 暂时无法确认是否完成")).toBeNull();
 });
 
 it("同名成员并行待核对时，重复回执只显示一次，确认其一保留另一项", async () => {
@@ -128,13 +129,13 @@ it("同名成员并行待核对时，重复回执只显示一次，确认其一�
   const submit = vi.fn(() => Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, mode: "one_click_no_write_ops", audit_id: "audit" }));
   serve([origin], () => [unknown, unknown, second], submit);
   await act(async () => render(chat(true, 0, false, [member, other])));
-  const first = screen.getByRole("group", { name: "小林 a的运行结果待核对" });
-  const remaining = screen.getByRole("group", { name: "小林 b的运行结果待核对" });
-  fireEvent.click(within(first).getByText("小林 a 运行结果待核对"));
-  fireEvent.click(within(first).getByRole("button", { name: /核验进程/ }));
-  await screen.findByText(/小林 a 已核对/);
+  const first = screen.getByRole("group", { name: "小林 1 的工作结果" });
+  expect(screen.getByRole("group", { name: "小林 2 的工作结果" })).toBeVisible();
+  fireEvent.click(within(first).getByText("小林 1 暂时无法确认是否完成"));
+  fireEvent.click(within(first).getByRole("button", { name: "检查结果" }));
+  await screen.findByText(/小林 1 工作已中断/);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit).toHaveBeenCalledWith({ process: identity, mode: "one_click_no_write_ops" });
-  expect(within(remaining).getByText("小林 b 运行结果待核对")).toBeVisible();
+  expect(await screen.findByText("小林 2 暂时无法确认是否完成")).toBeVisible();
   expect(first).not.toBeInTheDocument();
 });

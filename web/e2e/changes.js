@@ -1,4 +1,4 @@
-async page => {
+async (page, openMemberWork) => {
   const patches = [];
   const runReads = [];
   page.on("request", request => {
@@ -16,21 +16,21 @@ async page => {
   const toggle = changed.getByRole("button", { name: "变更文件 5 +3 −2", exact: true });
   await toggle.click();
   await changed.getByRole("button", { name: /note\.txt.*\+2.*−1/ }).waitFor();
-  await changed.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  await changed.evaluate(node => Promise.allSettled(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
   const summary = timeline.getByRole("button", { name: /5 个文件有变更/ });
   await summary.waitFor();
   const overview = await summary.innerText();
   if (patches.length || await summary.count() !== 1 || !overview.includes("+3") ||
       !overview.includes("−2")) throw new Error("回复变更摘要或按需读取不符");
-  const answer = timeline.getByRole("article").filter({ hasText: "5 个文件有变更" });
-  if (!(await answer.innerText()).includes("结束")) throw new Error("变更未关联到本次回复");
+  const answer = timeline.getByRole("article").filter({ has: page.getByText("结束", { exact: true }) });
+  if (await answer.getByRole("button", { name: /5 个文件有变更/ }).count() !== 1) throw new Error("变更未关联到本次回复");
   const traceButton = answer.getByRole("button", { name: /查看追踪.*1 个步骤/ });
   await traceButton.waitFor();
   if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const traceVisible = () => traceButton.evaluate(async node => {
+  const traceVisible = () => answer.locator(".reply-trace").evaluate(async node => {
     const row = node.closest(".message-actions");
-    await Promise.all(row.getAnimations().map(animation => animation.finished));
+    await Promise.allSettled(row.getAnimations().map(animation => animation.finished));
     const visible = node.checkVisibility({ opacityProperty: true });
     const actions = getComputedStyle(node.closest(".message-actions"));
     if (visible !== (actions.pointerEvents !== "none") || actions.opacity !== (visible ? "1" : "0")) {
@@ -79,6 +79,7 @@ async page => {
   if (!await traceButton.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点没有返回原消息");
   await checkDraft();
   await page.screenshot({ path: "changes-reply.png" });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   await summary.press("Enter");
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   const files = dialog.getByRole("navigation", { name: "变更文件" });
@@ -114,11 +115,11 @@ async page => {
     return el.textContent === "old.txt → 新名字.txt" && original.width > 0 && renamed.width > 0 && original.right < renamed.left;
   });
   if (!ordered) throw Error("重命名未在文件差异区保留旧路径和新路径");
-  const origins = dialog.getByText("查看来源标识", { exact: true });
-  await origins.press("Enter");
-  await dialog.getByText("执行时间", { exact: true }).waitFor();
-  await origins.press("Enter");
-  if (!await files.getByRole("button", { name: /新名字.txt/, pressed: true }).count()) throw Error("展开来源后选中文件变化");
+  const when = dialog.locator("header time");
+  if (!Number.isFinite(Date.parse(await when.getAttribute("datetime"))) ||
+      !await files.getByRole("button", { name: /新名字.txt/, pressed: true }).count()) {
+    throw Error("核对变更时缺少执行时间或选中文件错误");
+  }
   await files.getByRole("button", { name: /drop.txt.*删除/ }).click();
   await diff.getByText("removed", { exact: true }).waitFor();
   await files.getByRole("button", { name: /bin.dat/ }).click();
@@ -155,15 +156,25 @@ async page => {
     await touch.close();
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("工作区设置").click();
-  await button("Agent 运行日志").click();
-  const runs = page.getByRole("region", { name: "运行列表" });
-  await runs.getByRole("button", { name: /^已完成/ }).first().click();
-  const detail = page.getByRole("region", { name: "运行详情" });
-  const logs = detail.getByRole("button", { name: /5 个文件有变更/ });
-  if (await logs.innerText() !== overview || runReads.length !== 1) throw Error("运行日志没有读取本轮变更");
+  const { panel, records, result: detail } = await openMemberWork(page, "编码");
+  const turn = records.find(row => row.kind === "turn" && row.title === "请修改文件并发布结果" && row.state === "succeeded");
+  if (!turn) throw Error("未找到完成原任务的成员工作记录");
+  await panel.getByRole("button", { name: /^请修改文件并发布结果 已完成$/ }).click();
+  const filesSummary = detail.getByRole("button", { name: /5 个文件有变更/ });
+  if (await filesSummary.innerText() !== overview || runReads.length !== 1 || runReads[0] !== turn.id) throw Error("工作结果没有读取原任务变更");
   await page.screenshot({ path: "changes-run.png" });
-  await detail.getByRole("button", { name: "查看追踪" }).click();
+  await filesSummary.click();
+  await files.getByRole("button", { name: /note.txt/ }).click();
+  await diff.getByText("second", { exact: true }).waitFor();
+  if (await diff.innerText() !== text) throw Error("工作结果的文件差异与原消息不符");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  if (!await filesSummary.evaluate(el => el === document.activeElement)) throw Error("退出差异后没有回到工作结果");
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "关闭详情" }).click();
+  await checkDraft();
+  await traceButton.press("Enter");
   await traceChanges.click();
   await files.getByRole("button", { name: /note.txt/ }).click();
   await diff.getByText("second", { exact: true }).waitFor();

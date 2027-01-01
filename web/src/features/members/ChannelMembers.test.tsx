@@ -65,7 +65,7 @@ it("空频道也能展开名单，添加菜单和编辑弹窗保留外层名单�
 
 it("从频道设置打开的只读名单可用 Esc 退出，不能添加、编辑或移出成员", () => {
   render(<MemberWork value={{ revision: 0, readOnly: true, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(),
-    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() }}>
+    onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() }}>
     <Toolbar members={[member]} initialOpen />
   </MemberWork>);
   const trigger = screen.getByRole("button", { name: "频道成员，共 1 人" });
@@ -105,7 +105,7 @@ it("名单移出入口先确认，取消时回到同一成员，归档后没有�
     expect(remove).toHaveFocus();
     expect(request).not.toHaveBeenCalled();
     rerender(<MemberWork value={{ revision: 0, readOnly: true, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(),
-      onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() }}>
+      onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn() }}>
       <Toolbar members={[member]} initialOpen />
     </MemberWork>);
     expect(screen.queryByRole("button", { name: "将林青移出频道" })).toBeNull();
