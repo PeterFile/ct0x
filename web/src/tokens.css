@@ -301,6 +301,4 @@
   --member-tint-focus: color-mix(in srgb, var(--member-tint) 30%, transparent);
   --member-tint-outgoing-hover: color-mix(in srgb, var(--member-tint) 24%, rgb(255 255 255 / 14%));
   --member-tint-outgoing-active: color-mix(in srgb, var(--member-tint) 32%, rgb(255 255 255 / 20%));
-  --member-tint-card-top: color-mix(in srgb, var(--member-tint) 22%, var(--color-composer));
-  --member-tint-card-border: color-mix(in srgb, var(--member-tint) 26%, var(--color-rule-strong));
 }

@@ -3,28 +3,25 @@ async page => {
   const button = (host, name) => host.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   const notice = page.locator(".member-notice").filter({ hasText: "已加入频道" });
-  const admin = button(notice, "查看成员 频道管理员");
+  const admin = button(notice, "提及 频道管理员");
+  const channelInput = page.getByRole("textbox", { name: "消息", exact: true });
   await admin.locator("svg").waitFor();
   await admin.click();
-  const menu = page.getByRole("menu", { name: /^频道管理员/ });
-  await menu.waitFor();
+  if (await channelInput.inputValue() !== "@频道管理员" || !await channelInput.evaluate(el => document.activeElement === el)) {
+    throw Error("点击频道成员未在当前输入框插入提及");
+  }
   await page.screenshot({ path: "joined.png", animations: "disabled" });
-  await page.keyboard.press("Escape");
-  if (!await admin.evaluate(node => document.activeElement === node)) throw Error("关闭资料卡后未返回通知入口");
   const directed = page.locator(".message[data-outgoing=true] .chat-markdown").filter({ hasText: "请双人校对分别核对" });
   for (const role of ["文字", "表格"]) {
-    const reviewer = button(directed, "查看成员 双人校对 " + role);
+    const reviewer = button(directed, "提及 双人校对 " + role);
+    await channelInput.fill("请 ");
     await reviewer.click();
-    const popup = page.getByRole("menu", { name: "双人校对 " + role, exact: true });
-    await popup.waitFor();
-    await page.screenshot({ path: "member-" + role + ".png", animations: "disabled" });
-    await page.keyboard.press("Escape");
-    await popup.waitFor({ state: "hidden" });
-    if (!await reviewer.evaluate(node => document.activeElement === node)) {
-      const focus = await page.evaluate(() => [document.activeElement?.tagName, document.activeElement?.getAttribute("aria-label")]);
-      throw Error("资料卡关闭后没有回到原收件人 " + role + "，当前焦点 " + focus.join(" "));
+    if (await channelInput.inputValue() !== "请 @双人校对" || !await channelInput.evaluate(el => document.activeElement === el)) {
+      throw Error("同名成员未按入口插入提及 " + role);
     }
+    await page.screenshot({ path: "member-" + role + ".png", animations: "disabled" });
   }
+  await channelInput.fill("");
   if (await directed.locator("p button").count()) throw Error("同名正文不应猜测收件人");
   await button(page, "添加附件或引用文件、任务").click();
   await page.getByRole("menuitem", { name: "频道产物", exact: true }).click();
@@ -49,14 +46,14 @@ async page => {
   await button(page, "通用设置").click();
   await button(page, "English").click();
   await button(page, "Back to workspace").click();
-  await button(user, "View Bot 记忆管理员").waitFor();
+  await button(user, "Chat with 记忆管理员").waitFor();
   if (await user.textContent() !== original) throw Error("切换语言改变了聊天内容");
   await page.screenshot({ path: "direct-en.png", animations: "disabled" });
   await button(page, "Workspace settings").click();
   await button(page, "General").click();
   await button(page, "简体中文").click();
   await button(page, "返回工作区").click();
-  await button(user, "查看 Bot 记忆管理员").waitFor();
+  await button(user, "与记忆管理员私聊").waitFor();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await answer.scrollIntoViewIfNeeded();
@@ -73,7 +70,7 @@ async page => {
   }
   for (const [message, names] of [[user, ["小云", "记忆管理员"]], [answer, ["记忆管理员", "小圆"]]]) {
     for (const name of names) {
-      const link = button(message, "查看 Bot " + name);
+      const link = button(message, "与" + name + "私聊");
       if (await link.count() !== 1 || !await link.locator("svg").isVisible()) throw Error("缺少 Bot 头像或入口 " + name);
     }
   }
@@ -86,7 +83,7 @@ async page => {
   await actions.getByText(sentAt, { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await actions.waitFor({ state: "hidden" });
-  const open = button(answer, "查看 Bot 记忆管理员");
+  const open = button(answer, "与记忆管理员私聊");
   await page.setViewportSize({ width: 1440, height: 900 });
   await open.scrollIntoViewIfNeeded();
   const restingBox = await open.boundingBox();
@@ -153,16 +150,16 @@ async page => {
     const avatar = el.querySelector("svg.avatar-art");
     return {
       text: el.textContent ?? "",
-      bgImage: style.backgroundImage,
-      tint: el.getAttribute("data-member-tint"),
+      border: style.borderTopWidth,
+      buttons: el.querySelectorAll("button").length,
       avatarWidth: avatar ? avatar.getBoundingClientRect().width : 0,
     };
   });
-  if (!cardMeta.text.includes("管理记忆") || !cardMeta.text.includes("test") || !cardMeta.text.includes("私聊")) {
-    throw Error("Bot Hover Card 内容或私聊按钮不完整: " + cardMeta.text);
+  if (!cardMeta.text.includes("管理记忆") || !cardMeta.text.includes("test") || cardMeta.buttons !== 0) {
+    throw Error("成员预览信息缺失或出现操作按钮: " + cardMeta.text);
   }
-  if (!cardMeta.bgImage.includes("linear-gradient") || cardMeta.tint !== "blue" || cardMeta.avatarWidth < 40) {
-    throw Error("Hover Card 顶部身份色渐变或放大头像未生效: " + JSON.stringify(cardMeta));
+  if (cardMeta.border !== "0px" || cardMeta.avatarWidth < 40) {
+    throw Error("成员预览仍有边框或头像过小: " + JSON.stringify(cardMeta));
   }
   await page.screenshot({ path: "bot-hover-card.png", animations: "disabled" });
   const cardBox = await hoverCard.boundingBox();
@@ -184,12 +181,12 @@ async page => {
   await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
   await page.waitForTimeout(280);
   if (!await hoverCard.isVisible()) throw Error("缓冲期内移回浮层未取消关闭");
-  await hoverCard.getByRole("button", { name: "与记忆管理员私聊", exact: true }).click();
+  await open.click();
   await hoverCard.waitFor({ state: "hidden" });
   await page.locator(".direct-heading").filter({ hasText: "记忆管理员" }).waitFor();
   await button(page.locator("#project-list"), "小云").click();
   await open.waitFor();
-  const outgoingBot = button(user, "查看 Bot 记忆管理员");
+  const outgoingBot = button(user, "与记忆管理员私聊");
   const outgoingBox = await outgoingBot.boundingBox();
   if (!outgoingBox) throw Error("无法定位发出气泡内的 Bot");
   await page.mouse.move(outgoingBox.x + outgoingBox.width / 2, outgoingBox.y + outgoingBox.height / 2);
@@ -208,14 +205,14 @@ async page => {
   await open.press("Enter");
   const profile = page.getByRole("region", { name: "Bot 工作区" });
   const field = name => profile.getByRole("textbox", { name, exact: true }).inputValue();
-  if (await field("名称") !== "记忆管理员" || await field("角色") !== "管理记忆") throw Error("打开了其他 Bot 的资料");
+  await page.locator(".direct-heading").filter({ hasText: "记忆管理员" }).waitFor();
   await page.goBack();
   const composer = page.getByRole("textbox", { name: "消息", exact: true });
   await composer.fill("核对流式入口");
   await composer.press("Enter");
   const active = page.getByRole("region", { name: "当前运行", exact: true });
   await active.getByRole("status").filter({ hasText: "正在回复" }).waitFor();
-  const target = button(active.locator(".chat-markdown"), "查看 Bot 小圆");
+  const target = button(active.locator(".chat-markdown"), "与小圆私聊");
   const actor = button(active.locator(".direct-step"), "查看 Bot 小云");
   await target.locator("svg.avatar-art").waitFor();
   await actor.locator('svg.avatar-art[data-mood="responding"]').waitFor();
@@ -235,6 +232,6 @@ async page => {
   if (await field("名称") !== "小云") throw Error("执行头像打开了其他 Bot");
   await page.goBack();
   await target.click();
-  if (await field("名称") !== "小圆") throw Error("流式引用打开了其他 Bot");
+  await page.locator(".direct-heading").filter({ hasText: "小圆" }).waitFor();
   return "bot-links-e2e passed";
 }

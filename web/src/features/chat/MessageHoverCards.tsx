@@ -1,15 +1,14 @@
 import { t } from "../../i18n/chat";
-import { isValidElement, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { isValidElement, useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { spring } from "motion/react";
-import { errorText } from "../../api/client";
 import type { BotConversation, Member, MessageReference, Task } from "../../api/types";
-import { Avatar, MemberName, Portrait, resolveAppearance, storedAppearance, useIdentity } from "../../Avatar";
+import { Avatar, MemberName, Portrait, resolveAppearance, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
-import { HoverCard, type HoverCardApi } from "../../ui/HoverCard";
+import { HoverCard } from "../../ui/HoverCard";
 import { useReduce } from "../../ui/useReduce";
 import { statusTone } from "../../ui/format";
 import { useMemberActivity } from "../members/MemberActivity";
@@ -115,69 +114,14 @@ export function analyzeExternalLink(href: string, visibleText: string): External
 const MEMBER_HOVER_OPEN_DELAY = 350;
 const MEMBER_HOVER_CLOSE_DELAY = 220;
 
-export type BotMessageHandler = (bot: BotConversation) => Promise<void> | void;
-
-function BotMessageAction({
-  bot,
-  displayName,
-  onMessage,
-  onClose,
-}: {
-  bot: BotConversation;
-  displayName: string;
-  onMessage: BotMessageHandler;
-  onClose: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function handleClick() {
-    if (busy || bot.primary_unavailable) return;
-    setBusy(true);
-    setError("");
-    try {
-      await onMessage(bot);
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="msg-hover-actions">
-      <Button
-        type="button"
-        variant="secondary"
-        size="xs"
-        className="msg-hover-message-btn"
-        disabled={busy || bot.primary_unavailable}
-        loading={busy}
-        aria-label={t("与{0}私聊", displayName)}
-        title={bot.primary_unavailable ? t("主会话暂不可用") : undefined}
-        onClick={() => void handleClick()}
-      >
-        <Icon name="thread" size={14} />
-        {t("私聊")}
-      </Button>
-      {error && <p className="msg-hover-error" role="alert">{error}</p>}
-    </div>
-  );
-}
-
 function MemberPreviewBody({
   member,
   bot,
   displayName,
-  onMessage,
-  onClose,
 }: {
   member: Member;
   bot?: BotConversation;
   displayName: string;
-  onMessage?: BotMessageHandler;
-  onClose: () => void;
 }) {
   const { actions, fallback } = useMemberActivity();
   const active = member.status === "active";
@@ -214,9 +158,6 @@ function MemberPreviewBody({
           ))}
         </div>
       )}
-      {bot && onMessage && (
-        <BotMessageAction bot={bot} displayName={displayName} onMessage={onMessage} onClose={onClose} />
-      )}
     </div>
   );
 }
@@ -225,7 +166,6 @@ export function MemberHoverCard({
   member,
   bot,
   displayName,
-  onMessage,
   trigger,
   disabled,
   openDelay = MEMBER_HOVER_OPEN_DELAY,
@@ -234,15 +174,11 @@ export function MemberHoverCard({
   member: Member;
   bot?: BotConversation;
   displayName: string;
-  onMessage?: BotMessageHandler;
   trigger: ReactElement<React.HTMLAttributes<HTMLElement>>;
   disabled?: boolean;
   openDelay?: number;
   closeDelay?: number;
 }) {
-  const identity = useIdentity(member.id);
-  const tint = bot ? resolveAppearance(storedAppearance(bot.id, bot.avatar)).tint.id : identity.tint.id;
-
   return (
     <HoverCard
       portal
@@ -254,19 +190,10 @@ export function MemberHoverCard({
       closeDelay={closeDelay}
       disabled={disabled}
       aria-label={t("成员预览 {0}", displayName)}
-      data-member-tint={tint}
-      className="msg-hover-surface msg-hover-tinted"
+      className="msg-hover-surface msg-hover-member"
       trigger={trigger}
     >
-      {(api: HoverCardApi) => (
-        <MemberPreviewBody
-          member={member}
-          bot={bot}
-          displayName={displayName}
-          onMessage={onMessage}
-          onClose={api.close}
-        />
-      )}
+      <MemberPreviewBody member={member} bot={bot} displayName={displayName} />
     </HoverCard>
   );
 }
@@ -274,13 +201,9 @@ export function MemberHoverCard({
 function BotPreviewBody({
   bot,
   displayName,
-  onMessage,
-  onClose,
 }: {
   bot: BotConversation;
   displayName: string;
-  onMessage?: BotMessageHandler;
-  onClose: () => void;
 }) {
   const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
   const role = bot.role || bot.public_role;
@@ -307,9 +230,6 @@ function BotPreviewBody({
           ))}
         </div>
       )}
-      {onMessage && (
-        <BotMessageAction bot={bot} displayName={displayName} onMessage={onMessage} onClose={onClose} />
-      )}
     </div>
   );
 }
@@ -317,7 +237,6 @@ function BotPreviewBody({
 export function BotHoverCard({
   bot,
   displayName,
-  onMessage,
   trigger,
   disabled,
   openDelay = MEMBER_HOVER_OPEN_DELAY,
@@ -325,14 +244,11 @@ export function BotHoverCard({
 }: {
   bot: BotConversation;
   displayName: string;
-  onMessage?: BotMessageHandler;
   trigger: ReactElement<React.HTMLAttributes<HTMLElement>>;
   disabled?: boolean;
   openDelay?: number;
   closeDelay?: number;
 }) {
-  const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
-
   return (
     <HoverCard
       portal
@@ -344,13 +260,10 @@ export function BotHoverCard({
       closeDelay={closeDelay}
       disabled={disabled}
       aria-label={t("成员预览 {0}", displayName)}
-      data-member-tint={appearance.tint.id}
-      className="msg-hover-surface msg-hover-tinted"
+      className="msg-hover-surface msg-hover-member"
       trigger={trigger}
     >
-      {(api: HoverCardApi) => (
-        <BotPreviewBody bot={bot} displayName={displayName} onMessage={onMessage} onClose={api.close} />
-      )}
+      <BotPreviewBody bot={bot} displayName={displayName} />
     </HoverCard>
   );
 }

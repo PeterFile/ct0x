@@ -14,11 +14,11 @@ import { ScrollRail, type ScrollMark } from "../../ui/ScrollRail";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
-import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { api, ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directMemoryCandidate, previewDirectMemory } from "../../api/directMemory";
 import { DirectMemoryCard, type MemoryNotice } from "./DirectMemory";
 import { confirmedAnswer } from "../../api/answers";
-import type { BranchSource, DirectChat } from "../../api/types";
+import type { BotConversation, BranchSource, DirectChat } from "../../api/types";
 import { NewDirectChat, type DirectList } from "../workspace/DirectChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -32,7 +32,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
-import { BotLink, BotText } from "./BotLink";
+import { BotLink, BotLinks, BotText } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -239,6 +239,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 type Props = {
   channelName?: string;
   botGroup?: boolean;
+  botLinks?: { bots?: BotConversation[]; onOpen: (id: string) => void };
   branchList?: DirectList;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
@@ -295,7 +296,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, botGroup, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
+  channelName, botGroup, botLinks, direct, branchList, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision, resetRevision,
   experienceShares, onOpenExperience, directCheck, browserSharing, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
@@ -311,6 +312,8 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
+  const openingBot = useRef(false);
+  const [botError, setBotError] = useState("");
   const openArtifacts = useOpenArtifacts();
   const fileMenuTrigger = useRef<HTMLButtonElement>(null);
   const fileMenuScope = `${path}\0${subareaId ?? ""}`;
@@ -879,6 +882,36 @@ export function Chat({
     textarea.current?.focus();
   }
 
+  function mentionFromMessage(member: Member) {
+    const input = textarea.current;
+    if (!input || readOnly || pending || sending.current || composing.current !== null) return;
+    if (!eligible.some(item => item.id === member.id)) return;
+    if (inlineMemberIds.has(member.id)) {
+      input.focus();
+      return;
+    }
+    const caret = input.selectionStart;
+    const start = tokens.find(token => token.start < caret && token.end > caret)?.end ?? caret;
+    chooseMember(member, atPicker?.trigger ?? { kind: "at", start, end: start, query: "" }, atPicker?.reopenTokenId);
+  }
+
+  async function messageBot(bot: BotConversation) {
+    if (!branchList || openingBot.current || bot.primary_unavailable || readOnly) return;
+    setBotError("");
+    if (bot.primary_chat_id) return branchList.open(bot.primary_chat_id);
+    openingBot.current = true;
+    try {
+      const chat = await request<DirectChat>(api + "/bots/" + encodeURIComponent(bot.id) + "/primary-chat", { method: "POST", body: {} });
+      if (!alive.current) return;
+      branchList.refresh();
+      branchList.open(chat.id);
+    } catch (err) {
+      if (alive.current) setBotError(t("打开私聊失败：{0}", errorText(err)));
+    } finally {
+      openingBot.current = false;
+    }
+  }
+
   function chooseTask(task: Task, trigger: ComposerTrigger, prefix: "@" | "#", reopenTokenId?: string) {
     if (composing.current !== null) return;
     const unbound = unbindReplacedToken(draft, reopenTokenId, "task", task.id);
@@ -1292,7 +1325,7 @@ export function Chat({
     </div>
     <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
-  return <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
+  const discussion = <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
     data-time-dividers={timeDividers || undefined} style={direct ? {
       "--direct-tint": identity.tint.color,
       "--direct-intensity": ["yellow", "cyan", "green"].includes(identity.tint.id) ? "58%" : "75%",
@@ -1302,6 +1335,8 @@ export function Chat({
       {copyStatus !== undefined && copyFeedback?.id === undefined &&
         <span className="selection-feedback" role="status">{copyStatus ? t("消息已复制") : t("复制失败，重试")}</span>}
     </>}
+    {botError && <AlertBanner size="sm" variant="danger" className="history-state" title={botError}
+      dismissible onOpenChange={() => setBotError("")} />}
     {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
       title={<>{t("私聊问题读取失败，暂时无法核对答复。")}{questionError}</>} action={{ label: t("重新读取问题"), onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
@@ -1875,6 +1910,10 @@ export function Chat({
     {collectMessage && !readOnly && createPortal(<ExperienceSelection key={collectKey} message={collectMessage} items={feed.items} label={label}
       returnFocus={() => focusMessageAction(collectMessage.id)} close={() => setCollectMessage(undefined)} />, document.body)}
   </div>;
+  return botLinks ? <BotLinks {...botLinks} members={direct ? undefined : members}
+    outgoingTint={direct ? identity.tint.id : "blue"}
+    onMention={!direct && !readOnly ? mentionFromMessage : undefined}
+    onMessage={direct && !readOnly && branchList ? messageBot : undefined}>{discussion}</BotLinks> : discussion;
 }
 
 function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {

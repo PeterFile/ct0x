@@ -5,7 +5,7 @@ import { t } from "../../i18n/chat";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { botNameMatcher, botTextParts, recipientNames } from "./mentions";
 import type { ChatAuthor } from "./authorNames";
-import { BotHoverCard, MemberHoverCard, type BotMessageHandler } from "./MessageHoverCards";
+import { BotHoverCard, MemberHoverCard } from "./MessageHoverCards";
 import "./bot-link.css";
 
 const closeBubbleTints: Record<string, readonly string[]> = {
@@ -51,10 +51,14 @@ function directory(bots: BotConversation[], members: Member[]) {
   return { byID, byMember, byName, memberByBot, recipients: recipientNames(members), names: JSON.stringify([...byName.keys()]) };
 }
 
-type DirectoryValue = ReturnType<typeof directory> & {
-  teamHostID?: string;
+type BotActions = {
   onOpen: (id: string) => void;
-  onMessage?: BotMessageHandler;
+  onMessage?: (bot: BotConversation) => void;
+  onMention?: (member: Member) => void;
+};
+
+type DirectoryValue = ReturnType<typeof directory> & BotActions & {
+  teamHostID?: string;
   outgoingTint: string;
 };
 
@@ -65,25 +69,22 @@ export function useBotDirectory() {
   return useContext(Directory);
 }
 
-export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", onOpen, onMessage, children }: {
+export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", children, ...actions }: BotActions & {
   teamHostID?: string;
-  bots?: BotConversation[]; members?: Member[]; outgoingTint?: string; onOpen: (id: string) => void;
-  onMessage?: BotMessageHandler; children: ReactNode;
+  bots?: BotConversation[]; members?: Member[]; outgoingTint?: string; children: ReactNode;
 }) {
-  const open = useRef(onOpen);
-  const message = useRef(onMessage);
-  useLayoutEffect(() => {
-    open.current = onOpen;
-    message.current = onMessage;
-  }, [onOpen, onMessage]);
-  const hasMessage = Boolean(onMessage);
+  const latest = useRef(actions);
+  useLayoutEffect(() => { latest.current = actions; });
+  const canMessage = !teamHostID && !!actions.onMessage;
+  const canMention = !teamHostID && !!actions.onMention;
   const index = useMemo<DirectoryValue>(() => ({
     ...directory(bots ?? [], members ?? []),
     teamHostID,
     outgoingTint,
-    onOpen: (id: string) => open.current(id),
-    onMessage: hasMessage ? (bot: BotConversation) => message.current?.(bot) : undefined,
-  }), [bots, members, teamHostID, outgoingTint, hasMessage]);
+    onOpen: id => latest.current.onOpen(id),
+    onMessage: canMessage ? bot => latest.current.onMessage?.(bot) : undefined,
+    onMention: canMention ? member => latest.current.onMention?.(member) : undefined,
+  }), [bots, members, teamHostID, outgoingTint, canMessage, canMention]);
   const matchName = useMemo(() => botNameMatcher(index.byName.keys()), [index.names]);
   return <Directory value={index}><BotMatcher value={matchName}>{children}</BotMatcher></Directory>;
 }
@@ -97,6 +98,15 @@ function ChannelLink({ member, plain, hoverCard, children, author }: LinkProps &
   const [menuOpen, setMenuOpen] = useState(false);
   const label = author?.name ?? (member.name || t("成员")) + (suffix ? " " + suffix : "");
   const fallback = isCloseBubbleTint(identity.tint.id, index?.outgoingTint) ? "true" : undefined;
+  const displayName = index?.recipients.get(member.id)?.recipient ?? label;
+  if (!plain && index?.onMention && member.status === "active" && !member.task_id) {
+    const trigger = <button type="button" className="chat-bot-link chat-bot-name"
+      data-member-tint={identity.tint.id} data-outgoing-fallback={fallback}
+      aria-label={t("提及 {0}", displayName)} onClick={() => index.onMention?.(member)}>
+      <Avatar id={member.id} size={24} /><MemberName id={member.id} tinted>{children}</MemberName>
+    </button>;
+    return hoverCard ? <MemberHoverCard member={member} displayName={displayName} trigger={trigger} /> : trigger;
+  }
   const trigger = <MemberProfileTrigger member={member} author={author} label={t("查看成员 {0}", label)}
     onMenuOpenChange={hoverCard && !plain ? setMenuOpen : undefined}>
     {plain ? children : <span className="chat-bot-name" data-member-tint={identity.tint.id} data-outgoing-fallback={fallback}>
@@ -104,7 +114,6 @@ function ChannelLink({ member, plain, hoverCard, children, author }: LinkProps &
     </span>}
   </MemberProfileTrigger>;
   if (!hoverCard || plain) return trigger;
-  const displayName = index?.recipients.get(member.id)?.recipient ?? label;
   return <MemberHoverCard member={member} displayName={displayName} disabled={menuOpen}
     trigger={<span className="chat-bot-hover-trigger">{trigger}</span>} />;
 }
@@ -130,22 +139,35 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
     visible && visible !== bot.name && visible !== identity ? t("{0}（{1}）", visible, identity) : identity;
   const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
   const fallback = isCloseBubbleTint(appearance.tint.id, index.outgoingTint) ? "true" : undefined;
+  const resolvedMember = "channel_id" in entry ? entry : index.memberByBot.get(bot.id);
+  const inline = !plain && !("botId" in target);
+  const mention = inline && index.onMention;
+  const message = inline && index.onMessage;
+  const unavailable = mention && (resolvedMember?.status !== "active" || resolvedMember.task_id)
+    ? t("当前频道没有可明确提及的对应成员")
+    : message && bot.primary_unavailable ? t("主会话暂不可用") : undefined;
   const button = <button type="button" className={plain ? "chat-bot-link" : "chat-bot-link chat-bot-name"}
     data-member-tint={plain ? undefined : appearance.tint.id}
     data-outgoing-fallback={plain ? undefined : fallback}
-    aria-label={t("查看 Bot {0}", label)} aria-description={author?.description} onClick={() => index.onOpen(bot.id)}>
+    aria-label={mention ? t("提及 {0}", label) : message ? t("与{0}私聊", label) : t("查看 Bot {0}", label)}
+    aria-description={unavailable ?? author?.description} aria-disabled={unavailable ? true : undefined}
+    onClick={() => {
+      if (unavailable) return;
+      if (mention && resolvedMember) mention(resolvedMember);
+      else if (message) message(bot);
+      else index.onOpen(bot.id);
+    }}>
     {plain ? children : <>
       <Portrait appearance={appearance} size={24} seed={bot.id} />
       <strong data-member-tint={appearance.tint.id}>{children}</strong>
     </>}
   </button>;
   if (!hoverCard || plain || index.teamHostID) return button;
-  const resolvedMember = "channel_id" in entry ? entry : index.memberByBot.get(bot.id);
   if (resolvedMember) {
     const displayName = index.recipients.get(resolvedMember.id)?.recipient ?? resolvedMember.name ?? bot.name;
-    return <MemberHoverCard member={resolvedMember} bot={bot} displayName={displayName} onMessage={index.onMessage} trigger={button} />;
+    return <MemberHoverCard member={resolvedMember} bot={bot} displayName={displayName} trigger={button} />;
   }
-  return <BotHoverCard bot={bot} displayName={bot.name} onMessage={index.onMessage} trigger={button} />;
+  return <BotHoverCard bot={bot} displayName={bot.name} trigger={button} />;
 }
 
 export function BotText({ text, hoverCard }: { text: string; hoverCard?: boolean }) {

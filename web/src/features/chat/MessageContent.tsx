@@ -184,7 +184,7 @@ const inlineComponents: Components = {
     const trigger = <mark {...props} data-member-tint={tint} data-outgoing-fallback={fallback}><BotLink member={member}>{children}</BotLink></mark>;
     if (!showPreviews) return trigger;
     const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
-    return <MemberHoverCard member={member} bot={bot} displayName={displayName} onMessage={bot ? botDirectory?.onMessage : undefined} trigger={trigger} />;
+    return <MemberHoverCard member={member} bot={bot} displayName={displayName} trigger={trigger} />;
   },
   span: function MessageSpan({ node: _node, children, ...props }) {
     const { linkBots, members, names, showPreviews, tasks, taskReferences } = useContext(InlineData);

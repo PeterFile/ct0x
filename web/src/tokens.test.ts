@@ -131,9 +131,6 @@ describe("design tokens and base cascade", () => {
       if (file.name === "features/chat/chat.css") {
         fills = fills.replace(/mask-image:\s*linear-gradient\(var\(--color-panel\)(?: \d+%)?, transparent(?: \d+%)?\);/g, "");
       }
-      if (file.name === "features/chat/message-hover-cards.css") {
-        fills = fills.replace(/background:\s*linear-gradient\(180deg,\s*var\(--member-tint-card-top\) 0%,\s*var\(--color-composer\) 72%\);/g, "");
-      }
       expect(fills, file.name).not.toMatch(/(?:linear|radial|conic)-gradient\(/i);
       expect(file.source, file.name).not.toMatch(/\btext-transform\s*:\s*uppercase\b/i);
       expect(file.source, file.name).not.toMatch(/\bbox-shadow\s*:[^;]*\binset\s+-?[23]px\s+0\s+var\(--color-/);
