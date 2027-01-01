@@ -15,6 +15,11 @@ import (
 
 func (f publicationFixture) publicationMessage(t *testing.T, task domain.ID, expected string) {
 	t.Helper()
+	f.publicationMessageAfter(t, task, expected, "")
+}
+
+func (f publicationFixture) publicationMessageAfter(t *testing.T, task domain.ID, expected, marker string) {
+	t.Helper()
 	var last string
 	defer func() {
 		if t.Failed() {
@@ -22,6 +27,13 @@ func (f publicationFixture) publicationMessage(t *testing.T, task domain.ID, exp
 		}
 	}()
 	waitFor(t, func() bool {
+		if marker != "" {
+			if _, err := os.Stat(filepath.Join(f.commands, marker)); os.IsNotExist(err) {
+				return false
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
 		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &task, SourceKinds: []domain.SourceKind{domain.SourcePlatform}})
 		if err != nil {
 			t.Fatal(err)
@@ -329,7 +341,7 @@ func TestPublicationPromptAdmission(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			f.publicationMessage(t, task.ID, "PR #42")
+			f.publicationMessageAfter(t, task.ID, "PR #42", "created")
 			f.expectWrites(t, "push create")
 			if got := f.runGit(t, filepath.Join(f.commands, "remote"), "rev-parse", plan.Branch); got != plan.Head {
 				t.Fatal("published a different task")
