@@ -293,7 +293,7 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   font-size: var(--text-compact);
 }
 .ws-settings {
-  --settings-nav-width: clamp(204px, 18vw, 232px);
+  --settings-nav-width: clamp(204px, 18vw, 220px);
   position: relative;
   grid-area: 2 / 1 / -1 / -1;
   display: grid;
@@ -366,12 +366,9 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   color: var(--color-heading);
   background: var(--color-hover);
 }
-.settings-search { flex: none; margin-bottom: 6px; }
-.settings-empty { padding: 10px 6px; }
-.ws-settings-nav kbd { margin-inline-start: auto; font: var(--text-micro) var(--font-ui); color: var(--color-secondary); }
 .workspace-link > button {
   width: 100%;
-  min-height: 30px;
+  min-height: var(--control-height);
   white-space: normal;
   padding: 0 8px;
   border-radius: var(--radius-sm);
@@ -385,13 +382,6 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   font-weight: var(--weight-normal);
 }
 .workspace-link > button svg { color: var(--color-muted); }
-.ws-settings-nav h2 {
-  padding: 10px 8px 4px;
-  color: var(--color-muted);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-semibold);
-}
-.ws-settings-nav h2:not(:first-of-type) { border-block-start: var(--border-rule); margin-block-start: 8px; }
 .workspace-link > button:hover { color: var(--color-heading); background: var(--color-hover); }
 .workspace-link > button:hover svg,
 .ws-settings-nav [aria-current] svg { color: var(--color-heading); }
@@ -400,9 +390,8 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   background: var(--color-selected);
 }
 .ws-settings-nav .notification-count { position: static; margin-inline-start: auto; }
-.ws-settings-nav kbd + .notification-count { margin-inline-start: 0; }
 @media (pointer: coarse) {
-  .ws-notifications .notification-button, .ws-settings-nav .settings-back, .workspace-link > button, .settings-search > div { min-height: 44px; }
+  .ws-notifications .notification-button, .ws-settings-nav .settings-back, .workspace-link > button { min-height: 44px; }
 }
 .ws-global {
   grid-area: 2 / 2;
@@ -529,7 +518,6 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
     box-shadow: var(--overlay-shadow);
   }
   .workspace-link > button { height: var(--control-height); }
-  .ws-settings-nav :is(h2, small) { color: var(--color-secondary); }
   .ws-settings-nav [aria-current] { background: var(--color-selected-strong); }
   .ws-global { --settings-inset-top: 16px; padding: var(--settings-inset-top) 16px 32px; scrollbar-gutter: auto; }
   .ws-decision-notice button, button.inbox-back { min-height: 40px; }
