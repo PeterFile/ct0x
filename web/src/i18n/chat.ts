@@ -365,6 +365,8 @@ export const t = translator({
   "执行失败": "Execution failed",
   "执行中断": "Execution interrupted",
   "执行结果未知": "Execution result unknown",
+  "私聊未启动，Bot 的公开资料已变化": "This turn didn’t start because a Bot’s public profile changed.",
+  "Bot 的公开资料已变化": "A Bot’s public profile changed.",
   "核对私聊执行": "Review direct chat run",
   "正在核对…": "Checking…",
   "确认标记为失败": "Confirm and mark as failed",

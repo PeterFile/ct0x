@@ -76,6 +76,7 @@ type Session struct {
 	ResumedFromID             ID              `json:"resumed_from_session_id,omitempty"`
 	DeliveredThroughSequence  int64           `json:"delivered_through_sequence"`
 	ContextRevision           string          `json:"context_revision"`
+	BotRosterJSON             string          `json:"-"`
 	CompactionState           CompactionState `json:"compaction_state"`
 	CompactedThroughSequence  int64           `json:"compacted_through_sequence,omitempty"`
 	CompactedThroughMessageID ID              `json:"compacted_through_message_id,omitempty"`
