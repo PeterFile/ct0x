@@ -5,6 +5,7 @@ import { Icon } from "../Icon";
 import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
+import { AboutHelp } from "./AboutHelp";
 import { SettingsExit } from "./settingsExit";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -250,6 +251,7 @@ export function AppShell({
           <EmptyState compact announce title={t("未找到匹配的设置项")}
             primaryAction={{ label: t("清除筛选"), onClick: () => { setFilter(""); search.current?.focus(); } }} />
         </div>}
+        <AboutHelp />
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
         {status === "offline" && <p className="connection-warning" role="status">{t(connection.offline)}</p>}
