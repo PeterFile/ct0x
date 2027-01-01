@@ -24,6 +24,11 @@ type interruptedProjectEdit struct {
 
 func restartProjectEdit(t *testing.T, install, cancel bool, providerID string) *interruptedProjectEdit {
 	t.Helper()
+	return restartProjectEditWithReceipt(t, install, cancel, providerID, false)
+}
+
+func restartProjectEditWithReceipt(t *testing.T, install, cancel bool, providerID string, noWrites bool) *interruptedProjectEdit {
+	t.Helper()
 	data := claimDirectory(t, t.TempDir()).Path
 	dbPath := filepath.Join(data, "workspace.db")
 	db, err := store.Open(dbPath)
@@ -48,6 +53,10 @@ func restartProjectEdit(t *testing.T, install, cancel bool, providerID string) *
 		turn.Process = domain.ProcessIdentity{PID: 128, PGID: 128, StartedAt: "start", BootID: "batch-fixture-boot"}
 		at := now()
 		turn.State, turn.AcceptedAt = domain.RunRunning, &at
+		if noWrites {
+			turn.State = domain.RunUnknown
+			turn.Receipt = &domain.ExecutionReceipt{State: domain.RunUnknown, AcceptedAt: &at, Process: turn.Process, WriteEvidence: domain.WriteNoneConfirmed}
+		}
 		if cancel {
 			turn.State, turn.CancelRequestedAt = domain.RunCancelRequested, &at
 		}
@@ -116,7 +125,7 @@ func (f *interruptedProjectEdit) check(t *testing.T, state domain.RunState) {
 	}
 	if err := f.service.read(t.Context(), func(r domain.Reader) error {
 		turn, err := r.Turn(f.turn.ID)
-		if err != nil || turn.State != state || turn.Receipt != nil {
+		if err != nil || turn.State != state || (turn.Receipt != nil) != (f.turn.Receipt != nil) {
 			t.Fatalf("运行状态 %s，预期 %s，回执 %v，错误 %v", turn.State, state, turn.Receipt, err)
 		}
 		wake, err := r.Wakeup(turn.WakeupID)
@@ -131,6 +140,26 @@ func (f *interruptedProjectEdit) check(t *testing.T, state domain.RunState) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestProjectViewReconcileConflictingNoWriteReceipt(t *testing.T) {
+	f := restartProjectEditWithReceipt(t, true, false, "batch-fixture", true)
+	err := f.service.reconcileInterruptedRun(t.Context(), f.turn)
+	if err != nil && !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatal(err)
+	}
+	f.check(t, domain.RunUnknown)
+	_, err = f.reconcile(t, "preview")
+	var problem domain.Problem
+	if !errors.As(err, &problem) || problem.Code != domain.PreconditionRequired || problem.NativeReview == nil ||
+		!slices.Equal(problem.NativeReview.Paths, []string{"report"}) {
+		t.Fatalf("原项目已写入，必须先复核文件：%v", err)
+	}
+	f.input.Mode, f.input.NativeRevision = domain.ReconcileConfirmedWrite, problem.NativeReview.Revision
+	if _, err := f.reconcile(t, "checked"); err != nil {
+		t.Fatal(err)
+	}
+	f.check(t, domain.RunFailedReconciled)
 }
 
 func TestProjectViewReconcileRequiresExecutionRoute(t *testing.T) {

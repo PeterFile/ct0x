@@ -49,6 +49,22 @@ func (s *Service) reconcileInterruptedRun(ctx context.Context, expected domain.T
 	if err != nil || state != domain.ProcessAbsent {
 		return err
 	}
+	release := s.guardFiles("turn:" + string(expected.ID))
+	defer release()
+	var checked *projectViewRecovery
+	canSettle := noUnverifiedWrites(expected)
+	if canSettle && expected.TaskID == "" {
+		checked, err = view(ctx, s, func(r domain.Reader) (*projectViewRecovery, error) {
+			return readProjectViewRecovery(r, expected)
+		})
+		if err != nil {
+			return err
+		}
+		if checked != nil {
+			review, err := s.inspectProjectReconciliation(ctx, *checked)
+			canSettle = err == nil && review == nil
+		}
+	}
 	var finalState domain.RunState
 	reason := "已核实进程退出且无未确认的写入，本轮未完成"
 	if expected.CancelRequestedAt != nil {
@@ -85,7 +101,14 @@ func (s *Service) reconcileInterruptedRun(ctx context.Context, expected domain.T
 			Type: "process_exit_verified", EntityType: "turn", EntityID: turn.ID, CreatedAt: at, Payload: auditPayload(turn.Process)}); err != nil {
 			return err
 		}
-		if !noUnverifiedWrites(turn) || attempt.Worktree != nil {
+		if canSettle && turn.TaskID == "" {
+			current, err := readProjectViewRecovery(tx, turn)
+			if err != nil {
+				return err
+			}
+			canSettle = checked == nil && current == nil || checked != nil && current != nil && *current == *checked
+		}
+		if !canSettle || !noUnverifiedWrites(turn) || attempt.Worktree != nil {
 			emit(events, domain.EventTurn, turn.Scope, turn.ID)
 			return nil
 		}
