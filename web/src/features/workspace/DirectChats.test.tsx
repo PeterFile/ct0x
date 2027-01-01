@@ -33,6 +33,7 @@ const type = (value: string) => fireEvent.change(input(), { target: { value } })
 
 class Events extends EventTarget {
   static current: Events;
+  onopen?: () => void;
   constructor() {
     super();
     Events.current = this;
@@ -163,6 +164,45 @@ it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随�
   expect(await activity.findByText("正在回复")).toBeVisible();
   expect(activity.queryByText("读取文件")).toBeNull();
   expect(await activity.findByText("已完成核对。")).toBeVisible();
+});
+
+it("主 Bot 名册查询只在平台结果中按原 ID 显示当前公开职责，撤回和旧名接管不误链", async () => {
+  const { feeds, fetcher, writes } = setup([chat(a, "名册查询")]);
+  const question = { ...message(a, "我能找到林青吗"), source_kind: "local_user_chat" as const, sender_id: "user", has_bot_lookup: true };
+  const reply = { ...message(a, "查询时在当前工作区找到了「林青」。", 2), source_kind: "platform" as const,
+    sender_id: "platform", has_bot_lookup: true };
+  feeds.set(a, [question, reply]);
+  const path = direct + "/" + a + "/bot-lookups/m2";
+  const found = { chat_id: a, message_id: "m2", state: "found", bot_id: bot.id, name: bot.name };
+  const lookup = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ ...found, public_role: "整理版本差异" }))
+    .mockResolvedValueOnce(Response.json(found))
+    .mockResolvedValueOnce(Response.json({ chat_id: a, message_id: "m2", state: "changed", name: bot.name }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === path ? lookup() : fetcher(url, init));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 名册查询" }));
+  const timeline = within(await screen.findByRole("region", { name: "消息时间线" }));
+  act(() => { Events.current.onopen?.(); });
+  const [input, answer] = await timeline.findAllByRole("article");
+  expect(input).toHaveTextContent(question.content);
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(answer).toHaveAttribute("data-system", "true");
+  expect(await within(answer).findByText("整理版本差异")).toBeVisible();
+  const link = within(answer).getByRole("button", { name: "查看 Bot 林青" });
+  expect(link.querySelector("svg")).toBeVisible();
+  expect(answer.textContent).not.toContain(bot.role);
+  const change = () => act(() => {
+    Events.current.dispatchEvent(new MessageEvent("bot", { data: JSON.stringify({ type: "bot", entity_id: bot.id, id: crypto.randomUUID() }) }));
+  });
+  change();
+  expect(await within(answer).findByText("尚未公开职责。")).toBeVisible();
+  expect(answer).not.toHaveTextContent("整理版本差异");
+  change();
+  expect(await within(answer).findByText("这位 Bot 已改名或不再可见，请重新查询。")).toBeVisible();
+  expect(answer.querySelector(".chat-bot-link")).toBeNull();
+  expect(input.querySelector(".chat-bot-link")).toBeNull();
+  expect(lookup).toHaveBeenCalledTimes(3);
+  expect(writes).toEqual([]);
 });
 
 it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回复的 Bot", async () => {

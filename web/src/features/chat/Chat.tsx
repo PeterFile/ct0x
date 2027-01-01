@@ -42,6 +42,7 @@ import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
 import { DirectTeamCard } from "./DirectTeamCard";
+import { DirectLookup } from "./DirectLookup";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
@@ -1359,7 +1360,12 @@ export function Chat({
             const references = <MessageReferences message={message} latest={taskId} task={linkedTask}
               subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
             const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
-            const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
+            const content = direct && message.has_bot_lookup ?
+              message.source_kind === "platform" && message.sender_id === "platform" && message.direct_chat_id === direct.id &&
+              activityFresh && !direct.branch && !inherited && !filesUnavailable ?
+                <DirectLookup chat={direct.id} message={message.id} revision={(branchList?.botRevision ?? 0) + (resetRevision ?? 0)} /> :
+                <div className="chat-markdown"><p>{message.content}</p></div> :
+              receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
               groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&
