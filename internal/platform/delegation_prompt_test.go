@@ -89,7 +89,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 		}
 		for i := range 10 {
 			if err := tx.InsertContextFact(domain.ContextFact{Scope: f.scope, TaskID: task.ID, TaskRevision: task.Revision,
-				Revision: head.Revision + int64(i) + 1, Kind: domain.FactConstraint, Content: strings.Repeat("<", 982),
+				Revision: head.Revision + int64(i) + 1, Kind: domain.FactConstraint, Content: strings.Repeat("\x01", 982),
 				SourceMessageID: goal.ID, SourceSequence: goal.Sequence, ConfirmedAt: time.Now().UTC(), Slot: 4}); err != nil {
 				return err
 			}
@@ -119,7 +119,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	if remaining <= 0 || remaining > 12<<10 {
 		t.Fatalf("unexpected prompt length %d", len(sampleReq.Prompt))
 	}
-	padded := question + strings.Repeat("<", remaining/6) + strings.Repeat("a", remaining%6)
+	padded := question + strings.Repeat("<", remaining)
 	exact := dispatch(delegate.ID, padded, "delegate-at-budget")
 	exactReq := nextRun(t, f.p)
 	readDelegationPrompt(t, exactReq, exact)

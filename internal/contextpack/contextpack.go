@@ -1,6 +1,7 @@
 package contextpack
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,11 +304,21 @@ type packet struct {
 	TaskDependencies []domain.TaskDependencyResult `json:"task_dependencies,omitempty"`
 }
 
+func MarshalPrompt(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 func FitBotRoster(entries []domain.BotRosterEntry, budget int) ([]domain.BotRosterEntry, int) {
 	budget = min(budget, 8<<10)
 	size := 0
 	for i, entry := range entries {
-		data, _ := json.Marshal(entry)
+		data, _ := MarshalPrompt(entry)
 		extra := len(data) + 1
 		if i == 0 {
 			extra = len(data) + len(`,"workspace_bots":[]`)
@@ -441,37 +452,37 @@ func Build(in Input) ([]byte, error) {
 			p.Retained = append(p.Retained, promptMessage(message))
 		}
 	}
-	minimal, err := json.Marshal(p)
+	minimal, err := MarshalPrompt(p)
 	if len(minimal) > in.MaxBytes && p.TaskArtifacts != nil && len(p.TaskArtifacts.Files) > 0 {
 		compact := *p.TaskArtifacts
 		compact.Files = nil
 		p.TaskArtifacts = &compact
-		minimal, err = json.Marshal(p)
+		minimal, err = MarshalPrompt(p)
 	}
 	if len(minimal) > in.MaxBytes && p.WorkspaceDir != "" {
 		p.WorkspaceDir = ""
-		minimal, err = json.Marshal(p)
+		minimal, err = MarshalPrompt(p)
 	}
 	if len(minimal) > in.MaxBytes && p.Collaboration != nil {
 		p.Collaboration = nil
-		minimal, err = json.Marshal(p)
+		minimal, err = MarshalPrompt(p)
 	}
 	if len(minimal) > in.MaxBytes && slices.ContainsFunc(p.Teammates, func(card Teammate) bool { return card.Discussion != nil }) {
 		p.Teammates = slices.Clone(p.Teammates)
 		for i := range p.Teammates {
 			p.Teammates[i].Discussion = nil
 		}
-		minimal, err = json.Marshal(p)
+		minimal, err = MarshalPrompt(p)
 	}
 	if len(minimal) > in.MaxBytes && p.State != nil && len(p.State.Experience) != 0 {
 		for i := range p.State.Experience {
 			p.State.Experience[i].ExperienceInput = nil
 			p.State.Experience[i].Retirement = nil
 		}
-		minimal, err = json.Marshal(p)
+		minimal, err = MarshalPrompt(p)
 		if len(minimal) > in.MaxBytes {
 			p.State.Experience = slices.DeleteFunc(p.State.Experience, func(ref experienceReference) bool { return ref.ID != in.SharedExperienceID })
-			minimal, err = json.Marshal(p)
+			minimal, err = MarshalPrompt(p)
 		}
 	}
 	if err != nil {
@@ -485,7 +496,7 @@ func Build(in Input) ([]byte, error) {
 	var refSizes []int
 	for i := len(history) - 1; i >= 0; i-- {
 		ref := Source{Scope: in.Scope, ID: history[i].ID, Sequence: history[i].Sequence}
-		data, _ := json.Marshal(ref)
+		data, _ := MarshalPrompt(ref)
 		extra := len(data)
 		if len(refs) > 0 {
 			extra++
@@ -500,7 +511,7 @@ func Build(in Input) ([]byte, error) {
 		if len(ref.Content) > in.MaxBytes-size || !validText(ref.Content) {
 			continue
 		}
-		data, _ := json.Marshal(ref)
+		data, _ := MarshalPrompt(ref)
 		extra := len(data) + 1
 		if len(p.BotReferences) == 0 {
 			extra = len(data) + len(`,"bot_references":[]`)
@@ -515,7 +526,7 @@ func Build(in Input) ([]byte, error) {
 	size += rosterBytes
 	cut := len(history)
 	for j, refSize := range refSizes {
-		data, _ := json.Marshal(history[cut-1])
+		data, _ := MarshalPrompt(history[cut-1])
 		extra := len(data) - refSize
 		if j == 0 {
 			extra--
@@ -532,7 +543,7 @@ func Build(in Input) ([]byte, error) {
 	for i := len(refs) - 1; i >= len(history)-cut; i-- {
 		p.Overflow = append(p.Overflow, refs[i])
 	}
-	return json.Marshal(p)
+	return MarshalPrompt(p)
 }
 
 func validText(text string) bool {

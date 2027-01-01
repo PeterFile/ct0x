@@ -391,6 +391,31 @@ func restartDirectFixture(t *testing.T, f fixture) fixture {
 	return f
 }
 
+func TestDirectPromptKeepsSkillMarkup(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	content := skillMarkdown("review", "核对字段") + strings.Repeat("<li>x && y</li>\n", 2000)
+	skill, err := f.s.SaveSkill(f.ctx, domain.SkillInput{Name: "review", Content: content}, key("skill"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "检查员", Role: "检查数据", ProviderID: "test", Skills: []string{string(skill.ID)}}, key("bot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := f.directChat(t, bot.ID, "", "代码检查")
+	msg := f.directSend(t, chat.ID, "核对 <li> 和 & 的使用")
+	req := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunSucceeded)
+	var packet struct {
+		Skills   []struct{ Content string }
+		Messages []domain.Message
+	}
+	if len(req.Prompt) > 64<<10 || !strings.Contains(req.Prompt, msg.Content) || json.Unmarshal([]byte(req.Prompt), &packet) != nil ||
+		len(packet.Messages) != 1 || packet.Messages[0].Content != msg.Content || len(packet.Skills) != 1 || packet.Skills[0].Content != skill.Content {
+		t.Fatalf("私聊提示未完整交付原文和技能，实际 %d 字节", len(req.Prompt))
+	}
+}
+
 func TestDirectChatProjectMemoryAndResume(t *testing.T) {
 	f := newDirectFixture(t, true, nil)
 	bot := f.documentBot(t, "项目助手")

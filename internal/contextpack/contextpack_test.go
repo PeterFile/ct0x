@@ -48,6 +48,25 @@ func checkTurnControlsBudget(t *testing.T, feedback json.RawMessage) {
 	}
 }
 
+func TestCodeFitsPromptBudget(t *testing.T) {
+	const line = "<li>id > 1 && id < 10</li>"
+	code := strings.Repeat(line+"\n", 1600) + `"\u003c"`
+	in := Input{Scope: scope, Responsibility: "核对代码", MaxBytes: 64 << 10,
+		History: []domain.Message{message(1, line)}, Pending: []domain.Message{message(2, code)}}
+	raw, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.MaxBytes = len(raw)
+	again, err := Build(in)
+	var got packet
+	if err != nil || !bytes.Equal(raw, again) || !bytes.Contains(raw, []byte(line)) || bytes.HasSuffix(raw, []byte("\n")) ||
+		json.Unmarshal(raw, &got) != nil || len(got.Pending) != 1 || got.Pending[0].Content != code ||
+		len(got.History) != 1 || got.History[0].Content != line {
+		t.Fatalf("代码或历史与原文不符，预算 %d 字节，实际 %d 字节，错误 %v", in.MaxBytes, len(again), err)
+	}
+}
+
 func TestBotReferencesUseOnlySpareBudget(t *testing.T) {
 	in := Input{Scope: scope, Responsibility: "核对报表", TaskID: "report", TaskRevision: 1,
 		TurnControls: TurnControls{CanAsk: true, TurnInstructions: "Check the original."},

@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -40,7 +39,7 @@ type directPacket struct {
 }
 
 func (p directPacket) encode() (string, error) {
-	raw, err := json.Marshal(p)
+	raw, err := contextpack.MarshalPrompt(p)
 	if err == nil && len(raw) > maxPromptBytes {
 		return "", domain.Problem{Code: domain.Invalid, Message: "私聊消息和附件信息超过上下文上限，请精简后重试"}
 	}
@@ -127,7 +126,7 @@ func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Me
 	}
 	remaining := maxPromptBytes - len(base) - 40
 	fits := func(value any) bool {
-		raw, err := json.Marshal(value)
+		raw, err := contextpack.MarshalPrompt(value)
 		if err != nil || len(raw)+1 > remaining {
 			return false
 		}

@@ -891,7 +891,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 }
 
 func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {
-	body, err := json.Marshal(snapshot)
+	body, err := contextpack.MarshalPrompt(snapshot)
 	if err != nil {
 		return "", err
 	}
