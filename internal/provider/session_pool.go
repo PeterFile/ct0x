@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -76,6 +78,7 @@ type sessionWorker[T any] struct {
 	dir, bindingDir string
 	boundary        boundaryResult
 	wire            *wire
+	pending         sessionGroup
 	state           T
 	identity        domain.ProcessIdentity
 	native          string
@@ -134,7 +137,7 @@ func (p *sessionPool[T]) acquire(ctx context.Context, binary domain.ProviderSele
 	}
 	p.runMu.Unlock()
 	if t.warm && w.scope.mcpURL == "" {
-		t.parked = processParked(w.identity)
+		t.parked = w.wire.parked()
 		t.warm = t.parked
 		select {
 		case <-w.wire.incoming:
@@ -144,7 +147,7 @@ func (p *sessionPool[T]) acquire(ctx context.Context, binary domain.ProviderSele
 	}
 	if !t.warm && w.identity.PID != 0 {
 		t.parked = false
-		if !w.dispose() {
+		if !t.dispose() {
 			p.release(t, false)
 			return nil, protocolError
 		}
@@ -156,7 +159,9 @@ func (p *sessionPool[T]) acquire(ctx context.Context, binary domain.ProviderSele
 func (t *sessionTurn[T]) open(cmd *exec.Cmd, scan func(*wire) error, r *domain.ExecutionReceipt) error {
 	r.BoundaryEnforcement, r.BoundaryReason = t.boundary.Enforcement, t.boundary.Reason
 	bind := t.scope.binding.launchGate(func(e domain.ProviderEvent) error {
+		t.pool.runMu.Lock()
 		t.identity = *e.Process
+		t.pool.runMu.Unlock()
 		return t.pool.bindProcess(t.identity, t.claim, t.scope.binary, t.event, r)
 	})
 	if t.warm {
@@ -166,15 +171,35 @@ func (t *sessionTurn[T]) open(cmd *exec.Cmd, scan func(*wire) error, r *domain.E
 		if err := t.ctx.Err(); err != nil {
 			return err
 		}
-		if t.scope.mcpURL == "" && !resumeProcess(t.identity) {
+		if t.scope.mcpURL == "" && !t.wire.resume() {
 			return protocolError
 		}
 		t.parked = false
 		t.wire.ctx = t.ctx
 		return nil
 	}
-	if t.reusable && t.scope.mcpURL == "" && t.boundary.gate == nil {
-		installParentGuard(cmd)
+	prepare := t.boundary.session
+	t.boundary.session = nil
+	if t.reusable && t.scope.mcpURL == "" {
+		if prepare != nil {
+			isolated, gate := prepare(cmd)
+			w, err := startWorkerWire(t.ctx, isolated, bind, gate, scan)
+			if err == nil {
+				t.wire = w
+				return nil
+			}
+			if w != nil {
+				t.pending = w.group
+				r.State = domain.RunUnknown
+				return err
+			}
+			if t.identity.PID != 0 || t.ctx.Err() != nil || err == executableChanged {
+				return err
+			}
+		}
+		if t.boundary.gate == nil {
+			installParentGuard(cmd)
+		}
 	}
 	w, err := startWorkerWire(t.ctx, cmd, bind, t.boundary.gate, scan)
 	if err != nil {
@@ -191,14 +216,22 @@ func (t *sessionTurn[T]) drain(onFrame func(json.RawMessage) error) (int, bool, 
 	w := t.wire
 	t.wire = nil
 	t.reusable = false
-	return w.finish(onFrame)
+	exit, gone, err := w.finish(onFrame)
+	t.pending = w.group
+	return exit, gone, err
 }
 
 func (w *sessionWorker[T]) dispose() bool {
 	if w.wire != nil {
 		w.wire.killGroup()
 		w.wire.finish(nil)
-		w.wire = nil
+		w.pending, w.wire = w.wire.group, nil
+	}
+	if w.pending != nil {
+		if !w.pending.close() {
+			return false
+		}
+		w.pending = nil
 	}
 	if w.identity.PGID > 1 && !errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH) {
 		return false
@@ -211,8 +244,43 @@ func (w *sessionWorker[T]) dispose() bool {
 	}
 	var zero T
 	w.state = zero
-	w.dir, w.bindingDir, w.identity, w.boundary = "", "", domain.ProcessIdentity{}, boundaryResult{}
+	w.dir, w.bindingDir, w.boundary = "", "", boundaryResult{}
 	return true
+}
+
+func (t *sessionTurn[T]) dispose() bool {
+	if !t.sessionWorker.dispose() {
+		return false
+	}
+	t.pool.runMu.Lock()
+	t.identity = domain.ProcessIdentity{}
+	t.pool.runMu.Unlock()
+	return true
+}
+
+func (p *sessionPool[T]) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
+	state, err := inspectProcess(ctx, id)
+	if err != nil || state != domain.ProcessAbsent {
+		return state, err
+	}
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	for _, w := range p.sessions {
+		if w.identity != id {
+			continue
+		}
+		if w.active != nil || w.retiring {
+			return domain.ProcessMismatch, nil
+		}
+		group := w.pending
+		if w.wire != nil {
+			group = w.wire.group
+		}
+		if group != nil && !group.empty() {
+			return domain.ProcessMismatch, nil
+		}
+	}
+	return domain.ProcessAbsent, nil
 }
 
 func (t *sessionTurn[T]) finish(r *domain.ExecutionReceipt, err *error) {
@@ -221,7 +289,7 @@ func (t *sessionTurn[T]) finish(r *domain.ExecutionReceipt, err *error) {
 	keep := t.reusable && t.wire != nil && *err == nil && t.ctx.Err() == nil && !cancelRequested(t.claim.cancel) && !p.isClosed() &&
 		r.State == domain.RunSucceeded && r.AcceptedAt != nil && r.NativeSessionID != "" && r.Process == t.identity
 	if keep && t.scope.mcpURL == "" {
-		t.parked = r.BoundaryEnforcement == domain.BoundaryEnforced && (t.parked || parkProcess(t.identity))
+		t.parked = r.BoundaryEnforcement == domain.BoundaryEnforced && (t.parked || t.wire.park())
 		keep = t.parked
 	}
 	if keep {
@@ -278,24 +346,42 @@ func (p *sessionPool[T]) release(t *sessionTurn[T], keep bool) bool {
 		p.runMu.Unlock()
 		p.retire(id, w)
 	})
-	var oldest *sessionWorker[T]
-	var key domain.ID
+	type idleSession struct {
+		id     domain.ID
+		worker *sessionWorker[T]
+		size   int
+	}
+	var idle []idleSession
 	count := 0
 	for k, v := range p.sessions {
-		if v.idle != nil {
-			count++
-			if oldest == nil || v.expires.Before(oldest.expires) || v.expires.Equal(oldest.expires) && k < key {
-				key, oldest = k, v
-			}
+		if v.idle == nil {
+			continue
 		}
+		size := 1
+		if v.wire != nil && v.wire.group != nil {
+			size = v.wire.group.size()
+		}
+		count += size
+		idle = append(idle, idleSession{k, v, size})
 	}
-	if count > nativeIdleLimit {
-		oldest.idle.Stop()
-		oldest.idle, oldest.retiring = nil, true
+	if count <= nativeIdleLimit {
+		p.runMu.Unlock()
+		return true
+	}
+	slices.SortFunc(idle, func(a, b idleSession) int {
+		return cmp.Or(a.worker.expires.Compare(b.worker.expires), cmp.Compare(a.id, b.id))
+	})
+	var n int
+	for count > nativeIdleLimit {
+		v := idle[n].worker
+		v.idle.Stop()
+		v.idle, v.retiring = nil, true
+		count -= idle[n].size
+		n++
 	}
 	p.runMu.Unlock()
-	if count > nativeIdleLimit {
-		p.retire(key, oldest)
+	for _, item := range idle[:n] {
+		p.retire(item.id, item.worker)
 	}
 	return true
 }
@@ -342,7 +428,7 @@ func (p *sessionPool[T]) parkedSession(req domain.RunRequest, r domain.Execution
 	w := p.sessions[id]
 	if p.closed || w == nil || w.idle == nil || w.scope.mcpURL != "" || w.identity != r.Process || w.native != r.NativeSessionID ||
 		w.lastClaim != sha256.Sum256([]byte(req.ClaimToken)) || w.scope.boundaryKey != req.Boundary.Fingerprint() || w.scope.binary != r.Provider.Selection ||
-		w.scope.generation != req.ContextGeneration || !processParked(w.identity) {
+		w.scope.generation != req.ContextGeneration || !w.wire.parked() {
 		return nil
 	}
 	idle := w.idle
@@ -386,6 +472,6 @@ func finishNativeReceipt(r *domain.ExecutionReceipt) {
 func (t *sessionTurn[T]) parkStream(res adapterResult, activity *activitySink, err error) bool {
 	t.parked = t.reusable && err == nil && res.accepted && res.state == domain.RunSucceeded && activity.err == nil &&
 		t.boundary.Enforcement == domain.BoundaryEnforced && t.ctx.Err() == nil && !cancelRequested(t.claim.cancel) &&
-		len(t.wire.incoming) == 0 && parkProcess(t.identity)
+		len(t.wire.incoming) == 0 && t.wire.park()
 	return t.parked
 }

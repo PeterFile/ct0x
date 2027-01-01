@@ -122,6 +122,7 @@ func acpSessionID(raw json.RawMessage, fallback string) (string, error) {
 }
 
 func (a *acpDriver) prompt(req domain.RunRequest) (adapterResult, error) {
+	a.w.captureSession()
 	prompt := struct {
 		SessionID string    `json:"sessionId"`
 		Prompt    []acpText `json:"prompt"`

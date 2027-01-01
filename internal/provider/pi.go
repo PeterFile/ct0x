@@ -806,6 +806,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 		promptID += "-" + rand.Text()
 		defer steering.end()
 	}
+	w.captureSession()
 	if err := w.send(map[string]any{"type": "prompt", "id": promptID, "message": req.Prompt}); err != nil {
 		return err
 	}

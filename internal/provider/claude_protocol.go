@@ -186,6 +186,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 		out.state = domain.RunAborted
 		return out, nil
 	}
+	c.w.captureSession()
 	payload := map[string]any{
 		"type":               "user",
 		"session_id":         req.NativeSessionID,

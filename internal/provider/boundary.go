@@ -24,6 +24,7 @@ type boundaryLaunch struct {
 
 type boundaryResult struct {
 	gate        *workerGate
+	session     func(*exec.Cmd) (*exec.Cmd, *workerGate)
 	Enforcement domain.BoundaryEnforcement
 	Reason      string
 }

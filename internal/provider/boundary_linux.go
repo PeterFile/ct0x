@@ -21,6 +21,7 @@ import (
 const boundaryRunner = "agent-workspace-provider-boundary"
 
 type linuxBoundaryPolicy struct {
+	Session    bool                  `json:"session,omitempty"`
 	GateFD     int                   `json:"gate_fd,omitempty"`
 	LockParent string                `json:"lock_parent,omitempty"`
 	ReadOnly   []string              `json:"ro,omitempty"`
@@ -57,6 +58,9 @@ func init() {
 	runtime.LockOSThread()
 	var policy linuxBoundaryPolicy
 	if json.Unmarshal([]byte(os.Args[2]), &policy) != nil || applyLinuxBoundary(policy) != nil {
+		os.Exit(125)
+	}
+	if policy.Session && (os.Getpid() != 2 || os.Getppid() != 1) {
 		os.Exit(125)
 	}
 	if policy.GateFD != 0 && !allowBoundaryWorker(policy.GateFD) {
@@ -234,35 +238,54 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 	if len(cmd.Args) > 1 {
 		origArgs = append([]string(nil), cmd.Args[1:]...)
 	}
-	cmd.Path = "/proc/self/exe"
-	cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
 	result := boundaryResult{Enforcement: domain.BoundaryEnforced}
-	if policy.LockParent != "" || len(policy.Markers) != 0 {
-		launcher, err := os.Executable()
-		if err != nil {
-			return boundaryResult{}, err
+	needsMounts := policy.LockParent != "" || len(policy.Markers) != 0
+	if !needsMounts {
+		cmd.Path = "/proc/self/exe"
+		cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	}
+	launcher, err := os.Executable()
+	if err != nil {
+		if !needsMounts {
+			return result, nil
 		}
-		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-			return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读文件视图"}, nil
+		return boundaryResult{}, err
+	}
+	const sandbox = "/usr/bin/bwrap"
+	if _, err := os.Stat(sandbox); err != nil {
+		if !needsMounts {
+			return result, nil
 		}
-		cmd.Path = "/usr/bin/bwrap"
-		args := []string{cmd.Path, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"}
-		for _, path := range policy.ReadWrite {
-			args = append(args, "--bind", path, path)
+		return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读文件视图"}, nil
+	}
+	args := []string{sandbox, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"}
+	for _, path := range policy.ReadWrite {
+		args = append(args, "--bind", path, path)
+	}
+	if policy.LockParent != "" {
+		view := strings.TrimSuffix(spec.directoryLock, ".lock")
+		if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
+			return boundaryResult{}, domain.Invalid
 		}
-		if policy.LockParent != "" {
-			view := strings.TrimSuffix(spec.directoryLock, ".lock")
-			if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
-				return boundaryResult{}, domain.Invalid
-			}
-			args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view)
-		}
-		for _, marker := range policy.Markers {
-			args = append(args, "--ro-bind", marker.Path, marker.Path)
-		}
-		args = append(args, "--chdir", cmd.Dir, "--", launcher)
-		cmd.Args = append(args, cmd.Args[1:]...)
-		result.gate = boundaryWorkerGate(len(args)+1, policy)
+		args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view)
+	}
+	for _, marker := range policy.Markers {
+		args = append(args, "--ro-bind", marker.Path, marker.Path)
+	}
+	worker := append([]string{"--chdir", cmd.Dir, "--", launcher, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	if needsMounts {
+		cmd.Path = sandbox
+		cmd.Args = append(slices.Clone(args), worker...)
+		result.gate = boundaryWorkerGate(len(args)+5, policy)
+	}
+	result.session = func(cmd *exec.Cmd) (*exec.Cmd, *workerGate) {
+		flags := append(slices.Clone(args), "--unshare-user", "--disable-userns", "--unshare-pid", "--proc", "/proc")
+		group := exec.Command(sandbox, append(flags[1:], worker...)...)
+		group.Dir, group.Env = cmd.Dir, cmd.Env
+		policy.Session = true
+		gate := boundaryWorkerGate(len(flags)+5, policy)
+		gate.group = openSessionGroup
+		return group, gate
 	}
 	return result, nil
 }
