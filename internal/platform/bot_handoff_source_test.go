@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,7 +54,7 @@ const attributedHandoffSource = "@来源：核对月报"
 
 func markHandoffSource(t *testing.T, f fixture, chat domain.ID) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=rw")
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}

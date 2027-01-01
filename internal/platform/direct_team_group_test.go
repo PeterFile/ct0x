@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,7 +112,7 @@ func TestDirectTeamGroupRollback(t *testing.T) {
 	f, c := teamFixture(t, teamResponse)
 	sendTeamRequest(t, f, c.ID, "dr eggbot，规划两位同事")
 	p := teamPlanFor(t, f, c.ID)
-	raw, err := sql.Open("sqlite", f.databasePath)
+	raw, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +304,7 @@ func TestDirectTeamGroupReportedHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			db, err := sql.Open("sqlite", f.databasePath)
+			db, err := f.openFixtureWriter()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -393,7 +392,7 @@ func TestDirectTeamGroupBrowserHistory(t *testing.T) {
 	if err != nil || len(before.Items) != 2 || before.Items[0].ID != p.MessageID || !before.Items[0].HasTeamPlan {
 		t.Fatal("原始团队卡或消息缺失", err)
 	}
-	db, err := sql.Open("sqlite", f.databasePath)
+	db, err := f.openFixtureWriter()
 	if err != nil {
 		t.Fatal(err)
 	}
