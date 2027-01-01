@@ -2,13 +2,13 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -40,7 +40,7 @@ type directPacket struct {
 }
 
 func (p directPacket) encode() (string, error) {
-	raw, err := json.Marshal(p)
+	raw, err := contextpack.MarshalPrompt(p)
 	if err == nil && len(raw) > maxPromptBytes {
 		return "", domain.Problem{Code: domain.Invalid, Message: "私聊消息和附件信息超过上下文上限，请精简后重试"}
 	}
@@ -127,7 +127,7 @@ func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Me
 	}
 	remaining := maxPromptBytes - len(base) - 40
 	fits := func(value any) bool {
-		raw, err := json.Marshal(value)
+		raw, err := contextpack.MarshalPrompt(value)
 		if err != nil || len(raw)+1 > remaining {
 			return false
 		}
@@ -143,16 +143,29 @@ func (plan *directPlan) directPrompt(r domain.Reader, j directJob, msg domain.Me
 			}
 		}
 	}
-	for _, id := range prepared.skillIDs {
+	mask := j.chat.Session.SkillSentMask
+	if next.nativeID == "" || next.afterSequence <= 0 || len(mask) != len(prepared.skillIDs) {
+		mask = strings.Repeat("0", len(prepared.skillIDs))
+	}
+	delivered := []byte(mask)
+	for i, id := range prepared.skillIDs {
+		if delivered[i] == '1' {
+			continue
+		}
 		skill, err := r.Skill(msg.Scope, id)
 		if err != nil {
 			return "", err
 		}
 		item := directSkill{Name: skill.Name, Content: skill.Content}
-		if fits(item) {
+		if !slices.Contains(p.Skills, item) {
+			if !fits(item) {
+				continue
+			}
 			p.Skills = append(p.Skills, item)
 		}
+		delivered[i] = '1'
 	}
+	plan.skillMask = string(delivered)
 	roster, err := workspaceBots(r, j.chat.BotID, msg.Content)
 	if err != nil {
 		return "", err
@@ -227,6 +240,7 @@ type directPlan struct {
 	workspace  *relayWorkspace
 	roster     botRoster
 	references []domain.MemoryReferenceKey
+	skillMask  string
 	req        domain.RunRequest
 	action     directAction
 	workKey    string
@@ -237,12 +251,12 @@ type directPlan struct {
 func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
 	if j.chat.Handoff {
 		_, err := s.currentDirectAdmission(ctx, r, j)
-		return preparedBotSession{}, sessionContinuation{revision: string(j.turn.ID)}, err
+		return preparedBotSession{}, sessionContinuation{reason: sessionSingleUse, revision: string(j.turn.ID)}, err
 	}
 	if j.turn.BrowserRead != nil {
 		_, err := s.currentDirectAdmission(ctx, r, j)
 		session := j.chat.Session
-		return preparedBotSession{}, sessionContinuation{rotate: session.NativeID != "" || session.Revision != ""}, err
+		return preparedBotSession{}, sessionContinuation{reason: sessionSingleUse, rotate: session.NativeID != "" || session.Revision != ""}, err
 	}
 	prepared, err := prepareBotSession(directRef(j.chat), func() (data botSessionData, err error) {
 		a, err := s.currentDirectAdmission(ctx, r, j)
@@ -270,8 +284,17 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 	if err := prepared.restoreRoster(r, j.chat.BotID, j.chat.Session.BotRosterJSON); err != nil {
 		return prepared, sessionContinuation{}, err
 	}
-	revision := routeIdentity([]any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()})
-	next := prepared.continuation(revision)
+	rules, err := readContactRules(r, j.chat.BotID)
+	if err != nil {
+		return prepared, sessionContinuation{}, err
+	}
+	mode := rules.mode()
+	revision := []any{j.project.Name, j.project.RootResourceKey, j.status.Connection.ConnectionEvidence, j.status.Capabilities, plan.workKey, plan.req.Boundary.Fingerprint()}
+	if mode != domain.ContactAllow {
+		revision = append(revision, mode)
+	}
+	next := prepared.continuation(routeIdentity(revision))
+	next.contactMode = mode
 	if plan.action.kind == suggestTeam || plan.action.routine.Action == "suggest" {
 		next.revision = routeIdentity([]any{next.revision, prepared.botRevision})
 	}
@@ -442,17 +465,11 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 		if err != nil {
 			return err
 		}
-		if !j.chat.Handoff {
-			rules, err := readContactRules(r, j.chat.BotID)
-			if err != nil {
-				return err
-			}
-			switch rules.mode() {
-			case domain.ContactDeny:
-				p.req.SystemPrompt += " Private contact with other bots is disabled. Never attempt a private handoff."
-			case domain.ContactAsk:
-				p.req.SystemPrompt += " The user requires a separate confirmation before each private bot handoff. Never send without it."
-			}
+		switch next.contactMode {
+		case domain.ContactDeny:
+			p.req.SystemPrompt += " Private contact with other bots is disabled. Never attempt a private handoff."
+		case domain.ContactAsk:
+			p.req.SystemPrompt += " The user requires a separate confirmation before each private bot handoff. Never send without it."
 		}
 		p.next = next
 		if action.planning() {

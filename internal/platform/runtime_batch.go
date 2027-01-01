@@ -1,10 +1,10 @@
 package platform
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
@@ -61,7 +61,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 	if err != nil {
 		return nil, 0, err
 	}
-	body, err := json.Marshal(trigger)
+	body, err := contextpack.MarshalPrompt(trigger)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -109,7 +109,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 				break
 			}
 		}
-		body, err := json.Marshal(message)
+		body, err := contextpack.MarshalPrompt(message)
 		if err != nil {
 			return nil, 0, err
 		}

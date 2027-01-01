@@ -122,24 +122,25 @@ func (m *codexMeter) update(u codexTokenUsage) {
 func (m *codexMeter) record(r *domain.ExecutionReceipt, model string, detail bool) {
 	total := m.latest.delta(m.baseline)
 	r.Usage, r.FirstCallUsage = total.usage, m.first
-	if len(m.responses) > 0 {
-		r.FirstCallUsage = m.rawFirst
-	}
 	if total.writes != nil {
 		r.Accounting = &domain.InferenceAccounting{Usage: r.Usage, CacheWriteTokens: total.writes, Complete: r.State == domain.RunSucceeded}
+	}
+	completeResponses := len(m.raw) > 0 && len(m.raw) == len(m.responses) && len(m.raw) >= len(m.totals) &&
+		(m.latest.usage == nil || m.baseline.usage == nil || total.matches(m.raw))
+	completeUpdates := !m.incomplete && total.matches(m.calls)
+	var calls []domain.UsageCall
+	switch {
+	case completeUpdates && (!completeResponses || len(m.raw) == len(m.calls) && total.writes != nil):
+		calls = m.calls
+	case completeResponses:
+		calls, r.FirstCallUsage = m.raw, m.rawFirst
+	case m.latest.usage == nil:
+		r.FirstCallUsage = m.rawFirst
 	}
 	if !detail {
 		return
 	}
-	completeResponses := len(m.raw) > 0 && len(m.raw) == len(m.responses) &&
-		(m.latest.usage == nil || m.baseline.usage == nil || total.matches(m.raw))
-	completeUpdates := !m.incomplete && total.matches(m.calls)
-	switch {
-	case completeUpdates && (!completeResponses || len(m.raw) == len(m.calls) && total.writes != nil):
-		r.UsageCalls = m.calls
-	case completeResponses:
-		r.UsageCalls = m.raw
-	}
+	r.UsageCalls = calls
 	for i := range r.UsageCalls {
 		r.UsageCalls[i].Model = model
 	}

@@ -53,10 +53,14 @@ func (p *testProvider) Run(ctx context.Context, r domain.RunRequest, events func
 	if err := events(domain.ProviderEvent{Process: &process}); err != nil {
 		return domain.ExecutionReceipt{}, err
 	}
-	if err := events(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
+	native := r.NativeSessionID
+	if native == "" {
+		native = "native"
+	}
+	if err := events(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
 		return domain.ExecutionReceipt{}, err
 	}
-	return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "已收到", NativeSessionID: "native", AcceptedAt: &at, FinishedAt: &at,
+	return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "已收到", NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at,
 		Usage: &domain.Usage{InputTokens: 321, CacheReadTokens: 300}, FirstCallUsage: &domain.Usage{InputTokens: 123, CacheReadTokens: 100}}, nil
 }
 func (*testProvider) Compact(context.Context, domain.RunRequest) (domain.CompactionReceipt, error) {

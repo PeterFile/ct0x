@@ -17,6 +17,14 @@ import (
 )
 
 func TestInstalledCodexContinuation(t *testing.T) {
+	testInstalledCodexContinuation(t, false)
+}
+
+func TestInstalledCodexColdContinuation(t *testing.T) {
+	testInstalledCodexContinuation(t, true)
+}
+
+func testInstalledCodexContinuation(t *testing.T, singleUse bool) {
 	path := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
 	if path == "" {
 		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to an installed Codex binary")
@@ -26,10 +34,14 @@ func TestInstalledCodexContinuation(t *testing.T) {
 	t.Setenv("CODEX_HOME", home)
 	t.Setenv("AW_TEST_LOCAL_KEY", "synthetic")
 	var calls atomic.Int32
-	requests := make(chan time.Time, 3)
+	type modelRequest struct {
+		at       time.Time
+		Input    json.RawMessage
+		CacheKey string `json:"prompt_cache_key"`
+	}
+	requests := make(chan modelRequest, 3)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		at := time.Now()
-		var body struct{ Input json.RawMessage }
+		body := modelRequest{at: time.Now()}
 		if r.Method != "POST" || r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer synthetic" || json.NewDecoder(r.Body).Decode(&body) != nil {
 			t.Error("unexpected model request")
 			http.Error(w, "invalid request", 400)
@@ -42,7 +54,7 @@ func TestInstalledCodexContinuation(t *testing.T) {
 			http.Error(w, "wrong turn", 400)
 			return
 		}
-		requests <- at
+		requests <- body
 		id := fmt.Sprintf("response-%d", n)
 		item := map[string]any{"type": "message", "id": fmt.Sprintf("msg_%d", n), "role": "assistant", "content": []map[string]string{{"type": "output_text", "text": fmt.Sprintf("probe-answer-%d", n)}}}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -78,9 +90,28 @@ env_key="AW_TEST_LOCAL_KEY"
 	}
 	t.Log(status.Version)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "chat", CWD: work, Trust: domain.TrustedLocal,
+		SingleUse:    singleUse,
 		SystemPrompt: "Reply only to the current private message.",
 		Boundary:     &domain.RunBoundary{DataDir: data, ProjectWorkDir: work, ProtectedHomes: []string{home}}}
+	var cacheKey string
+	saveSkill := func(name string) {
+		t.Helper()
+		dir := filepath.Join(work, ".agents", "skills", name)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		body := "---\nname: " + name + "\ndescription: Check exports\n---\nCheck field names.\n"
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if singleUse {
+		saveSkill("original-skill")
+	}
 	for n := 1; n <= 3; n++ {
+		if singleUse && n == 3 {
+			saveSkill("probe-skill")
+		}
 		req.ClaimToken = fmt.Sprintf("fixture-claim-%d", n)
 		req.Prompt = fmt.Sprintf("probe-input-%d", n)
 		want := fmt.Sprintf("probe-answer-%d", n)
@@ -116,6 +147,20 @@ env_key="AW_TEST_LOCAL_KEY"
 			t.Fatalf("turn %d: result=%+v, calls=%d, error=%v", n, result, calls.Load(), err)
 		}
 		req.NativeSessionID = result.NativeSessionID
-		t.Logf("turn=%d pid=%d launch=%v accept=%v model=%v first=%v done=%v", n, process.PID, launch, accepted, (<-requests).Sub(start), first, total)
+		request := <-requests
+		if singleUse {
+			if n == 1 {
+				cacheKey = request.CacheKey
+			}
+			if cacheKey == "" || request.CacheKey != cacheKey {
+				t.Errorf("turn %d: missing or changed prompt_cache_key", n)
+			}
+			input := string(request.Input)
+			original, paths := strings.Count(input, "original-skill/SKILL.md"), strings.Count(input, "probe-skill/SKILL.md")
+			if n < 3 && (original != 1 || paths != 0) || n == 3 && paths != 1 {
+				t.Errorf("turn %d: original paths=%d new skill paths=%d", n, original, paths)
+			}
+		}
+		t.Logf("turn=%d pid=%d launch=%v accept=%v model=%v first=%v done=%v", n, process.PID, launch, accepted, request.at.Sub(start), first, total)
 	}
 }

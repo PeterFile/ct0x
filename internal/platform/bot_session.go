@@ -64,6 +64,8 @@ func (c branchConversation) sessionScope(member *domain.Member) (domain.Scope, b
 	return scope, ok && c.ParentID != "" && c.ParentID != c.ConversationID && c.ParentGeneration > 0 && c.AnchorID != ""
 }
 
+const nativeConflictRevision = "native_conflict"
+
 type sessionProgress struct {
 	revision  string
 	nativeID  string
@@ -98,6 +100,8 @@ type preparedBotSession struct {
 }
 
 type sessionContinuation struct {
+	reason        sessionReason
+	contactMode   domain.BotContactMode
 	revision      string
 	nativeID      string
 	afterSequence int64
@@ -185,13 +189,25 @@ func (s preparedBotSession) continuation(channelContext string) sessionContinuat
 	}
 	next := sessionContinuation{revision: revision(s.generation)}
 	current := s.progress
-	if s.singleUse == "" && current.nativeID != "" && s.resume {
-		switch current.revision {
-		case next.revision:
-			next.nativeID, next.afterSequence = current.nativeID, current.delivered
-		case "compacted:" + next.revision:
-			next.nativeID = current.nativeID
-		}
+	switch {
+	case s.singleUse != "":
+		next.reason = sessionSingleUse
+	case current.nativeID == "" && current.revision == "":
+		next.reason = sessionNew
+	case current.revision == nativeConflictRevision:
+		next.reason = nativeConflictRevision
+	case !s.resume:
+		next.reason = sessionResumeUnsupported
+	case current.nativeID == "" && current.revision == next.revision:
+		next.reason = sessionMissingNativeID
+	case current.nativeID != "" && current.revision == next.revision:
+		next.reason = sessionResumed
+		next.nativeID, next.afterSequence = current.nativeID, current.delivered
+	case current.nativeID != "" && current.revision == "compacted:"+next.revision:
+		next.reason = sessionCompacted
+		next.nativeID = current.nativeID
+	default:
+		next.reason = sessionRevisionChanged
 	}
 	if next.nativeID == "" && (current.nativeID != "" || current.revision != "" && current.revision != next.revision) {
 		next.rotate = true

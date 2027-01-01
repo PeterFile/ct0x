@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/remote"
 )
@@ -414,7 +415,7 @@ func splitFeedback(indices []int, notes []domain.ArtifactNote, heads map[domain.
 	start, used := 0, 0
 	for i, id := range indices {
 		n := notes[id]
-		item, _ := json.Marshal(reworkItem{ID: n.ID, Body: n.Body, Anchor: n.Anchor, Reviewed: n.Version, Current: heads[n.ArtifactID], Submitted: n.CurrentVersionID})
+		item, _ := contextpack.MarshalPrompt(reworkItem{ID: n.ID, Body: n.Body, Anchor: n.Anchor, Reviewed: n.Version, Current: heads[n.ArtifactID], Submitted: n.CurrentVersionID})
 		if i > start && used+len(item) > 24<<10 {
 			parts = append(parts, indices[start:i])
 			start, used = i, 0

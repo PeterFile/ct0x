@@ -112,6 +112,12 @@ func TestClaudeQuestionOnlyAllowsMatchedControl(t *testing.T) {
 			out, err := c.runTurn(req)
 			c.w.input.Close()
 			var user json.RawMessage
+			if tt.name == "resumed-elsewhere" {
+				if !errors.Is(err, protocolError) || opened != 0 || c.accepted || out.accepted || read.Decode(&user) != nil || !errors.Is(read.Decode(&user), io.EOF) {
+					t.Fatalf("错误会话未在提问前中断，opened=%d state=%v err=%v", opened, out.state, err)
+				}
+				return
+			}
 			var reply struct {
 				Response struct {
 					ID       string `json:"request_id"`

@@ -56,6 +56,7 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 }
 
 type preparedRun struct {
+	sessionReason     sessionReason
 	launchRoster      botRoster
 	sessionRoster     string
 	feedbackKey       domain.ID
@@ -96,6 +97,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		req.SessionID = driverSessionID(job.turn, job.wakeup)
 		req.SingleUse = true
+		plan.sessionReason = sessionSingleUse
 		req.PromptCacheKey = string(job.wakeup.ID)
 		err = s.prepareCollaborationRun(ctx, job.wakeup, &plan)
 		return plan, err
@@ -535,7 +537,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		var next sessionContinuation
 		build := func(channelContext string) ([]byte, error) {
 			next = prepared.continuation(channelContext)
-			plan.revision = next.revision
+			plan.revision, plan.sessionReason = next.revision, next.reason
 			req.NativeSessionID, input.AfterSequence = next.nativeID, next.afterSequence
 			deliveredThrough, err := loadRunHistory(tx, job, assignment, &input)
 			if err != nil {
@@ -891,7 +893,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 }
 
 func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {
-	body, err := json.Marshal(snapshot)
+	body, err := contextpack.MarshalPrompt(snapshot)
 	if err != nil {
 		return "", err
 	}

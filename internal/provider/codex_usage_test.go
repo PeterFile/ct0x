@@ -71,6 +71,7 @@ func TestCodexUsageLedger(t *testing.T) {
 		{"raw_and_cumulative", false, []string{codexRawOne, codexRawOne, codexUsageOne, rawTwo, codexUsageTwo, codexUsageTwo}, 2},
 		{"matching_counts", false, []string{codexUsageOne, codexUsageOne, codexUsageTwo, codexUsageOne}, 2},
 		{"write_reported_only_in_update", false, []string{strings.Replace(codexRawOne, `"cacheWriteInputTokens":10,`, "", 1), codexUsageOne}, 1},
+		{"missing_raw_usage", false, []string{strings.Replace(codexRawOne, codexUsageSingle, "null", 1), codexUsageOne}, 1},
 		{"resumed", true, []string{codexUsageTwo, foreign}, 1},
 		{"other_session", false, []string{strings.Replace(codexUsageTwo, `"thread"`, `"elsewhere"`, 1), foreign, codexUsageOne}, 1},
 		{"raw_only", false, []string{codexRawOne, rawTwo, codexRawOne}, 2},
@@ -96,6 +97,29 @@ func TestCodexUsageLedger(t *testing.T) {
 	}
 }
 
+func TestCodexUsageFirstCall(t *testing.T) {
+	first := strings.ReplaceAll(codexUsageOne, `"cachedInputTokens":70`, `"cachedInputTokens":10`)
+	second := strings.Replace(codexUsageTwo, `"cachedInputTokens":140`, `"cachedInputTokens":80`, 1)
+	reroute := `{"method":"model/rerouted","params":{"threadId":"thread","turnId":"current","toModel":"other"}}`
+	for _, tc := range []struct {
+		name   string
+		events []string
+		calls  int
+	}{
+		{"late_raw", []string{first, codexRawOne, second}, 2},
+		{"rerouted", []string{first, reroute, codexRawOne, second}, 0},
+		{"partial_updates", []string{first, codexRawOne, strings.Replace(second, codexUsageSingle, "null", 1)}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := codexUsageReceipt(t, false, tc.events)
+			if r.FirstCallUsage == nil || *r.FirstCallUsage != (domain.Usage{InputTokens: 100, CacheReadTokens: 10, OutputTokens: 12}) ||
+				r.Usage == nil || r.Usage.CacheReadTokens != 80 || len(r.UsageCalls) != tc.calls {
+				t.Fatalf("first=%+v total=%+v calls=%+v", r.FirstCallUsage, r.Usage, r.UsageCalls)
+			}
+		})
+	}
+}
+
 func TestCodexUsageWarmTurn(t *testing.T) {
 	r := codexUsageReceipt(t, false, []string{codexUsageOne}, []string{codexUsageTwo})
 	if len(r.UsageCalls) != 1 || r.UsageCalls[0].CacheWrite != 10 || r.Usage == nil || r.Usage.InputTokens != 100 {
@@ -104,6 +128,14 @@ func TestCodexUsageWarmTurn(t *testing.T) {
 	r = codexUsageReceipt(t, false, []string{codexUsageOne}, []string{codexRawOne}, []string{codexUsageTwo})
 	if len(r.UsageCalls) != 0 || r.Usage != nil {
 		t.Fatalf("reused a stale baseline after missing totals: %+v, %+v", r.UsageCalls, r.Usage)
+	}
+	r = codexUsageReceipt(t, false, []string{codexRawOne}, []string{codexUsageOne, codexRawOne, codexUsageTwo})
+	if r.FirstCallUsage != nil || len(r.UsageCalls) != 0 || r.Usage != nil {
+		t.Fatalf("reported a partial turn without a baseline: %+v", r)
+	}
+	r = codexUsageReceipt(t, false, []string{codexRawOne}, []string{codexRawOne, codexUsageTwo})
+	if r.FirstCallUsage == nil || r.FirstCallUsage.CacheReadTokens != 70 || len(r.UsageCalls) != 1 || r.Usage != nil {
+		t.Fatalf("raw usage without a baseline: %+v", r)
 	}
 }
 

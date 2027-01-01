@@ -171,7 +171,7 @@ func prepareArtifactFeedback(tx domain.Transaction, job run, input *contextpack.
 	}
 	plan.feedbackKey = newID()
 	packet.ReportKey = plan.feedbackKey
-	input.ArtifactRework, err = json.Marshal(packet)
+	input.ArtifactRework, err = contextpack.MarshalPrompt(packet)
 	if err != nil {
 		return "", err
 	}
@@ -199,10 +199,14 @@ func pageArtifactFeedback(tx domain.Transaction, turnID domain.ID, input *contex
 	for _, group := range batch.Groups {
 		count += len(group.Items)
 	}
-	if len(input.ArtifactRework) > 64<<20 {
-		return &contextpack.BudgetError{Required: len(input.ArtifactRework), Limit: 64 << 20}
+	body, err := json.Marshal(batch)
+	if err != nil {
+		return err
 	}
-	if err := tx.SaveArtifactPacket(turnID, attachment, input.ArtifactRework); err != nil {
+	if len(body) > 64<<20 {
+		return &contextpack.BudgetError{Required: len(body), Limit: 64 << 20}
+	}
+	if err := tx.SaveArtifactPacket(turnID, attachment, body); err != nil {
 		return err
 	}
 	plan.feedbackPaged = true

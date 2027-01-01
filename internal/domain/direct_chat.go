@@ -84,6 +84,7 @@ type DirectSession struct {
 	Delivered     int64
 	Sandboxed     bool   `json:",omitempty"`
 	BotRosterJSON string `json:",omitempty"`
+	SkillSentMask string `json:",omitempty"`
 }
 
 type DirectMessageInput struct {

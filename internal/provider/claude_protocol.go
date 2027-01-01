@@ -24,6 +24,7 @@ type claudeConnection struct {
 	cancel              <-chan struct{}
 	accept              func(sessionID string) error
 	accepted            bool
+	warm                bool
 	activity            *activitySink
 	sessionID           string
 	lastModel           string
@@ -140,8 +141,11 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 		if json.Unmarshal(raw, &frame) != nil {
 			return info, protocolError
 		}
-		if frame.Type == "system" && frame.Subtype == "init" && info.SessionID == "" && c.validSessionID(frame.SessionID) {
-			info.SessionID = frame.SessionID
+		if frame.Type == "system" && frame.Subtype == "init" && frame.ParentToolID == "" {
+			if !c.validSessionID(frame.SessionID) || c.sessionID != "" && c.sessionID != frame.SessionID {
+				return info, protocolError
+			}
+			info.SessionID, c.sessionID = frame.SessionID, frame.SessionID
 			continue
 		}
 		if frame.Type != "control_response" {
@@ -178,7 +182,12 @@ func (c *claudeConnection) initialize() (claudeInitInfo, error) {
 
 func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, error) {
 	var out claudeTurnResult
-	continuation := c.sessionID != ""
+	if req.NativeSessionID != "" {
+		if !c.validSessionID(req.NativeSessionID) || c.sessionID != "" && req.NativeSessionID != c.sessionID {
+			return out, protocolError
+		}
+		c.sessionID = req.NativeSessionID
+	}
 	var calls claudeCallStream
 	var limit claudeLimit
 	var assistantError string
@@ -241,7 +250,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 		if json.Unmarshal(raw, &frame) != nil {
 			return out, protocolError
 		}
-		if continuation {
+		if c.warm {
 			if !out.initialized && (frame.Type != "system" || frame.Subtype != "init" || frame.SessionID != c.sessionID) {
 				return out, protocolError
 			}
@@ -249,7 +258,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				return out, protocolError
 			}
 		}
-		if frame.SessionID != "" && c.sessionID == "" && c.validSessionID(frame.SessionID) {
+		if frame.ParentToolID == "" && c.sessionID == "" && c.validSessionID(frame.SessionID) {
 			c.sessionID = frame.SessionID
 		}
 		rootFrame := frame.ParentToolID == "" && frame.SessionID == c.sessionID && c.sessionID != ""
@@ -259,12 +268,11 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				return out, err
 			}
 		case "system":
-			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
-				out.initialized = true
-				if c.sessionID != frame.SessionID {
-					limit, assistantError = claudeLimit{}, ""
+			if frame.Subtype == "init" && frame.ParentToolID == "" {
+				if !rootFrame {
+					return out, protocolError
 				}
-				c.sessionID = frame.SessionID
+				out.initialized = true
 			}
 		case "stream_event":
 			if rootFrame {
@@ -278,6 +286,9 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				}
 			}
 		case "assistant":
+			if frame.SessionID != c.sessionID || c.sessionID == "" {
+				continue
+			}
 			if rootFrame {
 				assistantError = ""
 				_ = json.Unmarshal(frame.Error, &assistantError)
@@ -302,14 +313,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			}
 		case "result":
 			if !rootFrame {
-				if continuation {
-					return out, protocolError
-				}
-				out.initialized = false
-				limit, assistantError = claudeLimit{}, ""
-			}
-			if c.validSessionID(frame.SessionID) {
-				c.sessionID = frame.SessionID
+				return out, protocolError
 			}
 			out.accepted = true
 			if !c.accepted && c.accept != nil {
@@ -343,7 +347,7 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 				} else if assistantError == "billing_error" {
 					out.reason = "账号计费异常，请检查余额与付款设置"
 					out.text = ""
-				} else if len(questions.requests) == 0 && strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
+				} else if len(questions.requests) == 0 && claudeCacheKeyRejection(frame.Result) {
 					out.promptCacheRejected = true
 				}
 			} else {
@@ -358,6 +362,12 @@ func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, err
 			return out, nil
 		}
 	}
+}
+
+func claudeCacheKeyRejection(result string) bool {
+	message := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(result)), "api error: ")
+	return strings.HasPrefix(message, "400 ") && strings.Contains(message, "prompt_cache_key") &&
+		(strings.Contains(message, "extra inputs are not permitted") || strings.Contains(message, "not supported") || strings.Contains(message, "unknown field"))
 }
 
 func (c *claudeConnection) validSessionID(id string) bool {

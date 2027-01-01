@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,5 +86,61 @@ func TestCodexColdSteerRequiresMatchingNativeIdentity(t *testing.T) {
 				t.Fatalf("reconciliation = %+v, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCodexColdProfile(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	driver := newCodexDriver(nil, root)
+	defer driver.Close()
+	launch := func(id domain.ID) string {
+		t.Helper()
+		worker := &sessionWorker[codexProtocol]{}
+		worker.scope.binary.Path = "/bin/echo"
+		turn := &sessionTurn[codexProtocol]{sessionWorker: worker}
+		cmd, err := driver.prepareCodex(turn, domain.RunRequest{SessionID: id, CWD: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer worker.dispose()
+		dir := worker.dir
+		if !slices.Contains(cmd.Environ(), "CODEX_HOME="+dir) {
+			t.Fatal("wrong CODEX_HOME")
+		}
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || filepath.Dir(dir) != root {
+			t.Fatalf("unexpected profile %q: %v", dir, err)
+		}
+		if history, err := os.Readlink(filepath.Join(dir, "sessions")); err != nil || history != codexHistory(root, id) {
+			t.Fatalf("unexpected history for %q: %s, %v", id, history, err)
+		}
+		return dir
+	}
+	const session = "private/../chat"
+	first := launch(session)
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Fatalf("profile survived shutdown: %v", err)
+	}
+	if launch(session) != first || launch("chat") == first || launch("") == launch("") {
+		t.Fatal("cold launches must keep the same profile path only within a non-empty session")
+	}
+	if err := os.Mkdir(first, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if launch(session) == first {
+		t.Fatal("used an occupied profile")
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home, first); err != nil {
+		t.Fatal(err)
+	}
+	if launch(session) == first {
+		t.Fatal("used a symlink as a profile")
+	}
+	if target, err := os.Readlink(first); err != nil || target != home {
+		t.Fatalf("replaced another profile: %v", err)
 	}
 }

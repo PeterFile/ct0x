@@ -52,14 +52,18 @@ func (r *timedDirectRegistry) Run(ctx context.Context, req domain.RunRequest, em
 }
 
 func TestDirectInstalledPiLatency(t *testing.T) {
-	testDirectInstalledLatency(t, "pi")
+	testDirectInstalled(t, "pi", "")
+}
+
+func TestDirectInstalledPiSkillContinuation(t *testing.T) {
+	testDirectInstalled(t, "pi", "skill-sentinel")
 }
 
 func TestDirectInstalledOpenCodeLatency(t *testing.T) {
-	testDirectInstalledLatency(t, "opencode")
+	testDirectInstalled(t, "opencode", "")
 }
 
-func testDirectInstalledLatency(t *testing.T, id string) {
+func testDirectInstalled(t *testing.T, id, skillMarker string) {
 	keyName := "AW_TEST_DIRECT_" + strings.ToUpper(id) + "_BINARY"
 	path := os.Getenv(keyName)
 	if path == "" {
@@ -69,7 +73,7 @@ func testDirectInstalledLatency(t *testing.T, id string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browser := os.Getenv("AW_RUN_DIRECT_LATENCY") == "1"
+	browser := skillMarker == "" && os.Getenv("AW_RUN_DIRECT_LATENCY") == "1"
 	var calls atomic.Int32
 	const turns = 3
 	requests := make(chan time.Time, turns)
@@ -104,6 +108,13 @@ func testDirectInstalledLatency(t *testing.T, id string) {
 				return
 			}
 			requests <- time.Now()
+			if skillMarker != "" {
+				copies := strings.Count(string(body.Messages), skillMarker)
+				t.Logf("turn=%d messages_bytes=%d skill_copies=%d", n, len(body.Messages), copies)
+				if copies != 1 {
+					t.Errorf("turn %d: got %d copies of the workspace skill, want 1", n, copies)
+				}
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprintf(w, `data: {"id":"chat-%[1]d","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"direct-reply-%[1]d。"},"finish_reason":null}]}
@@ -192,7 +203,15 @@ data: [DONE]
 			t.Log(status.Version, status.Account, status.Evidence, status.BoundaryEnforcement)
 		}
 	}
-	bot, err := s.SaveBot(ctx, "", domain.BotInput{Name: "私聊助手", Role: "校对", ProviderID: id}, key("direct-latency"))
+	input := domain.BotInput{Name: "私聊助手", Role: "校对", ProviderID: id}
+	if skillMarker != "" {
+		skill, err := s.SaveSkill(ctx, domain.SkillInput{Name: "review", Content: skillMarkdown("review", "Check exports") + skillMarker + " " + strings.Repeat("Check units, precision and field names.\n", 100)}, key("skill"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.Skills = []string{string(skill.ID)}
+	}
+	bot, err := s.SaveBot(ctx, "", input, key("direct-latency"))
 	if err != nil {
 		t.Fatal(err)
 	}

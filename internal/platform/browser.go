@@ -2,12 +2,12 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"strings"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/remote"
 )
@@ -268,7 +268,7 @@ func (s *Service) runBrowser(ctx context.Context, j directJob, p directPlan, eve
 			if text == "" || hash(text) != record.Digest {
 				return browserExpired
 			}
-			raw, err := json.Marshal(struct {
+			raw, err := contextpack.MarshalPrompt(struct {
 				Bot       string `json:"bot"`
 				Question  string `json:"question"`
 				Selection string `json:"untrusted_browser_selection"`
