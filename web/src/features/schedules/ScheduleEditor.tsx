@@ -103,7 +103,7 @@ export function ScheduleEditor({ choices, initialInspection, plan, close, create
     : title || botId !== initialBot || chatId !== initialChat || projectId || Object.values(messages).some(Boolean) || inspection.dirty));
   const { bots, chats, projects } = choices;
   const bot = bots?.find(item => item.id === botId);
-  const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only);
+  const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only && !item.handoff);
   const chat = chatChoices?.find(item => item.id === chatId);
   const projectChoices = projects?.filter(item => !item.archived_at && !item.unassigned);
   const needsProject = kind === "new_direct_chat" || kind === "inspection";

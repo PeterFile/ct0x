@@ -444,6 +444,50 @@ it("团队只读设备明确标出共享范围且不显示 Bot 选择入口", as
   expect(app.fetch.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
 });
 
+it.each([
+  { workspace: true, team: { id: "team-a" } },
+  { workspace: true, team: undefined },
+  { workspace: false, team: undefined },
+])("远端工作区模式 %o 按发送人区分交接回报，不把只读交接误报成项目删除", async ({ workspace, team }) => {
+  const app = fixture(selected, workspace, false, team);
+  const chats = [
+    { id: "b", title: "原聊", bot_id: "bot", bot_name: "小林" },
+    { id: "peer-chat", title: "交接记录", bot_id: "peer", bot_name: "小圆", read_only: true, handoff: true },
+  ];
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (url === "/api/v1/conversations") return Response.json({
+      team_host_id: team?.id,
+      bots: workspace ? chats.map(chat => ({ id: chat.bot_id, name: chat.bot_name, team_host_id: team?.id })) : [],
+      items: chats.map(chat => ({ direct_chat_id: chat.id })),
+    });
+    if (url === "/api/v1/direct-chats?limit=100") return Response.json(page(chats));
+    if (url === path + "/messages?limit=50") return Response.json(page(["peer", "unknown-peer", "bot"].map((sender_id, index) => ({
+      ...original, id: "report" + index, inherited_author: undefined, source_kind: "member", sender_id,
+      sequence: index + 1, content: ["同伴回报", "未知回报", "本聊回复"][index],
+    }))));
+    if (url === "/api/v1/direct-chats/peer-chat/messages?limit=50") return Response.json(page([
+      { ...original, direct_chat_id: "peer-chat", sender_id: "peer", inherited_author: undefined, source_kind: "member", content: "收件会话" },
+    ]));
+    if (url === "/api/v1/direct-chats/peer-chat/activity") return Response.json({});
+    return app.fetch(url, options);
+  });
+  if (workspace) {
+    await waitFor(() => expect(app.streams).toHaveLength(1));
+    act(() => app.streams[0].onopen?.());
+  }
+  fireEvent.click(await screen.findByText("原聊"));
+  for (const [text, name] of [["同伴回报", "小圆"], ["未知回报", "unknown-peer"], ["本聊回复", "小林"]]) {
+    const row = (await screen.findByText(text)).closest("article")!;
+    expect(within(row).getByText(name)).toBeVisible();
+  }
+  fireEvent.click(screen.getByText("交接记录"));
+  expect(await screen.findByText("收件会话")).toBeVisible();
+  if (workspace) expect(screen.getByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(screen.queryByText(/关联项目已永久删除/)).toBeNull();
+  expect(screen.queryByLabelText("消息内容")).toBeNull();
+  expect(screen.queryByLabelText("从此消息创建分支")).toBeNull();
+});
+
 it("打开可用私聊后能输入消息和发起分支", async () => {
   await connected();
   fireEvent.click(await screen.findByText("校对"));

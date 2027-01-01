@@ -30,7 +30,7 @@ type memoryDirective struct {
 
 func parseMemoryDirective(text string) memoryDirective {
 	text = strings.TrimSpace(text)
-	if len(text) > domain.MaxBotDocumentBytes || strings.ContainsAny(text, "\n\r\x00") {
+	if len(text) > domain.MaxBotDocumentBytes || strings.ContainsAny(text, "\n\r\x00") || directContactRule(text) != "" {
 		return memoryDirective{}
 	}
 	if memoryQuestion.MatchString(strings.TrimRight(text, "。？！.!?")) {

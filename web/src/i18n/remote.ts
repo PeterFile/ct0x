@@ -1,6 +1,9 @@
 import { translator } from "./index";
 
 const errors = {
+  "多人分工或共享文件需要整份确认，未发送。单人交接请只写一位收件人的文字任务。": "Multiple recipients or shared files require review of the whole request. Nothing was sent. Enter a text task for one recipient.",
+  "交接指令不明确，未发送。请单独写明现在要发送的内容。": "The handoff is unclear. Nothing was sent. Enter only the message to send now.",
+  "交接对象、权限或执行配置已变化，请重新发起交接": "The recipient, permissions or runner settings have changed. Start a new handoff.",
   "工作区已有同名 Bot，请换名后重新规划": "A Bot with this name already exists in the workspace. Try a different name.",
   "Bot 配置已更新，请重新规划": "Bot settings changed. Request a new plan.",
   "组队方案已过期，请重新规划": "This team plan expired. Request a new plan.",
@@ -443,6 +446,7 @@ export const t = translator({
   "正在安排": "Scheduling",
   "建分支": "Branch",
   "无法读取频道成员，{0}": "Could not load channel members. {0}",
+  "此交接会话仅供核对，请在原私聊继续。": "This handoff is read-only. Continue in the original chat.",
   "关联项目已永久删除。此私聊仅保留只读历史。": "The linked project was permanently deleted. This direct chat is now read-only.",
   "项目或频道当前只读，仅可查看历史。": "The project or channel is read-only. You can only view its history.",
   "任务已创建，等待主机执行。": "Task created. Waiting for the host to start it.",

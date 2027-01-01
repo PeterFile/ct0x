@@ -60,7 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(chats: DirectChat[] = [], withProject = false) {
+function setup(chats: DirectChat[] = [], withProject = false, peers: (typeof bot)[] = []) {
   const reads: string[] = [];
   const writes: { path: string; body: unknown; key: string | null }[] = [];
   const feeds = new Map<string, Message[]>();
@@ -112,7 +112,7 @@ function setup(chats: DirectChat[] = [], withProject = false) {
     reads.push(url);
     if (path === base + "/workspace") return Response.json({ id: "ws", name: "本机工作台" });
     if (path === base + "/conversations") return options.botFailure ? Response.json({ error: { message: "目录不可用" } }, { status: 503 }) : Response.json({
-      bots: [{ ...bot, primary_chat_id: chats[0]?.id }],
+      bots: [{ ...bot, primary_chat_id: chats[0]?.id }, ...peers],
       items: [...chats.map(chat => ({ direct_chat_id: chat.id, pinned: false })),
         ...withProject ? [{ channel: { id: "c", project_id: project.id, name: "日常" }, pinned: false }] : []],
     });
@@ -133,6 +133,44 @@ function setup(chats: DirectChat[] = [], withProject = false) {
   vi.stubGlobal("fetch", fetcher);
   return { reads, writes, feeds, activities, options, fetcher, reconcile, questions };
 }
+
+it("交接回报显示实际收件人的头像和姓名，只读收件会话保留核对入口", async () => {
+  const peer = { ...chat(b, "校对记录"), handoff: true, bot_id: "peer", bot_name: "小月", bot_avatar: { shape: "leaf", tint: "cyan" } };
+  const { feeds, activities, writes } = setup([chat(a, "工作日报"), peer], false, [
+    { ...bot, id: peer.bot_id, name: peer.bot_name, avatar: peer.bot_avatar },
+    { ...bot, id: "replacement", name: "小圆" },
+  ]);
+  feeds.set(a, [
+    { ...message(a, "@小圆：核对名单"), sender_id: "user", source_kind: "local_user_chat", handoff_request: true },
+    { ...message(a, "收到 小圆 的回复", 2), sender_id: "platform", source_kind: "platform" },
+    { ...message(a, "漏了两行日期", 3), sender_id: peer.bot_id },
+  ]);
+  feeds.set(b, [{ ...message(b, "仅供核对"), sender_id: peer.bot_id }]);
+  activities.set(b, { turn_id: "unconfirmed", state: "unknown" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 工作日报" }));
+  const report = (await screen.findByText("漏了两行日期")).closest("article")!;
+  expect(await screen.findByRole("button", { name: "分享网页" })).toBeVisible();
+  expect(report.querySelector("header svg.avatar-art")).toHaveAttribute("data-shape", "leaf");
+  expect(within(report).getByText("小月")).toHaveAttribute("data-member-tint", "cyan");
+  expect(within(report).getByRole("button", { name: "查看 Bot 小月" })).toBeVisible();
+  expect(screen.getByText("收到 小圆 的回复").closest("article")).toHaveAttribute("data-system", "true");
+  for (const text of ["@小圆：核对名单", "收到 小圆 的回复"]) {
+    const original = screen.getByText(text).closest("article")!;
+    expect(within(original).queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+    expect(within(original).queryByRole("button", { name: "与小圆私聊" })).toBeNull();
+  }
+  fireEvent.click(button("私聊 校对记录"));
+  expect(await screen.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "校对记录" })).toHaveAccessibleDescription(/只读/);
+  expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "分享网页" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "核对私聊执行" })).toBeVisible();
+  const row = (await screen.findByText("仅供核对")).closest("article")!;
+  fireEvent.click(within(row).getByRole("button", { name: "消息操作" }));
+  expect(screen.getByRole("menu", { name: "消息操作" })).not.toHaveTextContent("从此处分支");
+  expect(writes).toEqual([]);
+});
 
 it("私聊按时间间隔分段，系统通知保留操作，执行步骤跟随本轮活动", async () => {
   const { feeds, activities } = setup([chat(a, "整理文档")]);
@@ -231,6 +269,40 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   fireEvent.click(actor);
   expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe(bot.id);
   expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(writes).toEqual([]);
+});
+
+it("私聊普通事件核实当前身份，旧交接提示即使同名也不自动跳转", async () => {
+  const stale = { ...chat(b, "更名前的私聊"), bot_id: "old" };
+  const { feeds, writes } = setup([chat(a, "原私聊"), stale], false, [
+    { ...bot, id: "old", name: "新名字" }, { ...bot, id: "long", name: "林青山" },
+  ]);
+  const notices = [
+    "已创建 Bot 林青山。", "已创建 Bot 赵林青。", "林青山已添加例行任务",
+    "等待你确认是否发给 林青", "已发消息给 林青", "已取消发给 林青 的消息", "收到 林青 的回复",
+    "来自 林青 私聊的交接", "林青 的交接结果未知，请在交接会话核对原执行", "林青 未完成交接，授权已变化",
+    "已记住，林青 联系其他 Bot 前会先问你", "已记住，林青 不会再私下联系其他 Bot", "已允许 林青 按你的指令联系其他 Bot",
+  ];
+  const event = (chatId: string, text: string, seq = 1) => ({
+    ...message(chatId, text, seq), source_kind: "platform" as const, sender_id: "platform",
+  });
+  feeds.set(a, [...notices, "林青已添加例行任务"].map((text, index) => event(a, text, index + 1)));
+  feeds.set(b, [event(b, "林青已更新例行任务")]);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 原私聊" }));
+  const list = within(await screen.findByRole("region", { name: "消息时间线" }));
+  const ordinary = await list.findByRole("button", { name: "与林青私聊" });
+  expect(ordinary).toHaveTextContent(/^林青$/);
+  expect(ordinary.closest("article")).toHaveTextContent("林青已添加例行任务");
+  for (const text of notices) {
+    const row = list.getByText(text).closest("article")!;
+    expect(within(row).queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^与.+私聊$/ })).toBeNull();
+  }
+  fireEvent.click(button("私聊 更名前的私聊"));
+  const staleRow = (await screen.findByText("林青已更新例行任务")).closest("article")!;
+  expect(within(staleRow).queryByRole("button", { name: "查看 Bot 林青" })).toBeNull();
+  expect(within(staleRow).queryByRole("button", { name: "与林青私聊" })).toBeNull();
   expect(writes).toEqual([]);
 });
 
@@ -1163,6 +1235,22 @@ it("私聊和 Bot 列表更新失败后分别重读，保留原列表，不创�
   fireEvent.click(button(bot.name));
   await screen.findByRole("heading", { name: "旧会话" });
   expect(writes).toHaveLength(0);
+});
+
+it("交接记录的 Bot 侧栏仅供核对，不加载记忆、技能或定时计划", async () => {
+  const { fetcher, reads } = setup([{ ...chat(a, "收件记录"), handoff: true }]);
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === base + "/bots/bot") return Response.json({ ...bot, workspace_id: "ws" });
+    return fetcher(url, init);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 收件记录" }));
+  fireEvent.click(button("Bot 侧栏"));
+  const panel = within(screen.getByRole("complementary", { name: "Bot 详情" }));
+  expect(await panel.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
+  expect(panel.queryByRole("tab")).toBeNull();
+  expect(panel.queryByRole("button", { name: "新建计划" })).toBeNull();
+  expect(reads.some(url => /\/bots\/bot\/(memory|skills|schedules)/.test(url))).toBe(false);
 });
 
 it("私聊侧栏按会话切换，旧 Bot 的迟到响应不会覆盖当前身份和只读保护", async () => {

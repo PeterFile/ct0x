@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -115,6 +116,14 @@ func (s *Service) readableDirectChat(r domain.Reader, id domain.ID) (domain.Dire
 }
 
 func (s *Service) directChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
+	c, err := s.activeDirectChat(r, id)
+	if err == nil && c.Handoff {
+		return domain.DirectChat{}, domain.Problem{Code: domain.Forbidden, Message: "交接会话仅供核对，请在原私聊继续"}
+	}
+	return c, err
+}
+
+func (s *Service) activeDirectChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
 	c, err := s.readableDirectChat(r, id)
 	if err == nil && c.ReadOnly {
 		return domain.DirectChat{}, domain.Problem{Code: domain.Forbidden, Message: "关联项目已永久删除，此私聊仅能查看历史消息，不能发送或访问附件"}
@@ -126,7 +135,7 @@ func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op strin
 	var c domain.DirectChat
 	return guardedMutation(ctx, s, op, domain.LocalUser, id, m, func(tx domain.Transaction) error {
 		var err error
-		c, err = s.directChat(tx, id)
+		c, err = s.activeDirectChat(tx, id)
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
 		return change(tx, events, c)
@@ -290,6 +299,12 @@ func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transactio
 			emit(events, domain.EventDirectChat, domain.Scope{}, id)
 			return out, nil
 		}
+		if handled, err := s.directHandoffCommand(ctx, tx, events, c, origin, in, msg); handled {
+			if err == nil {
+				out.Message, err = tx.DirectMessage(id, msg.ID)
+			}
+			return out, err
+		}
 	}
 	if admission == nil {
 		admission, err = s.admitDirectMessage(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
@@ -322,7 +337,30 @@ func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.Dire
 		if err != nil || c.ReadOnly {
 			return domain.DirectActivity{}, err
 		}
-		return r.DirectActivity(id)
+		a, err := r.DirectActivity(id)
+		if err == nil && !c.Handoff {
+			a.Handoffs, err = r.PendingHandoffs(id)
+			for i, item := range a.Handoffs {
+				if privateHandoff(item) {
+					a.Handoffs[i].Blocked = true
+					a.Handoffs[i].Content = ""
+					a.Handoffs[i].RecipientName = publicHandoffText(item.RecipientName)
+					continue
+				}
+				h, err := r.BotHandoff(id, item.ID)
+				if err != nil {
+					return domain.DirectActivity{}, err
+				}
+				if _, err := s.pendingHandoffTarget(ctx, r, c, h); err != nil {
+					var code domain.Code
+					if !errors.As(err, &code) || code == domain.Internal {
+						return domain.DirectActivity{}, err
+					}
+					a.Handoffs[i] = domain.HandoffPreview{ID: item.ID, Blocked: true, RecipientChanged: true}
+				}
+			}
+		}
+		return a, err
 	})
 	if err == nil && (a.State == domain.RunStarting || a.State == domain.RunRunning) {
 		if stream, ok := s.directStreams.Load(a.TurnID); ok {

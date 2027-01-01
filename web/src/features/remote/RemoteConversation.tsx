@@ -190,6 +190,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     const directory = new Map(bots.filter(bot => bot.team_host_id === row.group?.id).map(bot => [bot.id, bot]));
     return new Map((roster ?? []).map(member => [member.id, directory.get(member.bot_id ?? "")]));
   }, [row.group, roster, bots]);
+  const directBotNames = useMemo(() => new Map(bots.map(bot => [bot.id, bot.name])), [bots]);
   const version = chat ? eventRevision(changes, "direct_chat", { entity_id: chat.id })
     : Math.max(eventRevision(changes, "message", scope), eventRevision(changes, "delivery", scope), eventRevision(changes, "turn", scope));
   const feed = useFeed(path, version + revision, online, undefined, scope?.project_id ?? chat?.project_id ?? "", changes.reset);
@@ -255,7 +256,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
             prev.source_kind === message.source_kind && prev.created_at?.slice(0, 10) === message.created_at?.slice(0, 10);
           const kind = message.sender_id === "user" ? "user" : message.source_kind === "platform" ? "system" : "member";
           const author = message.inherited_author || (kind === "user" ? t("我") : kind === "system" ? t("系统") :
-            chat?.bot_name || names.get(message.sender_id)?.recipient || message.sender_id);
+            chat ? chat.bot_id === message.sender_id ? chat.bot_name : directBotNames.get(message.sender_id) || message.sender_id :
+              names.get(message.sender_id)?.recipient || message.sender_id);
           const bot = kind === "member" ? participants?.get(message.sender_id) : undefined;
           const joined = row.group && kind === "system" && message.content.match(/^(.+) (加入了群聊|退出了群聊)$/su);
           const quote = message.reply_to_message_id && messages?.get(message.reply_to_message_id);
@@ -308,7 +310,8 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
       {members.error && <p role="alert">{t("无法读取频道成员，{0}", members.error)}</p>}
       {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
       {!timeline.following && <Button variant="link" onClick={timeline.latest}>{t("返回最新消息")}</Button>}
-      {readOnly ? <p className="channel-read-only" role="status">{chat ? t("关联项目已永久删除。此私聊仅保留只读历史。") : t("项目或频道当前只读，仅可查看历史。")}</p> : <>
+      {readOnly ? <p className="channel-read-only" role="status">{chat?.handoff ? t("此交接会话仅供核对，请在原私聊继续。") :
+        chat ? t("关联项目已永久删除。此私聊仅保留只读历史。") : t("项目或频道当前只读，仅可查看历史。")}</p> : <>
         <Activity row={row} events={events} names={names} revision={version} settled={reload} />
         <RemoteComposer path={path} teamHostID={row.group?.id} online={online && (!row.group || available)} writes={writes} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
           sent={message => {

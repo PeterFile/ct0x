@@ -32,7 +32,7 @@ import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
-import { BotLink, BotLinks, BotText } from "./BotLink";
+import { BotLink, BotLinks, BotMatcher, BotText, DirectNoticeNames } from "./BotLink";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -305,7 +305,7 @@ export function Chat({
   onDecision, onAnswer, checkin,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
-  const readOnly = Boolean(archived || direct?.read_only || directCheck);
+  const readOnly = Boolean(archived || direct?.read_only || direct?.handoff || directCheck);
   const identity = useIdentity(direct?.bot_id ?? "");
   const filesUnavailable = Boolean(direct && readOnly);
   const draftKey = draftStorageKey(streamKey(path, subareaId));
@@ -668,7 +668,11 @@ export function Chat({
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || pickerBlocked;
   const label = (message: Quote) => {
     if (message.inherited_author) return message.inherited_author;
-    if (direct && message.source_kind === "member" && message.sender_id === direct.bot_id) return direct.bot_name;
+    if (direct && message.source_kind === "member") {
+      if (message.sender_id === direct.bot_id) return direct.bot_name;
+      const peer = branchList?.chats?.find(chat => chat.bot_id === message.sender_id);
+      if (peer) return peer.bot_name;
+    }
     if (message.source_kind === "member") return authors.get(message.sender_id)?.name ?? names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
     if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return t("你");
     return t(sourceLabels[message.source_kind]);
@@ -1366,6 +1370,7 @@ export function Chat({
             </>;
             const grouped = !share && consecutive && !gap && !interrupted;
             const inherited = !!message.inherited_author;
+            const fromPeer = direct && message.source_kind === "member" && message.sender_id !== direct.bot_id;
             const focusable = message.source_kind === "local_user_chat" || jump?.source && timeline.located === message.id;
             const steps = inherited ? undefined : replies.attached.get(message.id) ?? message.reply_steps;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
@@ -1395,12 +1400,7 @@ export function Chat({
             const references = <MessageReferences message={message} latest={taskId} task={linkedTask}
               subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
             const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
-            const content = direct && message.has_bot_lookup ?
-              message.source_kind === "platform" && message.sender_id === "platform" && message.direct_chat_id === direct.id &&
-              activityFresh && !direct.branch && !inherited && !filesUnavailable ?
-                <DirectLookup chat={direct.id} message={message.id} revision={(branchList?.botRevision ?? 0) + (resetRevision ?? 0)} /> :
-                <div className="chat-markdown"><p>{message.content}</p></div> :
-              receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
+            const body = <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
               groupAddress={botGroup && !subareaId && !message.subarea_id && !message.task_id &&
@@ -1408,6 +1408,15 @@ export function Chat({
               references={message.references} members={memberById} tasks={tasksById}
               hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
+            const directNotice = direct && message.source_kind === "platform";
+            const plainNames = direct && (direct.handoff || message.handoff_request);
+            const content = direct && message.has_bot_lookup ?
+              message.source_kind === "platform" && message.sender_id === "platform" && message.direct_chat_id === direct.id &&
+              activityFresh && !direct.branch && !inherited && !filesUnavailable ?
+                <DirectLookup chat={direct.id} message={message.id} revision={(branchList?.botRevision ?? 0) + (resetRevision ?? 0)} /> :
+                <div className="chat-markdown"><p>{message.content}</p></div> :
+              receipt || (plainNames ? <BotMatcher value={undefined}>{body}</BotMatcher> :
+                directNotice ? <DirectNoticeNames botId={direct.bot_id} name={direct.bot_name} text={message.content}>{body}</DirectNoticeNames> : body);
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const branchAction = !readOnly && branchList && message.subarea_id === subareaId && inChat(message, path) &&
@@ -1510,8 +1519,13 @@ export function Chat({
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {(grouped || outgoing) && timestamp}
                 <div className="message-body">
-                  {grouped || outgoing || direct && !inherited ? <span className="sr-only">{label(message)}{author && " " + author.description}</span> : <header>
-                    <span className="message-heading">
+                  {grouped || outgoing || direct && !inherited && !fromPeer ? <span className="sr-only">{label(message)}{author && " " + author.description}</span> : <header>
+                    {fromPeer && !inherited ? <BotLink botId={message.sender_id} plain>
+                      <span className="message-heading">
+                        <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />
+                        <span className="message-author"><MemberName id={message.sender_id} tinted>{label(message)}</MemberName></span>
+                      </span>
+                    </BotLink> : <span className="message-heading">
                       {inherited ? <Icon name="journal" size={16} /> :
                         sender ? <MemberAvatar member={sender} author={author} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
@@ -1526,7 +1540,7 @@ export function Chat({
                           </BotLink>}
                         {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
                       </span>
-                    </span>
+                    </span>}
                     {timestamp}
                   </header>}
                   {questionCard || (constraint ? <ConstraintNotice match={constraint} message={message} /> :
@@ -1575,8 +1589,8 @@ export function Chat({
         {direct && !readOnly && feed.ready && !feed.failure && checkin}
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
-          {!readOnly && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
-            revision={messageRevision + Number(activityFresh)}
+          {!direct.read_only && !directCheck && !archived && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
+            revision={messageRevision + (branchList?.botRevision ?? 0) + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
         {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title={t("本页消息的文件变更读取失败")}
@@ -1634,6 +1648,7 @@ export function Chat({
       </div>}
       {readOnly && direct ? <div className="composer-notice">
         {direct.read_only ? <p role="status">{t("关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。")}</p> :
+          direct.handoff ? <p role="status">{t("此交接会话仅供核对，请在原私聊继续。")}</p> :
           directCheck === "unavailable" ? <AlertBanner size="sm" variant="danger" title={t("暂时无法核对关联项目，不能发送消息或打开附件。")} action={{ label: t("重新核对关联项目"), onClick: onDirectChange }} /> : <p role="status">{t("正在核对关联项目，暂时不能发送消息或打开附件。")}</p>}
         {drafted && <Disclosure variant="plain" label={t("查看未发送的草稿")}>
           {draft.quote && <p>{t("回复")} {plainMessageExcerpt(draft.quote.content)}</p>}

@@ -700,6 +700,21 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, "/api/v1/bots/{bot}/primary-chat", "", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (domain.DirectChat, error) {
 			return s.OpenPrimaryChat(q.ctx, q.id("bot"), m)
 		})),
+		localAccountRoute(read("/api/v1/me/bot-messaging", "", func(q request) (domain.BotMessaging, error) {
+			return s.BotMessaging(q.ctx)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/me/bot-messaging", "", http.StatusOK, func(q request, in domain.BotMessagingInput, m domain.Mutation) (domain.BotMessaging, error) {
+			if !localPromptRequest(q.r) {
+				return domain.BotMessaging{}, domain.Forbidden
+			}
+			return s.SetBotMessaging(q.ctx, in, m)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/handoffs/{handoff}", "", http.StatusOK, func(q request, in domain.HandoffDecision, m domain.Mutation) (domain.HandoffReceipt, error) {
+			if !localPromptRequest(q.r) {
+				return domain.HandoffReceipt{}, domain.Forbidden
+			}
+			return s.DecideHandoff(q.ctx, q.id("chat"), q.id("handoff"), in, m)
+		})),
 		localAccountRoute(read(directChatsPath, pageFields, func(q request) (domain.Page[domain.DirectChat], error) {
 			return s.DirectChats(q.ctx, q.page)
 		})),

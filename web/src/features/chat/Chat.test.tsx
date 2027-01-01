@@ -37,6 +37,30 @@ function page(...items: Message[]) {
   return Response.json({ items, next_cursor: "" });
 }
 
+it("联系人权限变化后重新核对空闲私聊的待审交接，不再提供失效的确认入口", async () => {
+  const direct = { id: "chat-a", bot_id: "lead", bot_name: "总管", bot_avatar: { shape: "star", tint: "blue" }, title: "确认交接",
+    unread: 0, created_at: scope.created_at, updated_at: scope.created_at };
+  const path = "/api/v1/direct-chats/" + direct.id;
+  const item = { id: "request", recipient_id: "peer", recipient_name: "小圆", content: "本次核对的文字" };
+  let changed = false;
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => url === path + "/activity"
+    ? Response.json({ handoffs: [changed ? { id: item.id, blocked: true, recipient_changed: true } : item] }) : page());
+  vi.stubGlobal("fetch", fetcher);
+  const props = chat([]).props;
+  const list = { projectRevision: 0, providerRevision: 0, refreshProjects: vi.fn(), refresh: vi.fn(), open: vi.fn(), manageBots: vi.fn() };
+  const view = (botRevision: number) => <Chat {...props} direct={direct} path={path} activityFresh onDirectChange={list.refresh}
+    branchList={{ ...list, botRevision }} />;
+  const mounted = render(view(1));
+  expect(await screen.findByRole("button", { name: "仅这一次" })).toBeEnabled();
+  expect(screen.getByText(item.content)).toBeVisible();
+  changed = true;
+  mounted.rerender(view(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "仅这一次" })).toBeNull());
+  expect(screen.queryByText(item.content)).toBeNull();
+  expect(screen.getByRole("button", { name: "取消交接" })).toBeEnabled();
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+});
+
 it("中英文切换更新消息日期和可访问名称，保留用户原文与草稿", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => page({ ...message, content: "发送" })));
   const props = chat([member]).props;

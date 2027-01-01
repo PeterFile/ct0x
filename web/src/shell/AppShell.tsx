@@ -44,7 +44,7 @@ export function AppShell({
   const searchComposing = useRef(false);
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) ||
-    item.id === "general" && "通用设置 界面语言 中文 简体中文 英文 英语 general language english chinese".includes(term) ||
+    item.id === "general" && "通用设置 界面语言 中文 简体中文 英文 英语 bot 间互发消息 私聊交接 general language english chinese messaging between bots handoff".includes(term) ||
     item.id === "remote" && "局域网配对设备扫码 lan pairing devices scan".includes(term) ||
     item.id === "reconcile" && "执行对账 reconciliation".includes(term) ||
     item.id === "skills" && "全局技能库 global skills".includes(term));

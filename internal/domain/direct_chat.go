@@ -54,6 +54,7 @@ type BranchMessage struct {
 }
 
 type DirectChat struct {
+	Handoff bool `json:"handoff,omitempty"`
 	DirectChatInput
 	Branch               *ChatBranch     `json:"branch,omitempty"`
 	ParentGeneration     int64           `json:"-"`
@@ -107,6 +108,7 @@ type DirectReconcileResult struct {
 }
 
 type DirectActivity struct {
+	Handoffs  []HandoffPreview  `json:"handoffs,omitempty"`
 	MessageID ID                `json:"message_id,omitempty"`
 	TurnID    ID                `json:"turn_id,omitempty"`
 	State     RunState          `json:"state,omitempty"`
@@ -129,6 +131,7 @@ type DirectTurn struct {
 }
 
 type DirectChatService interface {
+	BotHandoffService
 	BrowserDevice(context.Context, BrowserControl) (BrowserState, error)
 	SendBrowserMessage(context.Context, ID, BrowserMessage, Mutation) (MessageResult, error)
 	DirectLookup(context.Context, ID, ID) (DirectLookup, error)
@@ -151,6 +154,7 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	BotHandoffReader
 	DirectLookupNames(ID) ([]BotRosterEntry, error)
 	DirectLookup(ID, ID) (DirectLookup, error)
 	DirectTeamPlan(ID, ID) (DirectTeamPlan, error)
@@ -176,6 +180,7 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	BotHandoffTransaction
 	InsertBrowserRead(BrowserRead) error
 	GrantBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error
 	ConsumeBrowserRead(BrowserRead, BrowserGrant, string, time.Time) error

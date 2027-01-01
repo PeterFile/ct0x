@@ -1223,7 +1223,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
       page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
         updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "general" ? <GeneralSettings browserSharing={browserSharing} /> :
+      page === "general" ? <GeneralSettings browserSharing={browserSharing} botRevision={revision("bot")} /> :
       page === "remote" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
@@ -1337,7 +1337,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   return <AgentDirectory value={{
     loading: !("revision" in providers) || providers.revision !== providerRevision,
     error: providers.error, retry: () => invalidate("provider"),
-  }}><ChangeProjects value={availableProjects}><MemberIdentities members={members.data ?? emptyMembers} direct={direct}>
+  }}><ChangeProjects value={availableProjects}><MemberIdentities members={members.data ?? emptyMembers} direct={direct} chats={direct ? chats : undefined}>
     <MemberActivity runs={activity} fresh={activityFresh} offline={status === "offline"}
       decisions={decisions.error ? [] : channelDecisions}>
       <MemberWork value={{ revision: operationEvents.tasks.reduce((total, type) => total + revision(type, scope), 0), readOnly: scopeArchived,

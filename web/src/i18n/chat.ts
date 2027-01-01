@@ -1,6 +1,21 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "Bot 间互发消息": "Messaging between Bots",
+  "设置回执不符，请重新核对。": "The settings receipt did not match. Check the current settings.",
+  "关闭后，Bot 不能再接收新的私下交接，原交接也不会继续回传结果。": "When disabled, Bots cannot receive new handoffs or return results from earlier handoffs.",
+  "正在读取协作设置…": "Loading collaboration settings…",
+  "在私聊中交接": "Hand off work in a private chat",
+  "输入「发给小圆：请核对这份名单」或「@小圆：请核对这份名单」。请在完整的 Bot 名称后加冒号。只交接指定的文字，结果会回到原私聊。": "Enter “@Yuan Chen: Check this list”. Replace “Yuan Chen” with the Bot’s full name, including any spaces. Only the specified text is sent. The result comes back to the original chat.",
+  "你可以对单个 Bot 说「不要私下联系其他 Bot，先问我」「禁止联系其他 Bot」或「允许联系其他 Bot」。": "Tell a Bot “Ask me before contacting other Bots”, “Do not contact other Bots”, or “Allow contacting other Bots”.",
+  "交接回执不符，请核对原消息。": "The handoff receipt did not match. Check the original message.",
+  "确认交接": "Confirm handoff",
+  "无法核实交接内容、收件人或当前权限，未发送。请取消后重新核对。": "The request, recipient or current permissions could not be verified. Nothing was sent. Cancel and review the handoff.",
+  "交接含有敏感内容，已隐藏。请取消后重新填写。": "Sensitive handoff content is hidden. Cancel and enter a new message.",
+  "发送给 {0}？": "Send to {0}?",
+  "取消交接": "Cancel handoff",
+  "仅这一次": "Just this once",
+  "此交接会话仅供核对，请在原私聊继续。": "This handoff is read-only. Continue in the original chat.",
   "组队": "Plan team",
   "恢复连接后可核对团队和群聊的最新状态。": "Reconnect to check the latest team and group chat status.",
   "创建并建群": "Create Bots and group",
