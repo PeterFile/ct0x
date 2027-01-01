@@ -1,6 +1,12 @@
 import { translator } from "./index";
 
 const errors = {
+  "工作区已有同名 Bot，请换名后重新规划": "A Bot with this name already exists in the workspace. Try a different name.",
+  "Bot 配置已更新，请重新规划": "Bot settings changed. Request a new plan.",
+  "组队方案已过期，请重新规划": "This team plan expired. Request a new plan.",
+  "组队方案已处理，请查看最新结果": "This team plan was already reviewed. Check the latest result.",
+  "建群需要同一主机上的 2 到 6 个 Bot": "A group needs 2 to 6 Bots on the same host.",
+  "团队资料已变化，请重新核对成员和公开范围": "Team details changed. Review the members and sharing settings again.",
   "无法连接本机客户端，请重新打开。": "Could not connect to the local client. Reopen it.",
   "无法完成配对操作。": "Could not complete pairing.",
   "无法恢复网络连接，请重新打开客户端。": "Could not reconnect. Reopen the client.",

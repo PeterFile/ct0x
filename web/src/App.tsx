@@ -1081,6 +1081,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   };
   const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
+    groupRevision: revision("channel"),
+    openGroup: (project, channel) => {
+      invalidate("project");
+      invalidate("channel");
+      navigate(project, channel);
+    },
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: scheduleTargets.projects,
     projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
