@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import { Dialog } from "../../ui/Dialog";
 import { Drawer } from "../../ui/Drawer";
-import { PageHeader } from "../../ui/PageHeader";
+import { SettingsHeader } from "../../shell/SettingsHeader";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { t as skillText } from "../../i18n/skills";
 import { AlertBanner } from "../../ui/Alert";
@@ -208,7 +208,7 @@ function GlobalSkills({ context, write }: ViewProps) {
 
   const Modal = opening ? Dialog : Drawer;
   return <section className="skill-index" aria-label={t("技能列表")} tabIndex={-1}>
-    <PageHeader title={t("技能")} actions={<Button ref={importRef} type="button" variant="primary"
+    <SettingsHeader title={t("技能")} actions={<Button ref={importRef} type="button" variant="primary"
       disabled={context.readOnly || write.busy} onClick={() => openSkill(importView, importRef.current)}>
       <Icon name="plus" size={14} />{t("添加技能")}
     </Button>} />

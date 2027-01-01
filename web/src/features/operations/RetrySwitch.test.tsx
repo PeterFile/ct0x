@@ -65,7 +65,7 @@ it("重试切换收到旧执行回执时保留原请求，不重复启动", asyn
   const retry = pane.getByRole("button", { name: "重试切换" });
   await act(async () => { fireEvent.click(retry); });
   expect(retry).toBeDisabled();
-  expect(pane.getByText(/写入待确认/)).toBeVisible();
+  expect(pane.getByText(/收件箱/)).toBeVisible();
   expect(pendingWrites()).toMatchObject([{ path: path + "/attempts", body: { switch_id: "switch", active_attempt_id: "failed-run" } }]);
   fireEvent.click(retry);
   expect(writes).toHaveLength(1);

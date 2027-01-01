@@ -3,7 +3,7 @@ async page => {
   const button = (name, root = page) => root.getByRole("button", { name, exact: typeof name === "string" });
   const frame = page.locator(".write-journal");
   const capture = async (name, target) => {
-    await target.scrollIntoViewIfNeeded();
+    await target.click({ trial: true });
     const ok = await target.evaluate(async node => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = node.getBoundingClientRect();
@@ -21,7 +21,6 @@ async page => {
   await unread.waitFor({ state: "hidden" });
   const allow = button("仅允许本次");
   await page.getByText("git diff --stat", { exact: true }).waitFor();
-  await allow.click({ trial: true });
   await capture("permission-1440", allow);
   let writes = 0;
   await page.route("**/me/decisions/*/answer", async route => {
@@ -37,7 +36,6 @@ async page => {
   });
   await allow.click();
   await page.getByText("已核对本次变更。", { exact: true }).first().waitFor();
-  await button("工作区设置").click();
   let block = true;
   let reads = 0;
   await page.route("**/direct-chats/*/decisions*", async route => {
@@ -47,7 +45,7 @@ async page => {
     } else await route.continue();
   });
   const unavailable = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/decisions") && r.request().method() === "GET");
-  await button(/^写入待确认/).click();
+  await button("收件箱").click();
   await unavailable;
   const refresh = button("重新读取问题", frame);
   await refresh.waitFor();
@@ -63,7 +61,8 @@ async page => {
   await capture("verify-390", verify);
   await verify.click();
   await frame.getByText("本浏览器暂无待确认的写入", { exact: true }).waitFor();
-  await button("返回工作区").click();
+  await button("关闭收件箱").click();
+  await page.getByRole("dialog", { name: "收件箱" }).waitFor({ state: "hidden" });
   const history = page.getByRole("region", { name: "消息时间线" });
   const receipt = history.getByText(/^工作已恢复/);
   await receipt.waitFor();

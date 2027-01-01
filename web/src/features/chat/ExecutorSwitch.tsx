@@ -122,9 +122,9 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
         {directory.error && <AlertBanner size="sm" variant="danger" title={t("无法读取 Agent 目录，已保留选择。")} action={{ label: t("重新读取目录"), onClick: directory.retry, disabled: directory.loading }} />}
       </fieldset>}
     <AlertBanner id={warning} variant="warning" size="sm" announce={false}
-      title={t("{0}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。", stopping ? t("已请求停止本轮。") : t("立即切换会中断本轮，未保存的进度可能丢失。"))} />
+      title={t("{0}系统确认工作已停止、文件已保存且权限仍有效后才能接续。暂时无法继续时，请在收件箱检查结果。", stopping ? t("已请求停止本轮。") : t("立即切换会中断本轮，未保存的进度可能丢失。"))} />
     {write.feedback}
-    {unconfirmed && !write.busy && <p role="alert">{t("切换结果未知，请在「写入待确认」核对原请求。")}</p>}
+    {unconfirmed && !write.busy && <p role="alert">{t("切换结果未知，请在「收件箱」核对原请求。")}</p>}
     {targets.failed ? <AlertBanner size="sm" variant="danger" title={t("暂时无法核对当前运行，已保留选择。")} action={{ label: t("重新核对切换"), onClick: targets.retry, disabled: targets.loading }} /> : stale && <p role="alert">{t("本轮运行或切换请求已变化，请关闭后重新核对。")}</p>}
   </Dialog>;
 }

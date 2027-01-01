@@ -81,7 +81,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
           {expanded && <ChangeSummary run={run} onLocate={onLocate} placement="chat" />}
           <HoverCardGroup><ul className="chat-changes-list">
             {run.files.map(file => {
-              const repo = file.repository_name || file.repository_id;
+              const repo = file.repository_name || (file.repository_id && t("未命名仓库"));
               const label = (repo ? repo + " · " : "") + (file.old_path ? `${file.old_path} → ${file.path}` : file.path);
               const row = <button
                 type="button"

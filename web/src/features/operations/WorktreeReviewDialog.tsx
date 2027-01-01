@@ -8,7 +8,7 @@ import { Button } from "../../ui/Button";
 import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Icon } from "../../Icon";
 import { changeLabels, changeTones } from "../changes/Patch";
-import { ApiError, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
+import { ApiError, canCheckLocalWrite, checkRemoteWrite, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
 import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeSyncInput, WorktreeSyncResult, WorktreeThreeWayPlan } from "../../api/types";
 import { matchesSyncReceipt, type WorktreeCopy, type WorktreeOwner } from "../../api/worktrees";
 import { failure, useRead, type PanelContext, type Write } from "./shared";
@@ -54,6 +54,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const submittingSync = syncPreview === "submitting";
   const [syncError, setSyncError] = useState<string>();
   const [applyError, setApplyError] = useState<string>();
+  const [checkingReceipt, setCheckingReceipt] = useState(false);
   const [appliedBranch, setAppliedBranch] = useState<string>();
   const [chosenConflict, setChosenConflict] = useState<string>();
   const { request, revision } = context;
@@ -234,7 +235,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       target: taskTitle + " · " + identifier, action: t("同步工作树"), worktreeOwner, syncRepositoryName: tree.name,
       receipt: receipt => {
         if (!matchesSyncReceipt(receipt, worktreeOwner, body.revision)) {
-          throw new ApiError(0, { code: "unavailable", message: t("同步回执与原工作树不符，请到「写入待确认」核对原请求。") });
+          throw new ApiError(0, { code: "unavailable", message: t("同步回执与原工作树不符，请到「收件箱」核对原请求。") });
         }
         return t("工作树已同步，原副本已保留。");
       },
@@ -262,8 +263,29 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
   }
 
+  async function checkApply() {
+    if (!pending || checkingReceipt || write.busy) return;
+    setCheckingReceipt(true);
+    setApplyError(undefined);
+    try {
+      const receipt = await checkRemoteWrite(pending, new AbortController().signal) as WorktreeApplyResult | undefined;
+      if (!receipt) {
+        setApplyError(t("原请求和当前待核对范围不符，请在「收件箱」核对原请求。"));
+        return;
+      }
+      setAppliedBranch(receipt.branch);
+      setUnresolved(false);
+      setConfirming(undefined);
+      setSaved(undefined);
+    } catch {
+      setApplyError(t("尚未确认合回结果。请重新读取变更并检查目标分支。"));
+    } finally {
+      setCheckingReceipt(false);
+    }
+  }
+
   async function apply(mode: "confirm" | "reconcile") {
-    if (write.busy || context.readOnly) return;
+    if (write.busy || checkingReceipt || context.readOnly) return;
     let body: WorktreeApplyInput;
     if (mode === "reconcile" && reconcileRevision) {
       const original = pendingWrites().find(item => item.path === applyPath && item.method === "POST");
@@ -271,7 +293,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       if (original?.key !== previous || (original && (input?.revision !== reconcileRevision ||
         (original.worktreeBranch && original.worktreeBranch !== target) ||
         (input.new_branch && branchName(input.new_branch) !== target)))) {
-        setApplyError(t("原请求和当前待核对范围不符，请在「写入待确认」核对原请求。"));
+        setApplyError(t("原请求和当前待核对范围不符，请在「收件箱」核对原请求。"));
         return;
       }
       body = input ?? { revision: reconcileRevision };
@@ -305,7 +327,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
   }
 
-  return createPortal(<DialogSurface {...layer} ref={dialog} trigger={trigger} busy={write.busy}
+  return createPortal(<DialogSurface {...layer} ref={dialog} trigger={trigger} busy={write.busy || checkingReceipt}
     className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title} data-receipt={!!(applied || reconcileNeeded)}
     onCancel={event => {
       if (!syncing) return;
@@ -380,6 +402,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {applied && <p role="status">{t("已合回 {0}。", target || t("目标分支"))}</p>}
           {(!applied || pending) && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
           {syncError && <p role="alert">{syncError}</p>}
+          {checkingReceipt && <p role="status">{t("正在确认修改结果…")}</p>}
           {write.busy && <p role="status">{write.path === syncPath ? t("正在等待同步回执…") : t("正在等待合回回执…")}</p>}
           {reconcileNeeded && <p role="status">
             {!applyError && t("已确认的合回尚无最终回执。")}{!target ? t("缺少目标分支，请重新读取变更。") :
@@ -389,7 +412,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
             {t("原请求缺少目标分支记录。核对将沿用原请求标识，可能继续写入")} <code>{target}</code>{t("。")}
           </p>}
           {!applied && !reconcileNeeded && !recoverTarget && !write.busy && (unresolved || outstanding) && <p role="status">
-            {t("合回结果待核对。请重新读取变更，或到「写入待确认」核对原请求。")}
+            {t("合回结果待核对。请重新读取变更，或到「收件箱」核对原请求。")}
           </p>}
           {canApply && !active && saved && <p role="status">
             {saved.revision !== current?.revision || saved.source !== current?.branch || applyError ?
@@ -406,10 +429,12 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         </div>
         <div className="worktree-review-actions">
           <div className="worktree-read-actions">
-            <Button type="button" variant="ghost" onClick={reload} disabled={write.busy || refreshing}>{t("重新读取变更")}</Button>
+            <Button type="button" variant="ghost" onClick={reload} disabled={checkingReceipt || write.busy || refreshing}>{t("重新读取变更")}</Button>
+            {pending && canCheckLocalWrite(pending) && (pending.worktreeBranch || pendingInput?.new_branch) &&
+              <Button type="button" variant="secondary" disabled={checkingReceipt || write.busy} onClick={() => void checkApply()}>{t("仅查看合回结果")}</Button>}
             {patchURL && <WorktreePatchActions key={patchURL} url={patchURL} />}
           </div>
-          {reconcileRevision && <Button type="button" variant="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
+          {reconcileRevision && <Button type="button" variant="primary" onClick={() => void apply("reconcile")} disabled={write.busy || checkingReceipt}>
             {write.busy ? t("正在核对…") : t("核对并完成原合回")}
           </Button>}
           {syncing ? <div className="worktree-write-actions">

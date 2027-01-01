@@ -1,4 +1,5 @@
 import { t } from "../../i18n/chat";
+import { errorMessage } from "../../i18n/remote";
 import type { LiveRunActivity } from "../../api/liveActivity";
 
 export const statuses = {
@@ -42,15 +43,20 @@ const endings = {
 
 export function liveReceipt(run: LiveRunActivity, reason?: string) {
   const state = run.state;
-  if (state === "unknown" && reason === "请核对原运行。在确认前，执行锁会保留。") {
-    return { label: t("结果未知，核实前保留执行锁。"), reason: undefined };
+  if (state === "unknown" && reason) {
+    const detail = reason.replace(/(?:请核对原运行。在确认前，执行锁会保留。|暂时无法确认是否完成，不会自动重做。(?:请先核对原消息或任务中的结果。)?)$/u, "");
+    if (detail !== reason) return {
+      label: t("暂时无法确认是否完成，不会自动重做。请先核对原消息或任务中的结果。"),
+      reason: detail === "已请求停止。" || detail === "已请求停止，执行结果未确认。" ? t("已请求停止本轮。") : detail || undefined,
+    };
   }
   if (state === "not_started" && reason === "Bot 的公开资料已变化，本轮未启动") {
     return { label: t("未能启动"), reason: t("Bot 的公开资料已变化") };
   }
   if (state === "not_started" || state === "failed" || state === "truncated") {
     const [label, fallback] = endings[state];
-    return { label: t(label), reason: !reason?.trim() || reason === fallback || reason === label ? t("请查看运行日志") : reason };
+    const generic = !reason || !reason.trim() || reason === fallback || reason === label || reason === "请先检查已有结果和文件，再决定是否重试。";
+    return { label: t(label), reason: generic ? t("请先检查已有结果和文件，再决定是否重试。") : errorMessage(reason) };
   }
   return { label: liveStatusLabel(run, true), reason };
 }

@@ -20,7 +20,7 @@ const member: Member = {
 };
 const work = {
   revision: 1, readOnly: false, onEdit: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(),
-  onTask: vi.fn(), onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+  onTask: vi.fn(), onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn(),
 };
 
 it("资料卡保留完整长角色、配置和技能，收件人指向当前草稿，菜单先退回更多操作", () => {
@@ -56,7 +56,7 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   fireEvent.keyDown(menu, { key: "End", keyCode: 229 });
   expect(within(menu).getByRole("menuitem", { name: "成员工作记录" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "End" });
-  expect(within(menu).getByRole("menuitem", { name: "Agent 运行日志" })).toHaveFocus();
+  expect(within(menu).getByRole("menuitem", { name: "用量分析" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(more).toHaveFocus();
   fireEvent.click(recipient);

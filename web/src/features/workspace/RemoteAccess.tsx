@@ -9,7 +9,7 @@ import { Dialog } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Input } from "../../ui/Input";
-import { PageHeader } from "../../ui/PageHeader";
+import { SettingsHeader } from "../../shell/SettingsHeader";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
@@ -472,7 +472,7 @@ export function RemoteAccess({ teamWorkspace = false }: { teamWorkspace?: boolea
 
   const confirmation = confirm();
   return <div className="workspace-page ws-stack remote-access">
-    <PageHeader className="page-heading" title={t("设备与访问")} actions={<Button ref={add} leadingIcon={<Icon name="plus" size={16} />}
+    <SettingsHeader title={t("设备与访问")} actions={<Button ref={add} leadingIcon={<Icon name="plus" size={16} />}
       disabled={!status || locked || !!waiting && !current} onClick={event => setPanel({ kind: "pair", trigger: event.currentTarget })}>
       {current ? t("继续配对") : t("添加设备")}
     </Button>} />

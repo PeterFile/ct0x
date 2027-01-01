@@ -216,7 +216,7 @@ it("断线后 Agent 刷新使基准失效，提示到写入待确认核对同一
   const [saved] = pendingWrites();
   rerender(<NewDirectChat {...props} list={{ ...list, providerRevision: 1 }} />);
   await screen.findByText(/原基准已失效/);
-  expect(screen.getByText(/到「写入待确认」核对原请求/)).toBeVisible();
+  expect(screen.getByText(/到「收件箱」核对原请求/)).toBeVisible();
   expect(screen.queryByText(/可使用原请求重试/)).not.toBeInTheDocument();
   expect(button("重试原请求")).toBeDisabled();
   expect(button("重新核对基准")).toBeDisabled();

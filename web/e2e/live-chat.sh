@@ -23,6 +23,11 @@ if [[ "$flow" == activity-flow || "$flow" == live-chat ]]; then
     options+=(--config="$scripts/avatar-frames.config.json")
   fi
 fi
+case "$flow" in
+  log-cancel|direct-project|project-workspace|changes|model-trace|parallel-trace)
+    script="page => ($script)(page, $(cat "$scripts/open-member-work.js"))"
+    ;;
+esac
 browser open "$address" "${options[@]}"
 if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
   browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json

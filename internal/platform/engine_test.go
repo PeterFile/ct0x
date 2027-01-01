@@ -1145,6 +1145,10 @@ func verifyNewBranchApplication(t *testing.T, f fixture, receipts *worktreeRecei
 			t.Fatalf("simulated lost new branch receipt: %v", err)
 		}
 		newHead := git("rev-parse", target)
+		query := domain.ReceiptQuery{Operation: "apply_worktree", Scope: domain.Scope{ProjectID: project.ID}, TargetID: attempt.ID}
+		if _, err := f.s.ReadReceipt(f.ctx, query, key("publish new branch")); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("尚未落库的合回不能按成功返回，得到 %v", err)
+		}
 		git("update-ref", target, sourceHead, newHead)
 		reconcile := domain.WorktreeApplyInput{Revision: input.Revision}
 		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, reconcile, key("reconcile after ref changed")); !errors.Is(err, domain.PreconditionRequired) ||
@@ -1159,6 +1163,13 @@ func verifyNewBranchApplication(t *testing.T, f fixture, receipts *worktreeRecei
 		replayed, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, domain.WorktreeApplyInput{Revision: input.Revision}, key("reconcile new branch"))
 		if err != nil || !replayed.Applied || replayed.Branch != input.NewBranch || git("rev-parse", target) != newHead {
 			t.Fatalf("new branch was not idempotent: %+v %v", replayed, err)
+		}
+		for range 2 {
+			raw, err := f.s.ReadReceipt(f.ctx, query, key("reconcile new branch"))
+			var found domain.WorktreeApplyResult
+			if err != nil || json.Unmarshal(raw, &found) != nil || !found.Applied || found.Branch != input.NewBranch || git("rev-parse", target) != newHead {
+				t.Fatalf("合回结果查询未保留原分支与提交，得到 %+v，错误 %v", found, err)
+			}
 		}
 		input.NewBranch = "different-target"
 		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("change confirmed branch")); !errors.Is(err, domain.Conflict) {

@@ -76,6 +76,7 @@ export type TaskMoreActions = {
   changes?: { onSelect: () => void };
   teach?: { onSelect: () => void };
   worktrees?: { onSelect: () => void };
+  budget?: { onSelect: () => void };
   stop?: { onSelect: () => void };
 };
 
@@ -111,6 +112,9 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   }
   if (moreActions?.worktrees) {
     actions.push({ id: "worktrees", label: t("工作树"), opensDialog: true, icon: <Icon name="changes" />, onSelect: moreActions.worktrees.onSelect });
+  }
+  if (moreActions?.budget) {
+    actions.push({ id: "budget", label: t("设置消费上限"), opensDialog: true, icon: <Icon name="usage" />, onSelect: moreActions.budget.onSelect });
   }
   const groups: DropdownMenuGroup[] = [];
   if (actions.length) groups.push({ items: actions });

@@ -11,13 +11,14 @@ async page => {
     }
   });
   await button("工作区设置").click();
+  await button("添加服务").click();
   await page.locator('[data-provider-key="agent:orbit"]').click();
   const unit = page.locator(".provider-connection");
   const pick = unit.getByRole("combobox", { name: "模型选择" });
   const save = button("检测并连接");
   const reset = button("恢复自动选择");
   await pick.waitFor();
-  if (await button("保存版本").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
+  if (await button("指定运行程序").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
   const checkWarning = async () => {
     if (await unit.getByText(/本地 HTTP|明文传输|无法验证服务进程身份/).count()) throw Error("连接配置不应显示 HTTP 提醒");
   };

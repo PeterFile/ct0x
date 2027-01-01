@@ -43,7 +43,7 @@ it("11 条原始活动收敛为 6 条业务时间轴节点，移除筛选排序�
     { id: "dev", name: "游戏开发", status: "active" },
     { id: "art", name: "视觉设计", status: "active" },
   ] as Member[];
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onUsage: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
   const activity = taskActivity({
     ...task,
@@ -108,9 +108,9 @@ it("11 条原始活动收敛为 6 条业务时间轴节点，移除筛选排序�
     expect(within(card).getByText("待核对")).toHaveAttribute("data-tone", "warning");
     expect(within(card).getByText(body)).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "核对" }));
-    expect(work.onRun).toHaveBeenCalledWith(member, runId, "reconcile");
+    expect(work.onRun).toHaveBeenCalledWith(member, runId, "reconcile", task.id);
     fireEvent.click(within(card).getByRole("button", { name: "查看记录" }));
-    expect(work.onRun).toHaveBeenCalledWith(member, runId, "timeline");
+    expect(work.onRun).toHaveBeenCalledWith(member, runId, "timeline", task.id);
   }
 
   const failLi = items[5];
@@ -122,12 +122,12 @@ it("11 条原始活动收敛为 6 条业务时间轴节点，移除筛选排序�
   expect(failCard.querySelector(".ui-badge .status-mark[data-state=failed]")).toBeTruthy();
   expect(within(failCard).getByText("浏览器验收未通过：移动端触控跳跃事件无响应")).toBeVisible();
   fireEvent.click(within(failCard).getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenCalledWith(members[0], "r-owner-1", "timeline");
+  expect(work.onRun).toHaveBeenCalledWith(members[0], "r-owner-1", "timeline", task.id);
 });
 
 it("失败与异常事件以最高权重危险卡片展示并区分查看失败详情与查看记录", () => {
   const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onUsage: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
   const activity = taskActivity({
     ...task,
@@ -151,26 +151,26 @@ it("失败与异常事件以最高权重危险卡片展示并区分查看失败�
   expect(within(cards[0]).getByText("执行失败")).toBeVisible();
   expect(within(cards[0]).getByText("单元测试断言失败")).toBeVisible();
   fireEvent.click(within(cards[0]).getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenNthCalledWith(1, members[0], "r1", "timeline");
+  expect(work.onRun).toHaveBeenNthCalledWith(1, members[0], "r1", "timeline", task.id);
 
   expect(within(cards[1]).getByText("执行失败")).toBeVisible();
   expect(within(cards[1]).getByText("执行超时")).toBeVisible();
   fireEvent.click(within(cards[1]).getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenNthCalledWith(2, members[0], "r2", "timeline");
+  expect(work.onRun).toHaveBeenNthCalledWith(2, members[0], "r2", "timeline", task.id);
 
   expect(within(cards[2]).getByText("未能启动")).toBeVisible();
   expect(within(cards[2]).getByText("执行权限不足")).toBeVisible();
   fireEvent.click(within(cards[2]).getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenNthCalledWith(3, members[0], "r3", "timeline");
+  expect(work.onRun).toHaveBeenNthCalledWith(3, members[0], "r3", "timeline", task.id);
 
   expect(within(cards[3]).getByText("执行中断")).toBeVisible();
   expect(within(cards[3]).queryByRole("button", { name: "查看失败详情" })).toBeNull();
   fireEvent.click(within(cards[3]).getByRole("button", { name: "查看记录" }));
-  expect(work.onRun).toHaveBeenNthCalledWith(4, members[0], "r4", "timeline");
+  expect(work.onRun).toHaveBeenNthCalledWith(4, members[0], "r4", "timeline", task.id);
 
   expect(within(cards[4]).getByText("输出截断")).toBeVisible();
   fireEvent.click(within(cards[4]).getByRole("button", { name: "查看记录" }));
-  expect(work.onRun).toHaveBeenNthCalledWith(5, members[0], "r5", "timeline");
+  expect(work.onRun).toHaveBeenNthCalledWith(5, members[0], "r5", "timeline", task.id);
 });
 
 it("人工决策卡片采用 brand 卡片样式，答复与交接决定引用前序问题或请求", () => {
@@ -284,7 +284,7 @@ it("卡片内成员资料弹窗、报告展开收起与交接流转及参与成�
     { id: "b", name: "小陈", status: "left" },
   ] as Member[];
   const context = { members, request: vi.fn(), revision: 1, onMessageJump: vi.fn() };
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onUsage: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
   const activity = taskActivity({
     ...task,
@@ -341,7 +341,7 @@ it("卡片内成员资料弹窗、报告展开收起与交接流转及参与成�
   const reportCard = reportBody.closest(".task-timeline-card") as HTMLElement;
   expect(within(reportCard).getByRole("button", { name: "收起" })).toHaveAccessibleDescription(/小陈.*已回报/);
   fireEvent.click(within(reportCard).getByRole("button", { name: "查看记录" }));
-  expect(work.onRun).toHaveBeenCalledWith(members[1], "rep-1", "timeline");
+  expect(work.onRun).toHaveBeenCalledWith(members[1], "rep-1", "timeline", task.id);
 
   const failBody = region.getByText(/第一行/);
   expect(failBody).toHaveAttribute("data-clamped", "true");
@@ -350,7 +350,7 @@ it("卡片内成员资料弹窗、报告展开收起与交接流转及参与成�
   expect(failBody).toHaveAttribute("data-clamped", "false");
   expect(expandBtn).toHaveTextContent("收起");
   fireEvent.click(region.getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline");
+  expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline", task.id);
 });
 
 it("重名成员在委派与缺人卡片中可区分展示，仅含头部冗余事件时不渲染时间轴", () => {

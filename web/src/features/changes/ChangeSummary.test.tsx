@@ -121,11 +121,11 @@ it("区分本轮差异和续办工作树的合入去向，待核对时不报成�
   fireEvent.click(summary);
   const dialog = await screen.findByRole("dialog", { name: "本次变更" });
   expect(dialog).toHaveTextContent("续办时可能已修改或删除本轮内容");
-  expect(dialog).toHaveTextContent("续办尝试continued");
-  expect(dialog).toHaveTextContent("执行尝试attempt");
+  expect(dialog).toHaveTextContent("续办工作树已合入 work/result");
+  expect(dialog).not.toHaveTextContent(/执行尝试|续办尝试|continued|attempt/);
 });
 
-it("两仓同名文件按仓名和记录键打开，基线、合入和释放状态跟随当前文件", async () => {
+it("两仓同名文件按仓名和记录键打开，保留合入和释放状态并隐藏内部标识", async () => {
   const file = { ...run.files[0], path: "shared.txt", attribution: "isolated" as const };
   const pair: RunChanges = { ...run, attribution: "isolated", application: undefined, branch: undefined, files: [
     { ...file, tree_id: "attempt", repository_id: "a", repository_name: "接口仓", key: "first", base_commit: "api-base",
@@ -146,13 +146,11 @@ it("两仓同名文件按仓名和记录键打开，基线、合入和释放状�
   expect(fetcher.mock.calls[0][0]).toBe("/api/v1/projects/a/changes/turn/file?key=second");
   expect(dialog.getByRole("heading", { name: /网页仓.*shared.txt/ })).toBeVisible();
   expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent(/工作树已合入 web-main.*已释放/);
-  fireEvent.click(dialog.getByText("查看来源标识"));
-  expect(dialog.getByText("web-base")).toBeVisible();
-  expect(dialog.getByText("web-tree")).toBeVisible();
+  expect(dialog.queryByText(/查看来源标识|web-base|web-tree/)).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: /接口仓.*shared.txt/ }));
   await dialog.findByText("接口差异");
   expect(fetcher.mock.calls[1][0]).toBe("/api/v1/projects/a/changes/turn/file?key=first");
-  expect(dialog.getByText("api-base")).toBeVisible();
+  expect(dialog.queryByText(/api-base|attempt|later/)).toBeNull();
   expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent(/续办工作树合入待核对.*api-next/);
   expect(dialog.getByRole("region", { name: "文件差异" })).not.toHaveTextContent(/已合入|已释放/);
   expect(current).not.toHaveBeenCalled();
@@ -294,7 +292,7 @@ it("读取差异失败只重试选中文件，成功空结果不重复播报", a
   ]);
 });
 
-it("单文件按本轮口径读一次行数，旧路径和新路径并列，键盘能核对来源标识", async () => {
+it("单文件按本轮口径读一次行数，显示旧路径、新路径和任务名称，隐藏来源标识", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
   render(<ChangeSummary run={{ ...run, channel_name: "讨论", task_title: "保留原样",
     revision: "v1", base_commit: "initial", files: [run.files[1]] }} />);
@@ -309,16 +307,25 @@ it("单文件按本轮口径读一次行数，旧路径和新路径并列，键�
   expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent("old.txt → new.txt");
   expect(dialog.getByText(/#讨论 保留原样/)).toBeVisible();
   expect(dialog.queryByRole("button", { name: "定位触发消息" })).toBeNull();
-  const origin = dialog.getByText("查看来源标识");
-  fireEvent.click(origin);
-  for (const [label, value] of [["项目", "a"], ["频道", "c"], ["执行者", "author"], ["执行时间", reply.created_at],
-    ["任务", "task"], ["运行", "turn"], ["执行尝试", "attempt"], ["差异版本", "v1"],
-    ["触发消息", "original"], ["成员回复", "r"], ["起始提交", "initial"]]) {
-    expect(dialog.getByText(label, { selector: "dt" }).nextElementSibling).toHaveTextContent(value);
-  }
-  expect(dialog.queryByText("续办尝试")).toBeNull();
-  fireEvent.click(origin);
-  expect(row).toHaveAttribute("aria-pressed", "true");
+  expect(dialog.queryByText(/查看来源标识|执行尝试|差异版本|起始提交|触发消息|成员回复/)).toBeNull();
+  expect(dialog.queryByText(/^(?:author|turn|attempt|v1|original|initial|task|r)$/)).toBeNull();
+});
+
+it("名称缺失时显示可辨识的文件名和操作，内部标识只用于定位原消息", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
+  const locate = vi.fn();
+  const unnamed = { ...run, project_id: "private-project", channel_id: "private-channel",
+    member_name: "", member_id: "private-member", task_id: "private-task", trigger_message_id: "private-trigger",
+    files: [{ ...run.files[0], tree_id: "private-tree", repository_id: "private-repo", attribution: "isolated" as const }] };
+  render(<ChangeSummary run={unnamed} onLocate={locate} />);
+  fireEvent.click(screen.getByRole("button", { name: /1 个文件有变更/ }));
+  const root = await screen.findByRole("dialog", { name: "本次变更" });
+  const dialog = within(root);
+  expect(await dialog.findByText("此文件没有可显示的文本差异。")).toBeVisible();
+  expect(root).not.toHaveTextContent("private-");
+  expect(dialog.getByRole("button", { name: /note.txt/ })).not.toHaveAccessibleName(/private-/);
+  fireEvent.click(dialog.getByRole("button", { name: "定位触发消息" }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith("private-trigger");
 });
 
 it("部分冲突只汇总原目录已变更的文件和行数", async () => {

@@ -1,76 +1,41 @@
-import { t } from "../../i18n/accounts";
 import { useState } from "react";
-import { totalTokens, type UsageReport } from "../../api/usage";
+import { totalTokens, type UsageSummaryReport } from "../../api/usage";
+import { t } from "../../i18n/accounts";
 import { Chart } from "../../ui/Chart";
-import { count } from "./UsageFacts";
+import { exactTokens, formatTokens } from "../../ui/format";
 
-type Period = { from: string; to: string };
-type Interval = Period & { tokens: number; days: number };
-const ordinal = (date: string) => Date.parse(date) / 86_400_000;
-
-function intervals(days: UsageReport["days"]) {
-  if (!days?.length) return [];
-  const start = ordinal(days[0].date);
-  const length = Math.ceil((ordinal(days[days.length - 1].date) - start + 1) / 10);
-  const groups = new Map<number, Interval>();
-  for (const day of days) {
-    const key = Math.floor((ordinal(day.date) - start) / length);
-    const period = groups.get(key) ?? { from: day.date, to: day.date, tokens: 0, days: 0 };
-    period.to = day.date;
-    period.tokens += totalTokens(day);
-    period.days++;
-    groups.set(key, period);
-  }
-  return [...groups.values()];
-}
-
-function intervalLabel({ from, to }: Period) {
-  return from === to ? from : t("{0} 至 {1}", from, to);
-}
-
-function shortLabel({ from, to }: Period, sameYear: boolean) {
-  if (!sameYear) return intervalLabel({ from, to });
-  const short = (day: string) => day.slice(5).replace("-", "/");
-  return from === to ? short(from) : short(from) + "–" + short(to);
-}
-
-function incomplete(period: Interval) {
-  return ordinal(period.to) - ordinal(period.from) + 1 > period.days;
-}
-
-function coverage(period: Interval) {
-  return incomplete(period) ? t("仅含 {0} 天记录", period.days) : "";
-}
-
-export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onChange: (value: Period) => void }) {
+export function UsageTrend({ days }: Pick<UsageSummaryReport, "days">) {
   const [preview, setPreview] = useState<string>();
-  const periods = intervals(days);
-  if (!periods.length) return null;
-  const peak = periods.reduce((best, period) => period.tokens > best.tokens ? period : best);
-  const active = periods.find(period => period.from === preview) ?? peak;
-  const first = periods[0].from;
-  const last = periods[periods.length - 1].to;
-  const sameYear = first.slice(0, 4) === last.slice(0, 4);
-  const amount = (period: Interval) => count(period.tokens) + " Token";
-  const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join(t("，"));
-  return <Chart aria-label={t("用量趋势")} className="usage-trend" label={<h3>{t("Token 趋势")}</h3>}
-    value={amount(active)} description={<>
-      <span>{periods.length > 1 ? (active === peak ? t("峰值区间 ") : t("预览区间 ")) : ""}<span>{intervalLabel(active)}</span></span>
-      {coverage(active) && <small>{coverage(active)}</small>}
+  if (!days?.length) return null;
+  const data = days.map(day => {
+    const value = totalTokens(day);
+    const prefix = day.incomplete ? "≥ " : "";
+    const missing = !!day.incomplete && value === 0;
+    const reading = missing ? t("暂不可用") : prefix + exactTokens(value) + " Token";
+    return { value, missing, prefix, reading, caption: day.date, label: day.date + t("，") + reading };
+  });
+  const known = data.filter(day => !day.missing).length;
+  if (!known) return <p role="status">{t("每日用量暂不可用。")}</p>;
+  const peak = data.reduce((best, day, i) => !day.missing && (best < 0 || day.value > data[best].value) ? i : best, -1);
+  const index = data.findIndex(day => day.caption === preview);
+  const active = index < 0 && data[peak].value > 0 ? peak : index;
+  const first = data[0].caption;
+  const last = data[data.length - 1].caption;
+  const incomplete = (Date.parse(last) - Date.parse(first)) / 86_400_000 + 1 > known;
+  const amount = index < 0 ? data[peak].prefix + formatTokens(data[peak].value) + " Token" : data[index].reading;
+  return <Chart aria-label={t("每日用量")} className="usage-trend" variant="bars" label={<h3>{t("每日用量")}</h3>}
+    value={amount} description={<>
+      {active < 0 ? <span>{incomplete ? t("已报告日期无用量") : t("这段时间没有用量")}</span> :
+        <span>{index < 0 ? t("峰值 ") : t("预览 ")}{data[active].caption}</span>}
+      {incomplete && <small>{t("仅含 {0} 天记录", known)}</small>}
     </>}
     startLabel={first} endLabel={first === last ? "" : last}
-    format={count}
-    data={periods.map((period, index) => {
-      const previous = periods[index - 1];
-      return {
-        label: label(period), caption: shortLabel(period, sameYear), value: period.tokens,
-        breakBefore: previous && (ordinal(period.from) !== ordinal(previous.to) + 1 || incomplete(previous) || incomplete(period)),
-      };
-    })}
+    format={value => formatTokens(value, 1)}
+    data={data}
     selection={{
-      active: periods.indexOf(active),
-      preview: index => setPreview(index === undefined ? undefined : periods[index].from),
-      select: index => onChange({ from: periods[index].from, to: periods[index].to }),
+      active,
+      preview: i => setPreview(i === undefined ? undefined : data[i].caption),
+      select: i => setPreview(data[i].caption),
     }}
   />;
 }

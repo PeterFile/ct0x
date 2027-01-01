@@ -94,3 +94,24 @@ it("预测曲线画完后再显示极值，减少动画时两者均不等待", (
   expect(times(".ui-chart-drawing")).toEqual([]);
   expect(times(".ui-chart-extrema")).toEqual([]);
 });
+
+it("柱形图沿用预览与选择动作，按原始数值决定高度，零值保留日期", () => {
+  const actions: number[] = [];
+  render(<Chart {...labels} variant="bars" data={data.map(({ value }, index) => ({
+    value, label: "用量 " + value, caption: String(index),
+  }))} selection={{ active: 2, preview: i => actions.push(i ?? -1), select: i => actions.push(i + 10) }} />);
+  const points = screen.getAllByRole("button");
+  expect(points.map(point => point.querySelector<HTMLElement>(".ui-chart-bar")?.style.height)).toEqual(["1%", "0%", "100%"]);
+  expect(points[1]).toHaveAccessibleName("用量 0");
+  fireEvent.focus(points[1]);
+  fireEvent.click(points[1]);
+  fireEvent.blur(points[1]);
+  expect(actions).toEqual([1, 11, -1]);
+});
+
+it("柱形图为缺报日期保留预览位置，只有已确认的零值绘制基线标记", () => {
+  const data = [{ value: 0, label: "缺报", caption: "一", missing: true }, { value: 0, label: "无用量", caption: "二" }];
+  render(<Chart {...labels} variant="bars" data={data} selection={{ active: 1, preview: () => {}, select: () => {} }} />);
+  expect(screen.getByRole("button", { name: "缺报" }).querySelector(".ui-chart-bar")).toBeNull();
+  expect(screen.getByRole("button", { name: "无用量" }).querySelector(".ui-chart-bar")).toHaveAttribute("data-zero", "true");
+});

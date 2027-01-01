@@ -77,9 +77,6 @@
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
-.routing-order-index {
-  color: var(--color-muted);
-}
 .routing-order .button-row { gap: var(--space-1); }
 .routing-models {
   display: grid;

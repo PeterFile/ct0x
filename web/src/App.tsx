@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, restoreDirectReadReceipts, streamKey, subscribeJournal, writeLocal } from "./api/client";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
+import { api, channelPath, projectPath, readLocal, removeLocal, request, restoreDirectReadReceipts, streamKey, subscribeJournal, unconfirmedWrites, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { isClient } from "./api/clientState";
 import type { BranchSource } from "./api/types";
@@ -26,8 +26,9 @@ import { ArtifactNavigation } from "./features/artifacts/ArtifactNavigation";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { useLocale } from "./i18n";
 import { t } from "./i18n/shell";
+import { settingsNavigation, type SettingsPage } from "./shell/settings";
 import { GeneralSettings } from "./shell/GeneralSettings";
-import { AppShell, journalHint } from "./shell/AppShell";
+import { AppShell } from "./shell/AppShell";
 import { useChannelSearch } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
@@ -47,20 +48,23 @@ import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Suggestions, type InspectionDestination } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { ChannelMembers } from "./features/members/ChannelMembers";
-import { MemberEditor, Members, Profiles } from "./features/members/People";
+import { MemberEditor, Members, ProfileDialog } from "./features/members/People";
 import { SettingsExit } from "./shell/settingsExit";
 import { Bots, type BotTarget } from "./features/members/Bots";
 import { Schedules } from "./features/schedules/Schedules";
 import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
+import { WorkResult } from "./features/operations/WorkResult";
 import type { PanelContext } from "./features/operations/shared";
 import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft";
 import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { useBotCheckins } from "./features/workspace/BotCheckins";
-import { Journal } from "./features/workspace/Journal";
+import { ExecutionInbox } from "./features/operations/ExecutionRecovery";
+import { MemberHistoryLink } from "./features/members/MemberHistoryLink";
+import { Journal, readInboxJournal } from "./features/workspace/Journal";
 import { RemoteAccess } from "./features/workspace/RemoteAccess";
-import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
+import { messageParams, normalizeView, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
 import type { ChannelDraft } from "./features/workspace/ScopeSettings";
@@ -68,14 +72,14 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BotPanel } from "./features/workspace/BotPanel";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
-const globalOperations = { providers: "服务商", accounts: "账号与额度", usage: "工作区用量", skills: "技能库", runs: "Agent 运行日志", reconcile: "核对执行结果" } as const;
+const globalOperations = { models: "providers", usage: "usage", skills: "skills" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
 const contextPanels = { members: "频道成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
-type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
+type OperationsSection = typeof globalOperations[keyof typeof globalOperations] | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels | "direct";
-type GlobalPage = "general" | "schedules" | "profiles" | "journal" | "remote" | keyof typeof globalOperations;
+type GlobalPage = SettingsPage | "schedules" | "profiles";
 type Selection = { projectId?: string; directId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = MessageJump & { path: string; subareaId?: string };
 const selectionKey = "aw:v1:selection";
@@ -145,8 +149,8 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   changes: ["turn", "task", "member"], terminal: ["terminal", "provider"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "direct_chat", "member", "task"],
-  runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
-  skills: ["skill"], reconcile: ["turn", "task"],
+  providers: ["provider", "member"],
+  skills: ["skill"],
 };
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
@@ -154,11 +158,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   useIconTips();
   const [initial] = useState(() => readView());
   useLayoutEffect(() => {
-    if (!initial.inbox || history.state?.awDepth) return;
-    const params = panelParams(initial.panel, initial.scope?.project, initial.scope?.channel, initial.direct);
-    history.replaceState(history.state, "", viewLink(params));
-    params.set("inbox", initial.inbox);
-    pushView(params, 1);
+    normalizeView();
+    if (history.state?.awIndex == null) history.replaceState({ ...history.state, awIndex: 0 }, "");
   }, [initial]);
   const [selection, setSelection] = useState<Selection>(() => selectScope({
     ...readLocal<Selection>(selectionKey, { channels: {} }), directId: initial.direct,
@@ -199,7 +200,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [detailArea, setDetailArea] = useState<string>();
   const [detailFooter, setDetailFooter] = useState<HTMLDivElement | null>(null);
   const [focusedTask, setFocusedTask] = useState<{ id: string; ticket: number }>();
-  const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
+  const [focusedRun, setFocusedRun] = useState<ComponentProps<typeof WorkResult>["target"]>();
   const [focusedChange, setFocusedChange] = useState<{ path: string; run: RunChanges; file: FileChange; ticket: number }>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
@@ -384,10 +385,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const decisionsReady = decisions.revision === decisionRevision && !decisions.error;
   const unresolved = useMemo(() => decisions.data?.filter(item => item.status === "open" &&
     (item.relay !== "direct_chat" || inQuestionChat(item, summary.directById.get(item.direct_chat_id)))), [decisions.data, summary.directById]);
-  const writes = useMemo(pendingWrites, [journalRevision]);
+  const journal = useMemo(readInboxJournal, [journalRevision]);
+  const writes = useMemo(() => journal ?? [], [journal]);
+  const unconfirmedCount = useMemo(() => journal && unconfirmedWrites(journal).length, [journal]);
+  const pendingWrites = unconfirmedCount === undefined || unconfirmedCount > 0;
   const waiting = useMemo(() => new Set(unresolved?.filter(item => pendingDecisionAnswer(item, writes)).map(item => item.id)), [unresolved, writes]);
   const actionable = useMemo(() => unresolved?.filter(item => !waiting.has(item.id) &&
     (!item.expires_at || Date.parse(item.expires_at) > Date.now())), [unresolved, waiting, decisionRevision]);
+  const pendingCount = decisions.error || unconfirmedCount === undefined ? undefined : (actionable?.length ?? 0) + unconfirmedCount;
   const channelItems = useMemo(() =>
     unresolved?.filter(decision => decision.relay !== "direct_chat" && decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
   useEffect(() => {
@@ -435,18 +440,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     },
   });
   const reminder = useDecisionReminders(unresolved, waiting, !!inbox, contextPanel === "decisions" ? path : undefined);
-  const queued = writes.length;
 
   function revision(type: EventType, eventScope?: Partial<Scope> & { entity_id?: string }) {
     return (local.reset ?? 0) + (local[type] ?? 0) + eventRevision(changes, type, eventScope);
   }
 
+  const deferDefaultChannel = initial.page === "usage" && page === "usage" && !selection.projectId;
   useLayoutEffect(() => {
-    if (!projectId || !channelId || (selection.projectId === projectId && channelId === rememberedChannel)) return;
+    if (deferDefaultChannel || !projectId || !channelId || (selection.projectId === projectId && channelId === rememberedChannel)) return;
     const next = { projectId, channels: { ...selection.channels, [projectId]: channelId } };
     setSelection(next);
     writeLocal(selectionKey, next);
-  }, [projectId, channelId, rememberedChannel, selection]);
+  }, [deferDefaultChannel, projectId, channelId, rememberedChannel, selection]);
 
   useLayoutEffect(() => {
     if (bot || page) return;
@@ -611,7 +616,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openInbox(focused?: Pick<Decision, "id" | "version">) {
-    const tab = focused || unresolved?.length || !summary.unread ? "pending" : "unread";
+    const tab = focused || pendingWrites || unresolved?.length || !summary.unread ? "pending" : "unread";
     const params = panelParams(linkedPanel, projectId, channelId, directId);
     params.set("inbox", tab);
     pushView(params, 1);
@@ -622,7 +627,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (!inbox || tab === inbox.tab) return;
     const params = panelParams(linkedPanel, projectId, channelId, directId);
     params.set("inbox", tab);
-    pushView(params, (history.state?.awDepth ?? 0) + 1);
+    const work = viewParams().get("work");
+    if (work) params.set("work", work);
+    if (history.state?.awDepth) pushView(params, history.state.awDepth + 1);
+    else history.replaceState(history.state, "", viewLink(params));
     setInbox({ ...inbox, tab });
   }
 
@@ -631,6 +639,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     else {
       const params = viewParams();
       params.delete("inbox");
+      params.delete("work");
       history.replaceState({ awIndex: viewIndex() }, "", viewLink(params));
       setInbox(undefined);
     }
@@ -643,6 +652,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       afterHistoryStep.current = () => jumpFromInbox(target, message, decision);
       history.go(1 - depth);
       return;
+    }
+    if (!depth) {
+      const params = viewParams();
+      history.replaceState(history.state, "", viewLink(workspaceParams()));
+      pushView(params, 1);
     }
     history.replaceState({ awIndex: viewIndex() }, "", viewLink(new URLSearchParams()));
     restored.current = true;
@@ -706,9 +720,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
   }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source, catalogVisit]);
 
+  const onHistory = useRef<(() => void) | undefined>(undefined);
+  const position = useRef({ index: viewIndex(), depth: history.state?.awDepth ?? 0 });
   useLayoutEffect(() => {
-    const index = viewIndex();
+    if (history.state?.awIndex != null) position.current = { index: viewIndex(), depth: history.state.awDepth ?? 0 };
+    const { index, depth } = position.current;
     function back() {
+      if (history.state?.awIndex == null) {
+        const awDepth = readView().inbox ? depth + 1 : 0;
+        history.replaceState({ ...history.state, awIndex: index + 1, awDepth }, "");
+      }
       if (afterHistoryStep.current) {
         const jump = afterHistoryStep.current;
         afterHistoryStep.current = undefined;
@@ -728,6 +749,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       applyHistory();
     }
     function applyHistory() {
+      normalizeView();
       const view = readView();
       const tab = view.inbox;
       if (tab) {
@@ -736,9 +758,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       }
       if (inbox) {
         setInbox(undefined);
-        return;
+        if (!page && !view.page && view.direct === directId && view.panel === linkedPanel && !view.source && !view.scope) return;
       }
-      if (origins.length && !page && !bot) {
+      if (!inbox && origins.length && !page && !bot) {
         restored.current = true;
         returnFromInbox();
         return;
@@ -799,9 +821,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       else return apply();
       history.go(index - targetIndex || 1);
     }
-    window.addEventListener("popstate", back);
-    return () => window.removeEventListener("popstate", back);
+    onHistory.current = back;
   });
+
+  useLayoutEffect(() => {
+    const navigate = () => onHistory.current?.();
+    window.addEventListener("popstate", navigate);
+    return () => window.removeEventListener("popstate", navigate);
+  }, []);
 
   useEffect(() => {
     if (returnFocus.current?.path !== (directId ? location : path)) return;
@@ -911,15 +938,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
-    { id: "general", label: t("通用") },
-    ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label: t(label) })) : []),
-    { id: "remote", label: t("远程访问") },
-    { id: "profiles", label: t("预设模板") },
-    ...(queued || page === "journal" ? [{ id: "journal" as const, label: t("写入待确认"), reminder: queued ? String(queued) : undefined }] : []),
-  ];
+  const globalItems = settingsNavigation();
 
-  const workspaceSection = page && page in globalOperations ? page as keyof typeof globalOperations : undefined;
+  const workspaceSection = page && page in globalOperations ? globalOperations[page as keyof typeof globalOperations] : undefined;
   const operationScope = scopedPage === "changes" ? { project_id: projectId } : scope;
   const sessionRevision = scopedPage === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
   const total = scopeArchived || decisions.error ? 0 : channelItems.length;
@@ -1005,17 +1026,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const onMessageJump: PanelContext["onMessageJump"] = origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
     navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
+  function showUsage(filter: { account: string } | { member: string; rank: "agent" }) {
+    pushView(new URLSearchParams({ page: "usage", ...filter }));
+    restored.current = true;
+    setPage("usage");
+  }
+
   const workspacePanel = workspaceSection ? <Operations section={workspaceSection} members={emptyMembers}
-    focusedRun={workspaceSection === "runs" ? focusedRun : undefined}
+    onAccountUsage={account => showUsage({ account })}
     usageConnecting={workspaceSection === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
-    attemptSubject={workspaceSection === "reconcile" ? attempt => {
-      const local = attempt.project_id === projectId && attempt.channel_id === channelId;
-      return {
-        project: availableProjects?.find(item => item.id === attempt.project_id)?.name,
-        task: local && attempt.task_id ? taskById.get(attempt.task_id)?.title : undefined,
-        actor: local ? members.data?.find(item => item.id === attempt.actor_id)?.name : undefined,
-      };
-    } : undefined}
     skillDrafts={skillDrafts} revision={operationEvents[workspaceSection].reduce((total, type) => total + revision(type), 0)}
     request={request} onMessageJump={origin => leaveBot(() => onMessageJump(origin))} /> : null;
   const entryTicket = scopedPage === "tasks" ? focusedTask?.ticket : scopedPage === "experiences" ? experiencePage?.ticket : "";
@@ -1154,7 +1173,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       decisionsByMessage={decisions.data && !decisions.error ? areaDecisions : undefined}
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
   };
-  const journalItem = globalItems.find(item => item.id === "journal");
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
     {([["workspace", t("工作区名称"), workspace.error], ["project", t("项目"), projects.error], ["channel", t("频道"), channels.error]] as const)
       .map(([type, label, error]) => error && <AlertBanner key={type} size="sm" variant="danger"
@@ -1177,25 +1195,20 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const notifications = <>
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">
-      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => leaveBot(() => openInbox())}
-        unreadError={unread.error} decisionError={decisions.error} />
+      <InboxTrigger count={pendingCount} summary={summary} open={!!inbox} onOpen={() => leaveBot(() => openInbox())}
+        unreadError={unread.error} />
     </div>
     <Button variant="link" className="notification-button" data-route="schedules" aria-controls="workspace-page"
       onClick={() => { setFocusedRun(undefined); setPage("schedules"); }}>
       <Icon name="schedules" size={15} />{t("自动化")}
     </Button>
     {checkins.notice}
-    {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
-      aria-description={t("{0}，{1} 项", t(journalHint), journalItem.reminder)}
-      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); }}>
-      <Icon name="journal" size={15} />
-      <span className="inbox-trigger-label">{journalItem.label}</span>
-      <span className="notification-count" role="status" aria-live="off" aria-label={t("{0}：{1}", journalItem.label, journalItem.reminder)}>{journalItem.reminder}</span>
-    </button>}
   </>;
   const expandSidebar = !treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label={t("展开侧栏")} data-tip={t("展开")}
     aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>;
-  const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+  const [hasExecutions, setHasExecutions] = useState(false);
+  const workLink = inbox && readView().work;
+  const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page === "profiles" ? undefined : page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
     chatLabel={directId ? t("私聊") : undefined}
@@ -1239,19 +1252,38 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
       })}
       openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
-      page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
-        updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "general" ? <GeneralSettings browserSharing={browserSharing} botRevision={revision("bot")} /> :
-      page === "remote" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> :
-      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
-        projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
-        channels={availableChannels} directChats={directReady ? chats : undefined}
-        decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
-        onRefreshQuestions={() => { invalidate("project"); refreshQuestions(); }} questionRevision={decisionRevision + directRevision}
-        inbox={unread.error ? undefined : unread.data} /> : workspacePanel}
+      page === "devices" ? <RemoteAccess teamWorkspace={workspace.data ? !!workspace.data.team_host_id : null} /> : workspacePanel}
     notice={<>
+      {page === "profiles" && <SettingsExit.Provider value={exit}>
+        <ProfileDialog key={catalogVisit} onClose={returnToWorkspace} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
+          updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} />
+      </SettingsExit.Provider>}
       {!page && !treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
-      {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
+      {inbox ? <Inbox pendingActionsActive={pendingWrites || !!workLink || hasExecutions} pendingActions={<>
+        {workLink && <MemberHistoryLink member={workLink} onReturn={closeInbox} onOpen={member => {
+          setInbox(undefined);
+          navigate(member.project_id, member.channel_id);
+          setFocusedMember({ path: channelPath(member), member });
+          setPanel("member");
+        }} />}
+        <Journal projectsUnavailable={!!projects.error || projects.revision !== projectRevision} onRefresh={updateJournal} onRetry={onRecovered}
+          projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
+          channels={availableChannels} directChats={directReady ? chats : undefined}
+          decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
+          onRefreshQuestions={() => { invalidate("project"); refreshQuestions(); }} questionRevision={decisionRevision + directRevision}
+          inbox={unread.error ? undefined : unread.data} />
+        <ExecutionInbox revision={workRevision} onActive={setHasExecutions} onSettled={() => { invalidate("turn"); invalidate("task"); invalidate("message"); }}
+          attemptSubject={attempt => {
+            const local = attempt.project_id === projectId && attempt.channel_id === channelId;
+            return {
+              project: availableProjects?.find(item => item.id === attempt.project_id)?.name,
+              task: local && !tasks.error && attempt.task_id ? taskById.get(attempt.task_id)?.title : undefined,
+              actor: local && !members.error ? members.data?.find(item => item.id === attempt.actor_id)?.name : undefined,
+            };
+          }}
+        />
+      </>} items={unresolved} count={pendingCount} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} activeTab={inbox.tab} onTab={changeInboxTab} onClose={closeInbox}
       onRead={() => { invalidate("inbox"); if (summary.direct.length) refreshDirect(); }} onJump={jumpFromInbox}
@@ -1373,20 +1405,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           setPanel("member");
           setPane("chat");
         },
-        onRuns: member => {
-          setFocusedRun({ member: member.id, name: member.name || t("成员"), target: "timeline" });
-          setPage("runs");
-        },
-        onRun: (member, id, target) => {
-          setFocusedRun({ member: member.id, name: member.name || t("成员"), id, target });
-          setPage("runs");
-        } }}>
+        onUsage: member => showUsage({ member: member.id, rank: "agent" }),
+        onRun: (member, id, target, task_id) => setFocusedRun({
+          member: member.id, name: member.name || t("成员"), id, target,
+          project_id: member.project_id, channel_id: member.channel_id, task_id,
+        }) }}>
         <AnswerWorkspace locate={locateQuestion}>
           <ArtifactNavigation revision={revision}
             onJump={(item, to) => leaveBot(() => {
               if (to === "run") {
-                setFocusedRun({ member: item.member_id, name: item.member_name || t("成员"), id: item.run_id, target: "timeline" });
-                setPage("runs");
+                setFocusedRun({
+                  member: item.member_id, name: item.member_name || t("成员"), id: item.run_id, target: "timeline",
+                  project_id: item.project_id, channel_id: item.channel_id, task_id: item.task_id,
+                });
                 return;
               }
               const message = to === "message" ? item.reply_message_id : to === "request" ? item.trigger_message_id : undefined;
@@ -1398,6 +1429,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             })}>
             <ChangeVisibility>
               <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+              {focusedRun && <WorkResult key={focusedRun.id} revision={workRevision}
+                target={{ ...focusedRun, readOnly: treeFailed || scopeArchived ||
+                  focusedRun.project_id !== projectId || focusedRun.channel_id !== channelId }}
+                onClose={() => setFocusedRun(undefined)} onMessageJump={origin => leaveBot(() => onMessageJump(origin))} />}
               {path && !page && !inbox && !bot && <ChannelAvatarMotion key={path} docked={sidebarOpen} anchor={avatarAnchor} />}
             </ChangeVisibility>
           </ArtifactNavigation>

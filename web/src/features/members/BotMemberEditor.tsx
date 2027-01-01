@@ -4,6 +4,7 @@ import { api, errorText, pendingWrites, request, type Write } from "../../api/cl
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { BudgetAction } from "../usage/BudgetAction";
 import { Button } from "../../ui/Button";
 import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Switch } from "../../ui/Switch";
@@ -166,9 +167,9 @@ export function BotMemberEditor({ member, members, path, revision, providers, tr
             changed={!!member && member.provider_id !== provider} />
           {member && <MemberRoutingButton owner={member.id} providers={providers} />}
         </fieldset>
-        {failure && <p role="alert">{failure}{pending && t(" 原请求见「写入待确认」。")}</p>}
+        {failure && <p role="alert">{failure}{pending && t(" 原请求见「收件箱」。")}</p>}
         {leaving ? <div className="template-exit">
-          <p role="alert">{pending ? t("退出后，原请求仍保留在「写入待确认」。") : t("离开会放弃本次频道配置修改。")}</p>
+          <p role="alert">{pending ? t("退出后，原请求仍保留在「收件箱」。") : t("离开会放弃本次频道配置修改。")}</p>
           <div className="button-row">
             <Button type="button" variant="secondary" ref={keep} onClick={() => leave()}>{pending ? t("留在此处") : t("继续编辑")}</Button>
             <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={leaving === "back" ? back : close}>
@@ -177,6 +178,7 @@ export function BotMemberEditor({ member, members, path, revision, providers, tr
           </div>
         </div> : <div className="button-row">
           {!member && !pending && <Button type="button" variant="secondary" disabled={busy} onClick={() => leave("back")}>{t("返回 Bot 列表")}</Button>}
+          {member && <BudgetAction disabled={busy || !!pending} target={{ scope: "member", target_id: member.id, target_name: member.name || t("未命名成员") }} />}
           <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable && !pending}>
             {busy ? t("正在保存…") : pending ? t("原样重试") : member ? t("保存频道配置") : t("加入频道")}
           </Button>

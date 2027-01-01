@@ -10,11 +10,10 @@ export function ProviderWebsiteLink({ href, name }: { href: string; name: string
   </a>;
 }
 
-export function InlineProviderRow({ identity, name, detail, identifier, website, fallback = "terminal" }: {
+export function InlineProviderRow({ identity, name, detail, website, fallback = "terminal" }: {
   identity: string;
   name: string;
   detail?: string;
-  identifier?: string;
   website?: string;
   fallback?: IconName;
 }) {
@@ -23,7 +22,6 @@ export function InlineProviderRow({ identity, name, detail, identifier, website,
     <span className="ops-provider-copy">
       <span className="ops-provider-name-line">
         <strong className="ops-provider-name">{name}</strong>
-        {identifier && <code className="ops-provider-id">{identifier}</code>}
       </span>
       {detail && <small className="ops-provider-sub">{detail}</small>}
     </span>

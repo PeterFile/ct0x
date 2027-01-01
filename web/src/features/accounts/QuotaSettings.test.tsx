@@ -1,3 +1,4 @@
+import { stubDialogMethods } from "../../test/dialog";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -6,9 +7,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import { ApiError, pendingWrites, request as apiRequest, type ApiRequest, type RequestOptions } from "../../api/client";
 import { quotasPath, type AccountQuota, type QuotaReport } from "../../api/quotas";
+import { setLocale } from "../../i18n";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
+
+stubDialogMethods();
 import { QuotaMonitor, QuotaShortcut, Quotas } from "./QuotaMonitor";
 import { formatResetCountdown } from "./quotaFormat";
 import { AccountUsage, QuotaSettings, useQuotaEditor } from "./QuotaSettings";
@@ -79,7 +83,7 @@ it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服�
     </Quotas.Provider>
   </MotionConfig>);
 
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度，1 条提醒" });
+  const shortcut = screen.getByRole("button", { name: "查看模型与账号，1 条提醒" });
   expect(shortcut).toHaveTextContent("剩余");
   expect(shortcut).toHaveTextContent("87.5%");
   expect(shortcut).toHaveAttribute("aria-expanded", "false");
@@ -99,20 +103,20 @@ it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服�
   expect(within(popover).getByText("额度助手")).toBeVisible();
   expect(within(popover).queryByRole("button", { name: "刷新 轨道 额度" })).toBeNull();
 
-  fireEvent.click(within(popover).getByRole("button", { name: "使用详情" }));
+  fireEvent.click(within(popover).getByRole("button", { name: "用量分析" }));
   expect(onNavigate).toHaveBeenLastCalledWith("usage");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
 
   fireEvent.click(shortcut);
   const reopened = screen.getByRole("dialog", { name: "使用量" });
-  fireEvent.click(within(reopened).getByRole("button", { name: "管理账号与额度" }));
-  expect(onNavigate).toHaveBeenLastCalledWith("accounts");
+  fireEvent.click(within(reopened).getByRole("button", { name: "管理模型与账号" }));
+  expect(onNavigate).toHaveBeenLastCalledWith("models");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
 
   fireEvent.click(shortcut);
   const third = screen.getByRole("dialog", { name: "使用量" });
-  fireEvent.click(within(third).getByRole("button", { name: "账号与额度设置" }));
-  expect(onNavigate).toHaveBeenLastCalledWith("accounts");
+  fireEvent.click(within(third).getByRole("button", { name: "模型与账号设置" }));
+  expect(onNavigate).toHaveBeenLastCalledWith("models");
 
   const named = within(await screen.findByRole("group", { name: "Codex 工作账号额度" }));
   expect(named.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
@@ -124,11 +128,13 @@ it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服�
   const other = screen.getByRole("group", { name: "额度助手 本机配置额度" });
   expect(screen.queryByRole("button", { name: "添加 额度助手 账号" })).toBeNull();
   expect(screen.getByRole("button", { name: "添加 轨道 账号" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "刷新轨道 本机配置额度" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "管理轨道" }));
+  expect(screen.queryByRole("menuitem", { name: "刷新额度" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(other).toHaveTextContent("普通额度不可用");
   expect(other).not.toHaveTextContent("未提供余额");
   expect(other).toHaveTextContent("额外消费 22 / 50 USD");
-  expect(screen.getByRole("alert")).toHaveTextContent(/达到 80% 提醒线/);
+  expect(screen.getByRole("alert")).toHaveTextContent(/剩余不高于 20% 时提醒/);
   expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
 
   async function click(name: string, path: string, method: string, body: unknown) {
@@ -136,16 +142,17 @@ it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服�
     await waitFor(() => expect(button).toBeEnabled());
     const before = reload.mock.calls.length;
     fireEvent.click(button);
+    if (path.endsWith("/refresh")) fireEvent.click(await screen.findByRole("menuitem", { name: "刷新额度" }));
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(before + 1));
     expect(request).toHaveBeenCalledWith(path, { method, body });
   }
-  await click("刷新Codex 工作账号额度", quotasPath + "/refresh", "POST", target);
-  await click("刷新额度助手 本机配置额度", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
+  await click("管理工作账号", quotasPath + "/refresh", "POST", target);
+  await click("管理额度助手", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
   await click("知道了", quotasPath + "/dismiss", "POST", { id: "first" });
 
-  const field = screen.getByRole("spinbutton", { name: /已用达到/ });
+  const field = screen.getByRole("spinbutton", { name: /剩余不高于/ });
   const beforeThreshold = reload.mock.calls.length;
-  fireEvent.change(field, { target: { value: "75" } });
+  fireEvent.change(field, { target: { value: "25" } });
   fireEvent.blur(field);
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(beforeThreshold + 1));
   expect(request).toHaveBeenCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold: 75 } });
@@ -157,7 +164,7 @@ it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服�
     [quotasPath, { method: "PUT", body: { monitoring: true, threshold: 75 } }],
     [quotasPath, { method: "PUT", body: { monitoring: false, threshold: 75 } }],
   ]);
-  expect(screen.queryByRole("spinbutton", { name: /已用达到/ })).toBeNull();
+  expect(screen.queryByRole("spinbutton", { name: /剩余不高于/ })).toBeNull();
 });
 
 it("额度加载、读取失败与空结果分开显示，重试后焦点留在使用量浮层", async () => {
@@ -167,7 +174,7 @@ it("额度加载、读取失败与空结果分开显示，重试后焦点留在�
       <Quotas.Provider value={{ data, error, reload, providers }}><QuotaShortcut /></Quotas.Provider>
     </MotionConfig>;
   const { rerender } = render(view());
-  const trigger = screen.getByRole("button", { name: "查看账号与额度" });
+  const trigger = screen.getByRole("button", { name: "查看模型与账号" });
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog", { name: "使用量" });
   const popover = within(dialog);
@@ -196,7 +203,7 @@ it("重新读取额度失败时保留上次结果，重试只读取报告", () =
   render(<MotionConfig reducedMotion="always">
     <Quotas.Provider value={{ data: report, providers, error: "连接中断", reload }}><QuotaShortcut /></Quotas.Provider>
   </MotionConfig>);
-  fireEvent.click(screen.getByRole("button", { name: /查看账号与额度/ }));
+  fireEvent.click(screen.getByRole("button", { name: /查看模型与账号/ }));
   const popover = within(screen.getByRole("dialog", { name: "使用量" }));
   expect(popover.getByRole("alert")).toHaveTextContent("显示上次结果：连接中断");
   expect(popover.getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
@@ -230,7 +237,7 @@ it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开�
     </MotionConfig>,
   );
 
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  const shortcut = screen.getByRole("button", { name: "查看模型与账号" });
   expect(shortcut).toHaveTextContent("+1");
 
   fireEvent.click(shortcut);
@@ -283,7 +290,7 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
     </MotionConfig>,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "查看账号与额度" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看模型与账号" }));
   const popover = screen.getByRole("dialog", { name: "使用量" });
   const fiveHourBar = within(popover).getByRole("progressbar", { name: "Codex 5h 额度" });
   expect(fiveHourBar).toHaveAttribute("data-recovery", "pending");
@@ -400,7 +407,7 @@ it("同一条提醒在事件更新后只显示一次，停用监控后收起提�
   expect(await screen.findByText("1")).toBeVisible();
   view.rerender(monitor(2));
   await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === quotasPath)).toHaveLength(2));
-  await waitFor(() => expect(screen.getByRole("button", { name: /查看账号与额度/ })).toHaveTextContent("剩余87.5%"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /查看模型与账号/ })).toHaveTextContent("剩余87.5%"));
   expect(screen.getAllByText("1")).toHaveLength(1);
   fetch.mockImplementation(async (path: string) => Response.json(path === "/api/v1/providers" ? providers : {
     ...report,
@@ -409,7 +416,7 @@ it("同一条提醒在事件更新后只显示一次，停用监控后收起提�
   }));
   view.rerender(monitor(3));
   await waitFor(() => expect(screen.queryByText("1")).toBeNull());
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  const shortcut = screen.getByRole("button", { name: "查看模型与账号" });
   expect(shortcut).toHaveTextContent("剩余87.5%");
 });
 
@@ -436,7 +443,7 @@ it("关闭自动监控后隐藏阈值控件与说明文案，仍保留可读额�
 
   render(<View />);
 
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  const shortcut = screen.getByRole("button", { name: "查看模型与账号" });
   expect(shortcut).toHaveTextContent("剩余87.5%");
   expect(shortcut).not.toHaveAttribute("data-warning");
   expect(screen.queryByLabelText(/条额度提醒/)).toBeNull();
@@ -445,7 +452,7 @@ it("关闭自动监控后隐藏阈值控件与说明文案，仍保留可读额�
   expect(screen.queryByRole("spinbutton")).toBeNull();
   expect(screen.queryByText(/监控已关闭/)).toBeNull();
   expect(screen.getByRole("switch", { name: "额度低时提醒" })).toHaveAccessibleDescription(/开启后自动刷新并提醒/);
-  expect(screen.queryByText(/达到 80% 提醒线/)).toBeNull();
+  expect(screen.queryByText(/剩余不高于 20% 时提醒/)).toBeNull();
   expect(screen.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
   expect(screen.getByRole("button", { name: "刷新Codex 工作账号额度" })).toBeEnabled();
 
@@ -499,7 +506,7 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   expect(pendingWrites()).toEqual([]);
   expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "查看账号与额度" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看模型与账号" }));
   const popover = screen.getByRole("dialog", { name: "使用量" });
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新 Codex 额度" }));
@@ -561,7 +568,35 @@ it("左下角模型余额入口提供悬停反馈并预留刷新图标槽位，�
   expect(popoverTsx).not.toContain("createPortal");
 });
 
-it("已用提醒线失焦自动保存 1 至 94 的整数，无效值不提交且保存失败回滚并弹错误 Toast", async () => {
+it("英文提醒条件和可访问名称均按剩余量展示，保存时仍提交已用阈值", async () => {
+  const request = vi.fn().mockResolvedValue(report);
+  function View() {
+    const write = useWrite(request, vi.fn());
+    return <Quotas.Provider value={{ data: report, providers, reload: vi.fn() }}>
+      <QuotaForm write={write} />
+    </Quotas.Provider>;
+  }
+  await setLocale("en-US", false);
+  try {
+    render(<View />);
+    const settings = within(screen.getByRole("region", { name: "Quota monitoring" }));
+    const field = settings.getByRole("spinbutton", { name: "Alert threshold (% remaining)" });
+    expect(field).toHaveValue(20);
+    expect(settings.getByText("Alert at or below")).toBeVisible();
+    expect(settings.getByText("remaining")).toBeVisible();
+    expect(settings.queryByText("used")).toBeNull();
+    expect(settings.getByRole("alert")).toHaveTextContent("15% remaining. Alert when remaining quota is 20% or lower");
+    fireEvent.change(field, { target: { value: "22" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(request).toHaveBeenCalledWith(quotasPath, {
+      method: "PUT", body: { monitoring: true, threshold: 78 },
+    }));
+  } finally {
+    await setLocale("zh-CN", false);
+  }
+});
+
+it("剩余提醒线失焦自动保存 6 至 99 的整数，无效值不提交且保存失败回滚并弹错误 Toast", async () => {
   const request = vi.fn().mockRejectedValueOnce(new ApiError(500, { code: "internal", message: "保存失败" })).mockResolvedValue(report);
   const reload = vi.fn();
   function View() {
@@ -572,8 +607,8 @@ it("已用提醒线失焦自动保存 1 至 94 的整数，无效值不提交且
     </Quotas.Provider>;
   }
   render(<View />);
-  const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: /已用达到/ });
-  for (const value of ["", "0", "94.5", "50.5", "95"]) {
+  const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: /剩余不高于/ });
+  for (const value of ["", "0", "5", "94.5", "50.5", "100"]) {
     fireEvent.change(field, { target: { value } });
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.blur(field);
@@ -581,12 +616,12 @@ it("已用提醒线失焦自动保存 1 至 94 的整数，无效值不提交且
     expect(field.value).toBe(value);
     expect(request).not.toHaveBeenCalled();
   }
-  fireEvent.change(field, { target: { value: "70" } });
+  fireEvent.change(field, { target: { value: "30" } });
   fireEvent.blur(field);
   expect((await screen.findByText("保存失败")).closest('[role="alert"]')).toBeInTheDocument();
-  expect(field).toHaveValue(80);
+  expect(field).toHaveValue(20);
   for (const threshold of [1, 94]) {
-    fireEvent.change(field, { target: { value: String(threshold) } });
+    fireEvent.change(field, { target: { value: String(100 - threshold) } });
     fireEvent.blur(field);
     await waitFor(() => expect(request).toHaveBeenLastCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold } }));
   }
@@ -606,7 +641,7 @@ it("没有可读百分比时不显示额度，过期快照增加时不宣告恢�
   }
   const windows = [{ key: "five_hour", minutes: 300, used_percent: NaN }];
   const { rerender } = render(<View item={{ ...current, status: "unknown", windows }} />);
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  const shortcut = screen.getByRole("button", { name: "查看模型与账号" });
   expect(shortcut).not.toHaveTextContent("%");
   fireEvent.click(shortcut);
   expect(screen.queryByRole("progressbar")).toBeNull();
@@ -634,12 +669,12 @@ it("提醒线保存期间切换监控，按最新设置串行保存，避免轮�
     </Quotas.Provider>;
   }
   const { rerender } = render(<View data={report} />);
-  const field = screen.getByRole("spinbutton", { name: /已用达到/ });
-  fireEvent.change(field, { target: { value: "70" } });
+  const field = screen.getByRole("spinbutton", { name: /剩余不高于/ });
+  fireEvent.change(field, { target: { value: "30" } });
   fireEvent.blur(field);
   expect(request).toHaveBeenCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold: 70 } });
   rerender(<View data={{ ...report }} />);
-  expect(field).toHaveValue(70);
+  expect(field).toHaveValue(30);
   const toggle = screen.getByRole("switch", { name: "额度低时提醒" });
   fireEvent.click(toggle);
   expect(screen.queryByRole("spinbutton")).toBeNull();
@@ -651,13 +686,13 @@ it("提醒线保存期间切换监控，按最新设置串行保存，避免轮�
   expect(reload).toHaveBeenCalledOnce();
 });
 
-it.each([true, false])("保存中切换页签保留刚提交的提醒线，仅在成功后发送最新值，首次成功=%s", async success => {
+it.each([true, false])("保存中打开服务目录保留刚提交的提醒线，仅在成功后发送最新值，首次成功=%s", async success => {
   const writes: unknown[] = [];
   let finish!: () => void;
   const request = async (path: string, options?: RequestOptions) => {
     if (path === accountsPath) return [account];
     if (path === "/api/v1/providers") return providers;
-    if (path === "/api/v1/me/routing") return { items: [] };
+    if (path === "/api/v1/providers/candidates" || path === "/api/v1/providers/discovered") return [];
     if (path !== quotasPath || options?.method !== "PUT") throw new Error(path);
     writes.push(options.body);
     if (writes.length === 1) {
@@ -671,29 +706,29 @@ it.each([true, false])("保存中切换页签保留刚提交的提醒线，仅�
     <OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />
   </Quotas.Provider>);
   await act(() => vi.dynamicImportSettled());
-  const field = () => screen.getByRole("spinbutton", { name: /已用达到/ });
+  const field = () => screen.getByRole("spinbutton", { name: /剩余不高于/ });
   const change = (value: string) => {
     fireEvent.change(field(), { target: { value } });
     fireEvent.blur(field());
   };
-  change("72");
-  fireEvent.click(screen.getByRole("tab", { name: "自动切换" }));
-  await screen.findByText("暂无可设置的本机成员。");
-  fireEvent.click(screen.getByRole("tab", { name: "账号与额度" }));
-  expect(field()).toHaveValue(72);
+  change("28");
+  fireEvent.click(screen.getByRole("button", { name: "添加服务" }));
+  const dialog = await screen.findByRole("dialog", { name: "添加服务" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+  expect(field()).toHaveValue(28);
   expect(field()).toBeEnabled();
-  change("68");
-  change("65");
-  expect(field()).toHaveValue(65);
+  change("32");
+  change("35");
+  expect(field()).toHaveValue(35);
   expect(writes).toEqual([{ monitoring: true, threshold: 72 }]);
   await act(async () => finish());
   if (success) {
     expect(writes).toEqual([{ monitoring: true, threshold: 72 }, { monitoring: true, threshold: 65 }]);
-    expect(field()).toHaveValue(65);
+    expect(field()).toHaveValue(35);
     expect(reload).toHaveBeenCalledOnce();
   } else {
     expect(await screen.findByText("提醒线保存失败")).toBeVisible();
-    expect(field()).toHaveValue(80);
+    expect(field()).toHaveValue(20);
     expect(writes).toEqual([{ monitoring: true, threshold: 72 }]);
     expect(reload).not.toHaveBeenCalled();
   }

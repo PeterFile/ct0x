@@ -6,6 +6,10 @@ async page => {
   const plans = by(panel, "region", "定时工作");
   const row = name => by(plans, "article", name);
   const toggle = name => by(plans, "switch", name);
+  const reconnect = () => Promise.all([
+    page.waitForResponse("**/bots/*/schedules*"),
+    page.evaluate(() => window.dispatchEvent(new Event("online"))),
+  ]);
   const tab = name => by(panel, "tab", name);
   const feed = by(page, "region", "消息时间线");
   const trigger = button("Bot 侧栏");
@@ -58,6 +62,9 @@ async page => {
     });
   };
   const hoverTip = async (control, name) => {
+    await page.mouse.move(0, 0);
+    await control.scrollIntoViewIfNeeded();
+    await frame();
     await control.hover();
     await by(page, "tooltip", name).waitFor();
     await page.mouse.move(0, 0);
@@ -68,6 +75,8 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("私聊 花期周报").click();
   await text(feed, "请核对第 9 组花期记录。").waitFor();
+  await feed.getByText(/已核对拍摄日期/).nth(8).waitFor();
+  await frame();
   await feed.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await atBottom("展开前");
   await button("回到最新消息").waitFor({ state: "hidden" });
@@ -126,12 +135,17 @@ async page => {
   await button("编辑计划", row(review)).click();
   const editor = by(page, "dialog", "编辑计划");
   await editor.getByLabel("计划名称", { exact: true }).fill(updated);
+  await text(editor, "预计执行时间").waitFor();
   const result = await send(button("保存修改", editor), path, "PUT");
   if (result.rule.timezone !== "Asia/Tokyo" || result.title !== updated) throw Error("修改时区或标题不符");
   await editor.waitFor({ state: "hidden" });
-  await row(updated).locator("button[aria-expanded=true]:focus").waitFor();
+  const saved = row(updated).locator("button[aria-expanded=true]:focus");
+  await saved.waitFor();
+  await reconnect();
+  await saved.waitFor();
   await button("编辑计划", row(updated)).click();
   await editor.getByLabel("计划名称", { exact: true }).fill("不能覆盖其他页面的修改");
+  await text(editor, "预计执行时间").waitFor();
   const other = await page.context().newPage();
   await other.setViewportSize({ width: 1440, height: 900 });
   await other.goto(page.url());
@@ -141,6 +155,7 @@ async page => {
   await by(other, "article", updated).filter({ hasText: "已暂停" }).waitFor();
   await other.close();
   await page.bringToFront();
+  await reconnect();
   await text(editor, "计划已变化，请保留草稿内容并重新打开计划。").waitFor();
   if (await button("保存修改", editor).isEnabled() ||
       await editor.getByLabel("计划名称", { exact: true }).inputValue() !== "不能覆盖其他页面的修改") {

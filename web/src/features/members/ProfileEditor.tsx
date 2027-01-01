@@ -202,9 +202,9 @@ export function ProfileEditor({ kind, record, source, onSourceChange, providers,
       <SkillInput skills={profile?.skills} onChange={changed} workspace={bot} botId={record?.id} />
     </fieldset>
     {!pending && blocked}
-    {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「写入待确认」。")}</div>}
+    {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「收件箱」。")}</div>}
     {exit ? <div className="template-exit">
-      <p role="alert">{pending ? t("退出后，原请求仍保留在「写入待确认」。") : bot ? t("离开会放弃本次 Bot 修改。") : t("离开会放弃本次模板修改。")}</p>
+      <p role="alert">{pending ? t("退出后，原请求仍保留在「收件箱」。") : bot ? t("离开会放弃本次 Bot 修改。") : t("离开会放弃本次模板修改。")}</p>
       <div className="button-row">
         <Button type="button" ref={keep} variant="secondary" onClick={continueEditing}>{pending ? t("留在此处") : t("继续编辑")}</Button>
         <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={exit}>{pending ? t("退出编辑") : t("放弃修改")}</Button>

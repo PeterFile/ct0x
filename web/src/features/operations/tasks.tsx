@@ -3,6 +3,7 @@ import { t } from "../../i18n/tasks";
 import { StatusMark } from "./StatusMark";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { DelegationProgress, delegationState } from "./DelegationProgress";
+import { BudgetDialog } from "../usage/BudgetAction";
 import { StopTaskDialog } from "./StopTask";
 import { ChangeHistory } from "../changes/ChangeHistory";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
@@ -53,8 +54,8 @@ export const runStates = {
   get failed() { return t("失败"); },
   get aborted() { return t("已终止"); },
   get truncated() { return t("输出截断"); },
-  get failed_reconciled() { return t("对账后确认失败"); },
-  get aborted_after_crash() { return t("崩溃后确认终止"); },
+  get failed_reconciled() { return t("执行中断"); },
+  get aborted_after_crash() { return t("已终止"); },
 } as const;
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -456,7 +457,7 @@ function RetrySwitch({ task, path, write, refreshing, reload }: Omit<TaskProps, 
       <p>{t("目标 Agent 未接收本轮工作。解决启动问题后，可按原选择重试。")}</p>
       <ProfileSummary profile={retry.target} providers={[]} />
     </AlertBanner>
-    {unknown && !write.busy && <p role="status">{t("请在设置的「写入待确认」核对原重试请求。")}</p>}
+    {unknown && !write.busy && <p role="status">{t("请在「收件箱」核对原重试请求。")}</p>}
     <div className="button-row">
       <Button type="button" variant="secondary" aria-describedby={description}
         disabled={refreshing || write.busy || unknown} onClick={() => {
@@ -478,7 +479,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   const [history, setHistory] = useState(false);
   const teachRun = task.status === "completed" && task.completed_attempt_id && !context.readOnly ?
     task.activity?.filter(row => row.kind === "delivery").at(-1)?.run : undefined;
-  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees" | "teach">();
+  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees" | "teach" | "budget">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if ((!canStop && dialog === "stop") || (!teachRun && dialog === "teach")) setDialog(undefined);
@@ -515,6 +516,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       },
     } : {}),
     ...(canStop ? {
+      budget: { onSelect: () => setDialog("budget") },
       stop: {
         onSelect: () => setDialog("stop"),
       },
@@ -546,6 +548,9 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
         refreshing={refreshing} reload={reload} />}
     </div>
+    {dialog === "budget" && !done && !context.readOnly && <BudgetDialog key={task.id}
+      target={{ scope: "task", target_id: task.id, target_name: task.title }}
+      trigger={moreTriggerRef.current} request={context.request} onClose={() => setDialog(undefined)} />}
     {dialog === "teach" && teachRun && <TeachSkill key={teachRun} task={task} runId={teachRun} context={context} write={write}
       refreshing={refreshing} trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     {dialog === "worktrees" && <TaskWorktrees key={dialogKey} task={task} path={path} context={context} write={write} refreshing={refreshing}

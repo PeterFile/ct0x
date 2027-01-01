@@ -183,12 +183,12 @@ func budgetQuote(report domain.BudgetReport, providerID, model string) (domain.B
 		amount := rate.EstimateMicros(rate.InputTokens, rate.OutputTokens)
 		for _, limit := range report.Limits {
 			if int64(math.Round(limit.RemainingUSD*1e6)) < amount {
-				return rate, amount, domain.Problem{Code: domain.Conflict, Message: "剩余预算不足，已阻止本轮执行。请在工作区用量中核对预算和预留金额"}
+				return rate, amount, domain.Problem{Code: domain.Conflict, Message: "剩余预算不足，已阻止本轮执行。请在用量分析的「设置消费上限」中核对预算和预留金额"}
 			}
 		}
 		return rate, amount, nil
 	}
-	return domain.BudgetRate{}, 0, domain.Problem{Code: domain.Conflict, Message: "未配置当前模型单价，无法预留执行预算。请在工作区用量中设置价格"}
+	return domain.BudgetRate{}, 0, domain.Problem{Code: domain.Conflict, Message: "未配置当前模型单价，无法预留执行预算。请在用量分析的「设置消费上限」中添加价格"}
 }
 
 func reserveBudget(tx domain.Transaction, job *run, d routeDecision) error {

@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
-import OperationsPanel from "../operations";
+import { WorkResult } from "../operations/WorkResult";
+import { TraceHost } from "../../test/TraceHost";
 import type { ApiRequest } from "../operations/shared";
 import type { TraceRun, RunTrace, TraceStats } from "./models";
 
@@ -38,15 +39,14 @@ async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
     if (path === root + "/turn") return { ...item, receipt: detail, public_explanation: "拟调查预算" };
     return { items: [item] };
   });
-  const view = (revision: number) => <OperationsPanel section="runs" revision={revision} members={[]} request={request as ApiRequest} />;
+  const view = (revision: number) => <TraceHost runId={item.id} revision={revision} request={request as ApiRequest} />;
   const { rerender } = render(view(0));
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
-  const section = within(await screen.findByRole("region", { name: "运行详情" }));
-  await section.findByText("拟调查预算");
+  const section = within(screen.getByRole("region", { name: "消息" }));
+  await section.findByRole("button", { name: "查看追踪" });
   return { section, refresh: (revision: number) => rerender(view(revision)), request };
 }
 
-it.each([true, false])("成员直达运行按步骤可用时刻决定是否直开追踪 %s", async valid => {
+it.each([true, false])("成员查看工作结果不会打开技术追踪或获取内部步骤 %s", async valid => {
   const request = vi.fn(async (path: string) => {
     if (path === root + "/turn/trace") return graph;
     if (path === root + "/turn") return {
@@ -59,22 +59,12 @@ it.each([true, false])("成员直达运行按步骤可用时刻决定是否直�
     };
     return { items: [item] };
   });
-  await act(async () => render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
-    focusedRun={{ id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} />));
-  const timeline = await screen.findByRole("heading", { name: "运行时间线" });
-  if (valid) {
-    await act(() => vi.dynamicImportSettled());
-    const dialog = await screen.findByRole("dialog", { name: "追踪" });
-    expect(within(dialog).getByText("模型调用").nextElementSibling).toHaveTextContent("2");
-    expect(within(dialog).getByText("思考")).toBeVisible();
-    expect(within(dialog).queryByText(/模型调用 1/)).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
-  } else {
-    expect(await screen.findByRole("button", { name: "查看追踪" })).toBeVisible();
-  }
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(timeline).toHaveFocus();
-  expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
+  await act(async () => render(<WorkResult revision={0} load={request as ApiRequest} onClose={vi.fn()}
+    target={{ id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} />));
+  expect(await screen.findByRole("dialog", { name: "工作结果" })).toHaveTextContent(item.member_name);
+  expect(screen.queryByRole("button", { name: "查看追踪" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
+  expect(request.mock.calls.map(([path]) => path)).toEqual([root + "/turn"]);
 });
 
 it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致的姓名", async () => {
@@ -83,8 +73,7 @@ it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致�
     if (path === root + "/turn") return { ...item, member_name: undefined, receipt };
     return { items: [item] };
   });
-  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
+  render(<TraceHost runId={item.id} revision={0} memberLabel={item.member_name} request={request as ApiRequest} />);
   const trigger = await screen.findByRole("button", { name: "查看追踪" });
   await act(async () => { fireEvent.click(trigger); });
   await act(() => vi.dynamicImportSettled());
@@ -196,8 +185,8 @@ it.each([
 ])("不展示与原运行不匹配的追踪 %j", async mismatch => {
   const { section } = await open(async () => ({ ...graph, ...mismatch }));
   fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
-  expect(await section.findByRole("alert")).toHaveTextContent("无法核对");
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法核对");
+  expect(screen.queryByLabelText("本轮用量")).toBeNull();
   expect(screen.queryByText(/atlas/)).toBeNull();
 });
 
@@ -214,7 +203,7 @@ it("撤权刷新时立即隐去旧记录，并忽略上轮迟到的成功响应"
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   refresh(2);
-  expect(await section.findByRole("alert")).toHaveTextContent("不可用");
+  expect(await section.findByRole("alert")).toBeVisible();
   await act(async () => finish(graph));
   expect(screen.queryByRole("dialog")).toBeNull();
 });

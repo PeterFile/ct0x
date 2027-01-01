@@ -83,7 +83,7 @@ it("本频道回执只在展开后读取，隔离其他频道和未答事项，�
   expect(load).toHaveBeenCalledOnce();
 });
 
-it("展开回执才显示完整答复时间，收起技术标识或回执不关闭频道列表", async () => {
+it("展开回执才显示完整答复时间，隐藏技术标识，收起回执不关闭频道列表", async () => {
   const item = { ...first, id: "r", kind: "decision", status: "answered", version: 2, relay: "origin_channel",
     author_member_id: "m", source_message_id: "source", answer_text: "周五", answered_at: "2026-12-01T11:23:36Z",
     question: { text: "后续哪天执行？" } };
@@ -96,11 +96,8 @@ it("展开回执才显示完整答复时间，收起技术标识或回执不关�
   const time = screen.getByText(/^答复于/);
   expect(time).not.toHaveTextContent("2026");
   fireEvent.click(receipt);
-  const identifiers = await screen.findByText("查看技术标识");
-  expect(time).toHaveTextContent(/2026.*:36$/);
-  fireEvent.click(identifiers);
-  expect(screen.getByText("事项 ID")).toBeVisible();
-  fireEvent.click(identifiers);
+  await waitFor(() => expect(time).toHaveTextContent(/2026.*:36$/));
+  expect(screen.queryByText(/查看技术标识|事项 ID/)).toBeNull();
   expect(screen.getByText(item.question.text)).toBeVisible();
   fireEvent.click(receipt);
   await waitFor(() => expect(time).not.toHaveTextContent("2026"));
@@ -270,7 +267,7 @@ it("同来源多题先列摘要，题名切换共享原稿，待确认单独标�
     body: { version: 1, text: "旧答复" } }]));
   app.rerender(view([decision], new Set(["d"])));
   expect(screen.getByText("可答 0 答复待确认 1")).toBeVisible();
-  expect(button("支付 / 日常")).toHaveTextContent("写入待确认");
+  expect(button("支付 / 日常")).toHaveTextContent("正在确认回答");
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(button("查看原提问"));
   expect(jump).toHaveBeenCalledExactlyOnceWith(decision, "msg");

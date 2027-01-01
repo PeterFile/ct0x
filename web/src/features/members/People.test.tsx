@@ -84,7 +84,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
   rerender(<MemberWork value={{
     revision: 0, readOnly: true, onMention: mention, onQuestion: vi.fn(), onTask: vi.fn(),
-    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+    onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn(),
   }}><Members path={channel} providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
     members={[member]} /></MemberWork>);
   expect(screen.queryByRole("button", { name: /设置 林青 的 Agent/ })).toBeNull();
@@ -1073,7 +1073,7 @@ it("群聊两人时禁止移出，六人时禁止继续添加", async () => {
   expect(add).toBeEnabled();
   rerender(<MemberWork value={{
     revision: 0, readOnly: true, onMention: props.onMention, onQuestion: vi.fn(), onTask: vi.fn(),
-    onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+    onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn(),
   }}><Members {...props} members={members.slice(0, 3)} /></MemberWork>);
   const disabled = screen.getByRole("button", { name: "添加 Bot" });
   expect(disabled).toBeDisabled();

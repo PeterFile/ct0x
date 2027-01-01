@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import OperationsPanel from ".";
+import { WorkResult } from "./WorkResult";
+import { TraceHost } from "../../test/TraceHost";
 import type { ApiRequest } from "./shared";
 import { stubDialogMethods } from "../../test/dialog";
 
@@ -27,22 +28,21 @@ async function open(changes = {}, trace: () => Promise<unknown> = async () => gr
     if (path.endsWith("/turn")) return { ...detail, ...changes };
     return { items: [item] };
   });
-  const panel = (revision: number) => <OperationsPanel section="runs" members={[]} request={request as ApiRequest}
-    revision={revision} onMessageJump={jump} />;
+  const panel = (revision: number) => <WorkResult revision={revision} load={request as ApiRequest} onClose={vi.fn()}
+    target={{ ...scope, id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} onMessageJump={jump} />;
   const { rerender } = render(panel(1));
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
-  await screen.findByRole("region", { name: "运行详情" });
+  await screen.findByText(/开始时间|这次工作和原来的记录不符/);
   return { jump, read, refresh: () => rerender(panel(2)) };
 }
 
-async function traceDialog(entry?: HTMLElement) {
-  if (entry) await act(async () => { fireEvent.click(entry); });
-  else await screen.findByRole("button", { name: "收起追踪" });
+async function traceDialog() {
+  const entry = await screen.findByRole("button", { name: "查看追踪" });
+  await act(async () => { fireEvent.click(entry); });
   await act(() => vi.dynamicImportSettled());
   return within(await screen.findByRole("dialog", { name: "追踪" }));
 }
 
-it("日志仅在点击后核对触发消息和本轮身份，回到发言所在频道", async () => {
+it("工作结果仅在点击后核对触发消息和本轮身份，回到发言所在频道", async () => {
   const { jump, read } = await open();
   expect(read).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "定位触发消息" }));
@@ -57,9 +57,8 @@ it("按实际显示位置分别定位主频道触发和子区回复，不用任�
   });
   fireEvent.click(await screen.findByRole("button", { name: "定位触发消息" }));
   await waitFor(() => expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: trigger.id }));
-  const dialog = await traceDialog(screen.getByRole("button", { name: "查看追踪" }));
-  fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
-  expect(jump).toHaveBeenLastCalledWith({ ...scope, subarea_id: "area", message_id: reply.id });
+  fireEvent.click(screen.getByRole("button", { name: "定位成员回复" }));
+  await waitFor(() => expect(jump).toHaveBeenLastCalledWith({ ...scope, subarea_id: "area", message_id: reply.id }));
   expect(jump).toHaveBeenCalledTimes(2);
   expect(read).toHaveBeenCalledTimes(2);
 });
@@ -76,8 +75,11 @@ it("触发消息与最近发言各自携带核实过的子区", async () => {
 });
 
 it("追踪内复用公开记录，优先定位已发送答复而非工具发言或回执", async () => {
-  const { jump, read } = await open({ messages: [{ ...reply, id: "tool" }] });
-  const dialog = await traceDialog(await screen.findByRole("button", { name: "查看追踪" }));
+  const jump = vi.fn();
+  const read = vi.fn(async () => graph);
+  const request = async (path: string) => path.endsWith("/trace") ? read() : { ...detail, messages: [{ ...reply, id: "tool" }] };
+  render(<TraceHost runId={item.id} revision={0} request={request as ApiRequest} onMessageJump={jump} />);
+  const dialog = await traceDialog();
   expect(dialog.queryByText("未发送的回执")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
@@ -99,7 +101,7 @@ it.each([
   { trigger: undefined, reply: undefined, reply_message_id: undefined, messages: [{ ...reply, source_kind: "platform" }] },
 ])("不根据不完整、越域或身份不符的消息生成入口 %#", async changes => {
   const { read } = await open(changes);
-  await screen.findByRole("list", { name: "运行时间线" });
+  await screen.findByRole("dialog", { name: "工作结果" });
   expect(screen.queryByRole("button", { name: /^定位/ })).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
@@ -114,41 +116,19 @@ it.each([
   expect(jump).not.toHaveBeenCalled();
 });
 
-it("收起追踪中止本次查看，拒绝或迟到时不打开，复查成功后回到原按钮", async () => {
+it("关闭工作结果后迟到的验证不得跳转到原消息", async () => {
   let finish!: (value: unknown) => void;
   const pending = new Promise(resolve => { finish = resolve; });
-  const { jump, read } = await open({}, vi.fn().mockReturnValueOnce(pending)
-    .mockRejectedValueOnce({ status: 403 }).mockResolvedValueOnce(graph));
-  const openTrace = await screen.findByRole("button", { name: "查看追踪" });
-  fireEvent.click(openTrace);
-  expect(openTrace).toHaveAccessibleName("收起追踪");
-  expect(openTrace).toHaveAttribute("aria-busy", "true");
-  expect(screen.queryByText("正在读取追踪…")).toBeNull();
-  expect(screen.queryByText("正在打开追踪…")).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(openTrace);
+  const jump = vi.fn();
+  const request = vi.fn(async (path: string) => path.endsWith("/trace") ? pending : detail);
+  const { unmount } = render(<WorkResult revision={0} load={request as ApiRequest} onClose={vi.fn()}
+    target={{ ...scope, id: item.id, member: item.member_id, name: item.member_name, target: "timeline" }} onMessageJump={jump} />);
+  fireEvent.click(await screen.findByRole("button", { name: "定位成员回复" }));
+  expect(screen.getByRole("button", { name: "定位触发消息" })).toBeDisabled();
+  unmount();
   await act(async () => finish(graph));
-  expect(openTrace).toHaveAccessibleName("查看追踪");
-  expect(openTrace).not.toHaveAttribute("aria-busy");
-  expect(screen.queryByText("正在读取追踪…")).toBeNull();
-  expect(screen.queryByText("正在打开追踪…")).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(openTrace);
-  expect(await screen.findByRole("alert")).toHaveTextContent("本轮追踪不可用，无法核对来源或查看权限。");
-  expect(openTrace).not.toHaveAttribute("aria-busy");
-  expect(screen.getByRole("list", { name: "运行时间线" })).toBeVisible();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(openTrace).toHaveAccessibleName("收起追踪");
-  fireEvent.click(openTrace);
-  expect(screen.queryByRole("alert")).toBeNull();
-  const dialog = await traceDialog(openTrace);
-  expect(dialog.getByRole("button", { name: "关闭追踪" }).closest("dialog")?.parentElement).toBe(document.body);
-  expect(screen.queryByText("正在打开追踪…")).toBeNull();
-  fireEvent.click(dialog.getByRole("button", { name: "关闭追踪" }));
-  expect(openTrace).toHaveFocus();
-  expect(openTrace).toHaveAttribute("aria-expanded", "false");
-  expect(read).toHaveBeenCalledTimes(3);
   expect(jump).not.toHaveBeenCalled();
+  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me/agent-runs/turn", "/api/v1/me/agent-runs/turn/trace"]);
 });
 
 it("授权变化中止未完成的定位，撤权后不再进入原频道", async () => {
@@ -168,7 +148,7 @@ it.each([
   { id: "other" }, { project_id: "other" }, { channel_id: "other" }, { member_id: "another" },
 ])("运行详情与选中的记录不符时不展示错误的消息或入口 %#", async mismatch => {
   const { jump } = await open(mismatch);
-  expect(await screen.findByRole("alert")).toHaveTextContent("无法核对所选运行");
+  expect(await screen.findByRole("alert")).toHaveTextContent("这次工作和原来的记录不符");
   expect(screen.queryByText("同文")).toBeNull();
   expect(screen.queryByRole("button", { name: /^定位/ })).toBeNull();
   expect(jump).not.toHaveBeenCalled();
@@ -181,18 +161,17 @@ it.each(["worker", "another"])("头像直达的轮次未在第一页时也按成
     if (path.endsWith("/turn")) return detail;
     return { items: [] };
   });
-  render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={1} onMessageJump={jump}
-    focusedRun={{ id: item.id, name: item.member_name, member, target: "timeline" }} />);
+  render(<WorkResult load={request as ApiRequest} revision={1} onClose={vi.fn()} onMessageJump={jump}
+    target={{ id: item.id, name: item.member_name, member, target: "timeline" }} />);
   if (member !== item.member_id) {
-    expect(await screen.findByRole("alert")).toHaveTextContent("无法核对所选运行");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("这次工作和原来的记录不符");
+    expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^定位/ })).toBeNull();
     expect(jump).not.toHaveBeenCalled();
     return;
   }
-  const dialog = await traceDialog();
-  fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
-  expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id });
+  fireEvent.click(await screen.findByRole("button", { name: "定位成员回复" }));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id }));
   expect(request.mock.calls.filter(([path]) => path.endsWith("/trace"))).toHaveLength(1);
 });
 
@@ -205,9 +184,8 @@ it("同文的队友回复只定位到选中轮次，返回协作全程后收起�
     if (path.endsWith("/peer")) return { ...peer, trigger, reply: { ...reply, id: peer.reply_message_id, sender_id: peer.member_id } };
     return { items: [item] };
   });
-  render(<OperationsPanel section="runs" members={[]} request={request as ApiRequest} revision={1} onMessageJump={jump} />);
-  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
-  const dialog = await traceDialog(await screen.findByRole("button", { name: "查看追踪" }));
+  render(<TraceHost runId={item.id} revision={1} request={request as ApiRequest} onMessageJump={jump} />);
+  const dialog = await traceDialog();
   fireEvent.change(dialog.getByLabelText("切换追踪轮次"), { target: { value: peer.id } });
   fireEvent.click(await dialog.findByRole("button", { name: "定位成员回复" }));
   expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: peer.reply_message_id });

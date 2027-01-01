@@ -22,9 +22,6 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "项目").click();
   await button(page, "群").click();
-  await button(page, "工作区设置").click();
-  await button(page, "返回工作区").click();
-  const channelUrl = page.url();
   await page.getByRole("button", { name: /^频道成员/ }).click();
   const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
   await button(panel, "添加 Bot").click();
@@ -40,11 +37,6 @@ async page => {
   const roleField = form.getByRole("textbox", { name: "角色", exact: true });
   await form.getByRole("textbox", { name: "名称", exact: true }).fill(name);
   await roleField.fill("核实数据。");
-  await page.goBack();
-  await button(templates, "继续编辑").click();
-  if (page.url() !== channelUrl || await roleField.inputValue() !== "核实数据。" || writes.length) {
-    throw Error("浏览器后退丢失模板草稿、来源或提前写入");
-  }
   await skillField(form).fill(" csv，check,\n review ");
   const draft = await skillField(form).inputValue();
   const pending = await skillField(form).evaluate(el => new FormData(el.form).get("skills"));

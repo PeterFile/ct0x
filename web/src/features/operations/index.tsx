@@ -10,12 +10,11 @@ import { deferredPage } from "./deferredPage";
 import { Tasks } from "./tasks";
 import { ProjectChanges } from "../changes/ChangeHistory";
 import { Experiences, Skills } from "./library";
-import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
 import "./operations.css";
 
-const Accounts = deferredPage("账号与额度", () => import("../accounts/Accounts"), "accounts");
-const WorkspaceUsage = deferredPage("工作区用量", () => import("../usage/WorkspaceUsage"), "usage");
+const Providers = deferredPage("模型与账号", () => import("../accounts/Accounts"), "accounts");
+const WorkspaceUsage = deferredPage("用量分析", () => import("../usage/WorkspaceUsage"), "usage");
 const TerminalRuns = deferredPage("终端", () => import("./terminal").then(module => ({ default: module.TerminalRuns })), "detail");
 
 const sections = {
@@ -23,11 +22,9 @@ const sections = {
   skills: ["技能库", Skills, "global"],
   changes: ["项目变更", ProjectChanges, "project"],
   experiences: ["项目经验", Experiences, "project"],
-  usage: ["工作区用量", WorkspaceUsage, "global"],
-  runs: ["Agent 运行日志", Runs, "global"],
-  providers: ["服务商", Providers, "global"],
-  accounts: ["账号与额度", Accounts, "global"],
-  reconcile: ["核对执行结果", Reconcile, "global"],
+  usage: ["用量分析", WorkspaceUsage, "global"],
+  providers: ["模型与账号", Providers, "global"],
+  accounts: ["模型与账号", Providers, "global"],
   sessions: ["会话", Sessions, "channel"],
   terminal: ["终端", TerminalRuns, "channel"],
 } as const;
@@ -48,15 +45,12 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const pageName = section === "skills" && context.scope ? t("项目技能") : t(title);
   const resource = context.scope && (section === "changes" || section === "experiences" || section === "skills");
   const close = closeLabel ?? t("关闭{0}", pageName);
-  const feedback = section !== "reconcile" && section !== "providers"
+  const feedback = section !== "providers" && section !== "accounts"
     ? (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)
     : null;
   const globalView = required === "global" && !context.scope && !onClose && !navigation;
   return <div className="ops" data-section={section}>
-    {globalView ? <>
-      <h2 className="sr-only">{pageName}</h2>
-      {feedback}
-    </> : <PageHeader className="ops-header" rowClassName="ops-title"
+    {globalView ? feedback : <PageHeader className="ops-header" rowClassName="ops-title"
       title={navigation ?? <>
         <Icon name={section} />
         <h2>{pageName}</h2>

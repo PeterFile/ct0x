@@ -245,6 +245,3 @@
   .ops .session-detail .session-history > details > summary,
   .ops .session-detail .session-usage > details > summary { min-height: 44px; }
 }
-.session-detail > .technical-facts {
-  padding-top: 8px;
-}

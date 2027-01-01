@@ -13,14 +13,6 @@
   min-width: 0;
   flex-wrap: wrap;
 }
-.ops-provider-id {
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-  background: transparent;
-  border: 0;
-  padding: 0;
-  user-select: text;
-}
 .ops-provider-site {
   display: inline-grid;
   place-items: center;

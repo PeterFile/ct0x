@@ -7,7 +7,7 @@ import { t } from "../i18n/general";
 import { notificationPermission, setPreferences, usePreferences } from "../preferences";
 import { AlertBanner } from "../ui/Alert";
 import { Switch } from "../ui/Switch";
-import { PageHeader } from "../ui/PageHeader";
+import { SettingsHeader } from "./SettingsHeader";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import "./general-settings.css";
 
@@ -81,7 +81,7 @@ export function GeneralSettings({ botRevision, browserSharing }: { botRevision: 
   useLocale();
   const { theme, fontSize, sendKey, storageError } = usePreferences();
   return <div className="general-settings">
-    <PageHeader title={t("通用")} />
+    <SettingsHeader title={t("通用")} />
     {storageError && <AlertBanner size="sm" variant="warning" title={storageError === "write" ?
       t("无法保存偏好，仅在当前窗口生效。") : t("无法读取偏好，当前窗口使用默认设置。")} />}
     <section>

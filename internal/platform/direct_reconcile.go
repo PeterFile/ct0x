@@ -132,7 +132,7 @@ func (s *Service) ReconcileDirectChat(ctx context.Context, id domain.ID, in doma
 		if t.ProcessExitedAt == nil {
 			t.ProcessExitedAt = &t.UpdatedAt
 		}
-		t.State, t.Reason = domain.RunFailed, "已确认原进程退出，未能核实执行结果。本轮按失败处理，未重发原消息。"
+		t.State, t.Reason = domain.RunFailed, "已确认工作中断，无法核实之前的操作是否生效。本轮按失败处理，未重发原消息。"
 		if err := recordDirectFailure(tx, &t); err != nil {
 			return result, err
 		}

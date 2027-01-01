@@ -67,3 +67,11 @@ it("精确读数保留未提供和小额上界，不显示虚构涨跌或小图"
   expect(screen.queryByRole("slider")).toBeNull();
   expect(screen.queryByText(/上升|下降|持平/)).toBeNull();
 });
+
+it("静态摘要允许在缩写读数上聚焦以读取完整数值", () => {
+  render(<dl><StatCard as="definition" label="总 Token" value={<span tabIndex={0} aria-description="1,250 Token">1.25K</span>} /></dl>);
+  const value = screen.getByText("1.25K");
+  value.focus();
+  expect(value).toHaveFocus();
+  expect(value).toHaveAccessibleDescription("1,250 Token");
+});

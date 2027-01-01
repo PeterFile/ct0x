@@ -153,13 +153,11 @@ it.each([false, true])("技能写入按原快照或频道范围核对，提升=%
   }
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(promote ? /频道名未知（c）.*提升为全局技能/ : /频道名未知（c）.*保存技能草稿/);
+  expect(screen.getByRole("article")).toHaveAccessibleName(promote ? /原频道.*提升为全局技能/ : /原频道.*保存技能草稿/);
   expect(screen.getByText("audit")).toBeVisible();
-  if (promote) {
-    expect(screen.getByText(/原快照 ID.*source/)).toBeVisible();
-    fireEvent.click(screen.getByText("请求详情"));
-    expect(screen.getByText(/原快照 SHA-256.*sum/)).toBeVisible();
-  } else expect(screen.getByText(/按原文提交/).textContent).toBe(body.content);
+  expect(screen.queryByText(/原快照|SHA-256|按原文提交|请求详情/)).toBeNull();
+  expect(screen.getByRole("article")).not.toHaveTextContent(write.key);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到技能请求的回执。");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, record);
@@ -195,9 +193,9 @@ it("定向分享只有同一来源频道的通知和单个目标成员的排队�
   }
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(/频道名未知（c）.*分享经验.*排队投递/);
-  expect(screen.getByText(/接收成员.*worker/)).toBeVisible();
-  expect(screen.getByText(/经验 ID.*exp\/1/)).toBeVisible();
+  expect(screen.getByRole("article")).toHaveAccessibleName(/原频道.*分享经验.*排队投递/);
+  expect(screen.getByText(/接收成员.*成员信息暂不可用/)).toBeVisible();
+  expect(screen.queryByText(/worker|exp\/1|经验 ID/)).toBeNull();
   expect(screen.getByText(/该成员能否查看来源/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("已收到分享经验请求的回执。")).toBeVisible();
@@ -222,12 +220,13 @@ it.each([
   const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(values.shift()));
   vi.stubGlobal("fetch", send);
   for (let i = 0; i < 5; i++) {
-    await expect(request(path, write)).rejects.toThrow(/写入待确认/);
+    await expect(request(path, write)).rejects.toThrow(/收件箱/);
     expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
   }
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(new RegExp("会话 s/1.*" + action));
+  expect(screen.getByRole("article")).toHaveAccessibleName(new RegExp(action));
+  expect(screen.getByRole("article")).not.toHaveTextContent(/s\/1|compact-or-recover/);
   expect(screen.getByText(warning, { exact: false })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText(/已收到.*请求的回执/);
@@ -356,7 +355,7 @@ it("最后一次写入明确被拒绝后保留拒绝原因，不把空列表当�
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-it("相同的提交方法分别展示整树丢弃、原分支写入和核验释放执行锁的实际风险", () => {
+it("相同的提交方法说明整树丢弃、原分支写入和结束工作的实际风险", () => {
   const items = [
     ["worktree/discard", { revision: "tree-1", confirmation: "移除记录" }],
     ["apply-worktree", { revision: "tree-2", new_branch: "review/target" }],
@@ -366,7 +365,8 @@ it("相同的提交方法分别展示整树丢弃、原分支写入和核验释�
   render(<Journal onRetry={vi.fn()} />);
   expect(screen.getByText(/将丢弃整个工作树/)).toBeVisible();
   expect(screen.getByText(/继续写入新分支 review\/target/)).toBeVisible();
-  expect(screen.getByText(/结算此次执行并释放执行锁/)).toBeVisible();
+  expect(screen.getByText(/已有文件修改不会撤销/)).toBeVisible();
+  expect(screen.queryByText(/执行锁|PID|attempt-01|tree-1|tree-2/)).toBeNull();
   expect(screen.getAllByRole("button", { name: "重试原请求" })).toHaveLength(3);
 });
 
@@ -384,7 +384,8 @@ it("只复用同版本的选项与单次授权，旧题不得套用新版文案�
   expect(screen.getByText("读取项目目录")).toBeVisible();
   expect(screen.getByText("仅允许本次")).toBeVisible();
   expect(screen.getByText("附录")).toBeVisible();
-  expect(screen.getByText("原选项 1")).toBeVisible();
+  expect(screen.queryByText("原选项 1")).toBeNull();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual(records);
   expect(screen.queryByText("新版选项")).toBeNull();
   expect(screen.getAllByRole("button", { name: "重试原请求" })).toHaveLength(2);
   expect(screen.getByText(/请在收件箱核对/)).toBeVisible();
@@ -455,7 +456,7 @@ it("委派对象或任务错误时保留原始问题，按原标识恢复正确�
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
   expect(screen.getByText(body.question)).toBeVisible();
-  expect(screen.getByText("原协作成员 member")).toBeVisible();
+  expect(screen.getByText("原协作成员 成员信息暂不可用")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("本浏览器暂无待确认的写入");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
@@ -506,9 +507,9 @@ it("经验停用按原频道、决定、关联与替代版本核对，重试不�
   await expect(request(path, { ...write, experienceChannel: "other" })).rejects.toThrow("请求与原写入不一致");
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(/频道名未知（c）.*按原决定停用/);
-  expect(screen.getByText(/经验 ID.*ex\/1/)).toBeVisible();
-  expect(screen.getByText(/决定消息.*reference.*替代版本.*v2.*报告 ID.*report/)).toBeVisible();
+  expect(screen.getByRole("article")).toHaveAccessibleName(/原频道.*按原决定停用/);
+  expect(screen.getByText(/替代版本.*v2/)).toBeVisible();
+  expect(screen.queryByText(/经验 ID|ex\/1|reference|报告 ID|report/)).toBeNull();
   expect(screen.getByText(/来源与原结论仍可查看/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到停用经验请求的回执。");
@@ -542,7 +543,7 @@ it("对账的项目、执行、模式、终态和审计标识全部对应时才�
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-  await screen.findByText("已收到执行对账请求的回执。");
+  await screen.findByText("已收到核实工作结果请求的回执。");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, result);
   expect(send).toHaveBeenCalledTimes(wrong.length + 1);
   for (const [url, init] of send.mock.calls) {
@@ -679,7 +680,7 @@ it("另一窗口改动分支来源项目后，旧页面不能重放创建请求"
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
 });
 
-it("待确认的代码分支展示仓库和完整提交，其他窗口改变基准后不重放旧请求", async () => {
+it("待确认的代码分支说明使用原仓库和版本，其他窗口改变基准后不重放旧请求", async () => {
   const source = { direct_chat_id: chat.id, message_id: "m" };
   const worktree = { repository_id: "repo", base_commit: "a".repeat(40), source_revision: "b".repeat(64) };
   const write = { path: "/api/v1/direct-chats/branches", method: "POST", key: "code", branchProject: "p",
@@ -693,8 +694,9 @@ it("待确认的代码分支展示仓库和完整提交，其他窗口改变基�
   localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
   const props = { onRetry: retry, projects: [project], directChats: [{ ...chat, project_id: "p" }] };
   const { rerender } = render(<Journal {...props} />);
-  expect(screen.getByRole("article")).toHaveTextContent("repo");
-  expect(screen.getByText(new RegExp(worktree.base_commit))).toBeVisible();
+  expect(screen.getByRole("article")).toHaveTextContent("沿用原仓库和已确认的版本");
+  expect(screen.getByRole("article")).not.toHaveTextContent("repo");
+  expect(screen.queryByText(new RegExp(worktree.base_commit))).toBeNull();
   expect(screen.queryByText(new RegExp(worktree.source_revision))).toBeNull();
   const changed = { ...write, body: { ...write.body, worktree: { ...worktree, source_revision: "c".repeat(64) } } };
   localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
@@ -723,7 +725,7 @@ it("待核终端启动只能查询原键，不重放命令，查不到时保留�
   render(<Journal onRetry={done} />);
   expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "核对终端回执" }));
-  await screen.findByText("尚未确认终端操作，请核对运行记录。", { exact: false });
+  await screen.findByText("尚未确认终端操作，请回到原终端查看当前状态。", { exact: false });
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
   fireEvent.click(screen.getByRole("button", { name: "核对终端回执" }));
   await waitFor(() => expect(done).toHaveBeenCalledWith(write, run));
@@ -782,4 +784,59 @@ it("本机私聊已读核对时另一处已处理原记录，不能称记录仍�
   expect(screen.queryByText(/原记录已保留|已核对私聊已读回执/)).toBeNull();
   expect(recovered).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("来源不可读时不展示原正文、内部路径或标识，仍能查询已保存的结果", async () => {
+  const write = { method: "POST", path: "/api/v1/projects/hidden/channels/private/messages", key: "old-id", body: { content: "保密内容" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "hidden" } }, { status: 403 }));
+  vi.stubGlobal("fetch", send);
+  const onRetry = vi.fn();
+  render(<Journal onRetry={onRetry} projects={[]} />);
+  const row = screen.getByRole("article");
+  expect(row).not.toHaveTextContent(/保密内容|hidden|private|old-id|api\/v1|请求详情/);
+  expect(row).not.toHaveAccessibleName(/hidden|private|old-id/);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "查看结果" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("检查连接和访问权限");
+  expect(document.body).not.toHaveTextContent("hidden");
+  expect(send.mock.calls.map(([url]) => url)).toEqual([write.path + "/receipt"]);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  expect(onRetry).not.toHaveBeenCalled();
+});
+
+it("创建项目先按原内容只查回执，双击只处理一次，查不到不自动重试", async () => {
+  const write = { method: "POST", path: "/api/v1/projects", key: "first", body: { name: "数据分析", root_path: "/places/private" } };
+  const result = { name: write.body.name, id: "project" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 })).mockResolvedValueOnce(Response.json(result));
+  vi.stubGlobal("fetch", send);
+  const recovered = vi.fn();
+  render(<Journal onRetry={recovered} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/创建项目「数据分析」/);
+  expect(document.body).not.toHaveTextContent("/places/private");
+  const button = screen.getByRole("button", { name: "查看结果" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("尚未查到结果");
+  expect(recovered).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  fireEvent.click(button);
+  await waitFor(() => expect(recovered).toHaveBeenCalledExactlyOnceWith(write, result));
+  expect(send.mock.calls.map(([url]) => url)).toEqual([write.path + "/receipt", write.path + "/receipt"]);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});
+
+it("权限重读时隐藏旧目录中的名称和操作内容，恢复后只展示业务字段", () => {
+  const name = "受限数据";
+  const projects = [{ id: "p", name, workspace_id: "workspace", node_id: "n", created_at: chat.created_at }];
+  const write = { method: "POST", path: "/api/v1/projects/p/channels/c/messages", key: "secret-key", body: { content: "待发送的正文" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const view = render(<Journal projectsUnavailable projects={projects} onRetry={vi.fn()} />);
+  expect(screen.getByRole("article")).not.toHaveTextContent(/受限数据|待发送的正文|secret-key/);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  view.rerender(<Journal projects={projects} onRetry={vi.fn()} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/受限数据/);
+  expect(screen.getByText("待发送的正文")).toBeVisible();
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled();
 });

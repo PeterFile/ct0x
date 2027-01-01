@@ -79,7 +79,7 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onDisca
         <p className="worktree-discard-warning">{t("将永久删除此轮的整个私有工作树，包括未跟踪和已忽略的内容。")}</p>
         {data.pending && <p className="worktree-discard-pending" role="status">{t("上次丢弃仍待核对，只能核对并重试原请求。")}</p>}
         {!valid ? <p role="alert">{t("任务或删除范围不完整，请重新读取范围。")}</p> :
-          mismatch ? <p role="alert">{t("与本浏览器中的原请求不符，请先到「写入待确认」核对。")}</p> : <>
+          mismatch ? <p role="alert">{t("与本浏览器中的原请求不符，请先到「收件箱」核对。")}</p> : <>
             {(!data.pending || data.file_count > 0) && <section aria-label={t("待删除内容")}>
               <h3>{t("待删除内容 · 共 {0} 项", data.file_count)}{paths.length < data.file_count && t(" · 仅预览 {0} 项", paths.length)}</h3>
               {paths.length > 0 && <ul tabIndex={0} aria-label={t("路径预览")}>

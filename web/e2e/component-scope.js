@@ -57,5 +57,28 @@ async page => {
     return node === document.activeElement && node.matches(":focus-visible") && shadow !== "none" && shadow !== idle;
   }, idle);
   if (!focused) throw Error("键盘返回工作区后设置按钮没有可见的焦点环");
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark", reducedMotion: "reduce" });
+  await settings.press("Enter");
+  await button("通用").press("Enter");
+  for (const name of ["Bot 间互发消息", "桌面通知"]) {
+    const toggle = page.getByRole("switch", { name });
+    await toggle.focus();
+    await toggle.evaluate(node => {
+      const track = getComputedStyle(node);
+      const thumb = node.querySelector("[aria-hidden=true]");
+      if (!thumb || getComputedStyle(thumb).backgroundColor === track.backgroundColor ||
+          !parseFloat(track.borderWidth) || track.borderColor === track.backgroundColor) {
+        throw Error("强制颜色下无法分辨开关轨道与滑块");
+      }
+      const box = node.getBoundingClientRect();
+      const dot = thumb.getBoundingClientRect();
+      if ((dot.left + dot.width / 2 > box.left + box.width / 2) !== (node.getAttribute("aria-checked") === "true")) {
+        throw Error("开关滑块方向与状态不符");
+      }
+      if (!node.disabled && (!node.matches(":focus-visible") || track.outlineStyle === "none" || !parseFloat(track.outlineWidth))) {
+        throw Error("强制颜色下开关没有键盘焦点环");
+      }
+    });
+  }
   return "component-scope-e2e passed";
 }

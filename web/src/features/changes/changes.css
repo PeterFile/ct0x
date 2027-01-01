@@ -408,29 +408,8 @@
   overflow: auto;
   font-size: var(--text-small);
 }
+.changes-origin:empty { display: none; }
 .changes-origin button { flex: none; }
-.changes-origin-details { min-width: 0; flex: 1; }
-.changes-origin-details > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 2rem;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--color-secondary);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
-  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
-}
-.changes-origin-details .ui-accordion-chevron { width: 16px; height: 16px; }
-.changes-origin-details > summary:hover {
-  background: var(--color-hover-strong);
-  color: var(--color-heading);
-}
-.changes-origin dl { margin: 8px 0 0; font-size: var(--text-compact); }
-.changes-origin dl > div { display: flex; gap: 8px; padding-block: 2px; }
-.changes-origin dt { flex: none; color: var(--color-muted); }
-.changes-origin dd { min-width: 0; margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; user-select: text; }
 @media (width > 46rem) {
   .worktree-review.changes-dialog[data-single] {
     width: min(72rem, calc(100vw - 32px));
@@ -465,8 +444,6 @@
   .changes-dialog .change-path small { display: inline-block; margin-inline-start: var(--space-2); }
   .changes-dialog .worktree-review-files ul button > :last-child { grid-column: auto; }
   .changes-origin { flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px; }
-  .changes-origin-details[open] { flex-basis: 100%; }
-  .changes-origin-details > summary { padding-inline: 6px; white-space: nowrap; }
 }
 @media (max-height: 30rem) {
   .changes-dialog .worktree-review-header { padding: 8px 12px; }
@@ -476,7 +453,7 @@
 }
 @media (pointer: coarse) {
   .changes-dialog .worktree-review-files ul button,
-  .changes-dialog .changes-origin :is(button, summary),
+  .changes-dialog .changes-origin button,
   .changes-dialog .worktree-review-header button,
   .changes-dialog .worktree-review-diff button { min-height: 44px; }
   .changes-dialog .worktree-review-header button { min-width: 44px; }

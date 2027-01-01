@@ -209,7 +209,7 @@ function LiveChangeRow({
   const displayAdd = useAnimatedCount(file.additions, animate && !reverted);
   const displayDel = useAnimatedCount(file.deletions, animate && !reverted);
   const { dir, name } = splitFilePath(file.path);
-  const repo = file.repository_name || file.repository_id;
+  const repo = file.repository_name || (file.repository_id && t("未命名仓库"));
   const fullLabel = (repo ? repo + " · " : "") + (file.old_path ? `${file.old_path} → ${file.path}` : file.path);
 
   return <li

@@ -867,8 +867,8 @@ it.each([true, false])("立即切换说明中断和接续条件，停止时不�
   });
   if (pending) fireEvent.click(button("等待切换"));
   else await chooseNextModel();
-  expect(screen.getByText(/中断本轮.*确认.*退出/)).toBeVisible();
-  expect(button("立即切换")).toHaveAccessibleDescription(/中断本轮.*确认.*退出/);
+  expect(screen.getByText(/中断本轮.*确认工作已停止.*文件已保存.*权限仍有效.*收件箱/)).toBeVisible();
+  expect(button("立即切换")).toHaveAccessibleDescription(/中断本轮.*确认工作已停止.*文件已保存.*权限仍有效.*收件箱/);
   await act(async () => { fireEvent.click(button("立即切换")); });
   fireEvent.click(button("正在停止"));
   expect(screen.queryByRole("button", { name: "立即切换" })).toBeNull();

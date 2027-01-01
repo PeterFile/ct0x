@@ -97,7 +97,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
       </footer>
     </Form>
     <Dialog ref={discard} tone="danger" title={t("丢弃经验草稿？")} aria-label={t("丢弃经验草稿")} closeLabel={t("关闭丢弃草稿")}
-      description={<>{t("将清除「{0}」中尚未保存的内容和来源选择。丢弃后无法恢复。", target)}{pending.length > 0 && t("待确认的原请求仍可在「写入待确认」核对。")}</>} busy={busy}
+      description={<>{t("将清除「{0}」中尚未保存的内容和来源选择。丢弃后无法恢复。", target)}{pending.length > 0 && t("待确认的原请求仍可在「收件箱」核对。")}</>} busy={busy}
       onCancel={event => { if (composing.current) event.preventDefault(); }}
       onKeyDown={event => { if (event.key === "Escape" && composing.current) event.preventDefault(); }}
       onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}

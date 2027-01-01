@@ -671,10 +671,11 @@ it.each([true, false])("重试保留原请求，失效的新稿收件人不影�
   openChat();
   await screen.findByText(message.content);
   const original = within(screen.getByRole("region", { name: "待确认的原消息" }));
-  if (steer) expect(original.getByText("原运行 turn-01")).toBeVisible();
+  if (steer) expect(original.getByText("补充本轮")).toBeVisible();
   else expect(original.getByRole("group", { name: "原引用，只读" })).toHaveTextContent("核对统计口径");
-  expect(original.getByText("原收件人 成员 former")).toBeVisible();
-  expect(original.queryByRole("button")).toBeNull();
+  expect(original.getByText("原收件人 成员")).toBeVisible();
+  expect(original.queryByText(/turn-01|former/)).toBeNull();
+  expect(original.getByRole("button", { name: "查看发送结果" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "移除收件人 成员 missing" })).toHaveTextContent("无法指定");
   fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
   await waitFor(() => expect(writes).toEqual([{ body, key: "original" }]));
@@ -886,7 +887,7 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
   for (const row of rows.slice(0, 2)) expect(within(row).queryByLabelText("消息路由状态")).toBeNull();
   expect(within(rows[2]).getByRole("button", { name: "重新安排" })).toBeVisible();
   expect(rows[2]).toHaveTextContent("目标成员已退出");
-  for (const [index, label] of ["等待用户决定", "等待对账", "等待确认", "已补充到当前轮", "已排到下一轮", "排队中"].entries()) {
+  for (const [index, label] of ["等待用户决定", "等待确认结果", "等待确认", "已补充到当前轮", "已排到下一轮", "排队中"].entries()) {
     expect(rows[index+3]).toHaveTextContent(label);
   }
   expect(rows[10]).toHaveAttribute("data-grouped", "false");
@@ -1413,7 +1414,7 @@ it("流式回复和实时进度可从姓名打开资料卡，头像仍可提及"
   const onMention = vi.fn();
   const work = {
     revision: 0, readOnly: false, onMention, onQuestion: vi.fn(),
-    onTask: vi.fn(), onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn(),
+    onTask: vi.fn(), onRun: vi.fn(), onHistory: vi.fn(), onUsage: vi.fn(),
   };
   const frame = {
     ...scope, turn_id: "t1", member_id: member.id, sequence: 1, replace: true,
@@ -1621,7 +1622,7 @@ it.each([["aborted", "已停止"], ["failed", "执行失败"], ["unknown", "运�
   view.rerender(<Chat {...base} activity={new Map()} activityFresh />);
   await screen.findByText(label);
   expect(screen.queryByText(frame.text)).toBeNull();
-  if (state === "failed") expect(screen.getByText("请查看运行日志")).toBeVisible();
+  if (state === "failed") expect(screen.getByText("请先检查已有结果和文件，再决定是否重试。")).toBeVisible();
   expect(screen.queryByText("重新核对回复")).toBeNull();
   expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 });
@@ -3713,4 +3714,26 @@ it("名册查询断线时隐藏当前职责和入口，重连后迟到结果不�
   expect(screen.queryByText("审核清单")).toBeNull();
   expect(screen.queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("原消息旁查看结果只查回执，恢复原消息后保留新的草稿", async () => {
+  const body = { content: "原发言" };
+  const write = { method: "POST", path: "/api/v1/projects/p1/channels/c1/messages", key: "lost", body };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (options.method !== "POST") return page(message);
+    requests.push(path);
+    return Response.json({ message: { ...message, ...body, id: "m2", sender_id: "user", sequence: 2, source_kind: "local_user_chat" }, deliveries: [] });
+  });
+  openChat();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "新的原稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "查看发送结果" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "重试原消息" })).toBeNull());
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveTextContent(body.content);
+  expect(requests).toEqual([write.path + "/receipt"]);
+  expect(input).toHaveValue("新的原稿");
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
 });

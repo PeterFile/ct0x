@@ -74,7 +74,7 @@ export function changeOverview(run: RunChanges) {
   else if (!conflicts) source.push(t("原目录"));
   if (!conflicts) {
     const attributed = run.attribution === "isolated" && changed.every(file => file.attribution === "isolated");
-    source.push(attributed ? t("{0}的改动", run.member_name || run.member_id) : t("运行期间观察到，归属不确定"));
+    source.push(attributed ? t("{0}的改动", run.member_name || t("未命名成员")) : t("运行期间观察到，归属不确定"));
   }
   if (run.source === "native") source.push(statuses[run.run_state]);
   return { label, source: source.filter(Boolean).join(" "), counts: <LineCounts files={changed} /> };

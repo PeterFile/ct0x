@@ -1,136 +1,123 @@
 async page => {
-  const button = (name, root = page) => root.getByRole("button", { name, exact: true });
+  const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
+  const settings = page.getByRole("region", { name: "工作区设置", exact: true });
+  const nav = settings.getByRole("navigation", { name: "工作区导航" });
+  const section = settings.locator("#workspace-page");
+  const skip = settings.getByRole("link", { name: "跳到当前内容" });
+  const switcher = settings.locator(".settings-switch");
+  const labels = ["通用", "模型与账号", "用量分析", "技能", "设备与访问"];
+  const pages = ["general", "models", "usage", "skills", "devices"];
+  const focused = async element => {
+    if (!await element.evaluate(el => document.activeElement === el)) throw Error("焦点位置不正确 " + page.url());
+  };
   const size = async width => {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   };
-  const dialog = page.getByRole("region", { name: "工作区设置" });
-  const nav = dialog.getByRole("navigation", { name: "工作区导航" });
-  const section = dialog.locator("#workspace-page");
-  const query = nav.getByRole("searchbox", { name: "查找设置项" });
-  const switcher = dialog.locator(".settings-switch");
-  const skip = dialog.getByRole("link", { name: "跳到当前内容", exact: true });
-  const focused = async node => {
-    if (!await node.evaluate(el => el === document.activeElement)) throw Error("焦点未返回原入口");
+  const inspect = async (key, width) => {
+    const label = labels[pages.indexOf(key)];
+    await section.getByRole("heading", { name: label, level: 1, exact: true }).waitFor({ state: "attached" });
+    if (await section.getByRole("heading", { name: label, exact: true }).count() !== 1) throw Error("标题重复 " + label);
+    if (await button("返回工作区", settings).count() !== 1) throw Error("返回操作重复");
+    if (width === 390) {
+      await switcher.press("Enter");
+      await focused(button(label, nav));
+    }
+    const visible = await nav.locator("button[data-route]").allTextContents();
+    if (JSON.stringify(visible) !== JSON.stringify(labels) || await nav.getByRole("searchbox").count() ||
+      await nav.getByRole("heading").count()) throw Error("导航不符 " + JSON.stringify(visible));
+    if (await button(label, nav).getAttribute("aria-current") !== "page" ||
+      !page.url().includes("page=" + key) || !await button("关于与帮助", nav).isVisible()) throw Error("导航状态不符 " + label);
+    if (width === 390) {
+      await page.keyboard.press("Escape");
+      await nav.waitFor({ state: "hidden" });
+      await focused(switcher);
+    }
+    if (await page.evaluate(() => ["html", ".ws-settings", "#workspace-page", ".ws-settings > header"].some(selector => {
+      const el = document.querySelector(selector);
+      return el.scrollWidth > el.clientWidth + 1;
+    }))) throw Error("横向溢出 " + key + width);
+    await page.screenshot({ path: key + "-" + width + ".png", animations: "disabled" });
   };
-  await size(1500);
+  await size(1440);
   await button("工作区设置").click();
-  const url = page.url();
-  await button("返回工作区", dialog).press("Shift+Tab");
-  await focused(skip);
-  await page.keyboard.press("Enter");
-  await focused(section);
-  if (page.url() !== url) throw Error("跳转到正文不应生成导航地址");
-  const provider = dialog.getByRole("searchbox", { name: "搜索服务商" });
-  await provider.fill("Codex");
-  if (await query.count() || await nav.getByRole("heading").count()) throw Error("设置导航仍包含搜索框或分组");
-  await provider.dispatchEvent("keydown", { key: "Escape", isComposing: true });
-  if (!await provider.isVisible() || await provider.inputValue() !== "Codex") throw Error("输入法确认关闭页面或清除了服务筛选");
-  await button("Agent 运行日志", nav).click();
-  await section.getByRole("region", { name: "运行列表" }).waitFor();
-  await focused(section);
-  for (const [name, label] of [["Agent 运行日志", "运行"], ["技能库", "技能"]]) {
-    const drawer = label === "技能";
-    await size(1500);
-    await button(name, nav).click();
-    const list = section.getByRole("region", { name: label + "列表" });
-    const first = list.locator(drawer ? ".skill-link" : ".ops-pick button").first();
-    if (drawer) {
-      await dialog.locator("header strong").filter({ hasText: "技能库" }).first().waitFor();
-      if (await list.getByText("在哪里新建草稿").count()) throw Error("技能库仍显示多余的草稿问答盒");
-      const search = list.getByRole("searchbox", { name: "搜索技能" });
-      await search.fill("ct0x");
-      await search.press("Enter");
-    }
-    await first.click();
-    const detail = drawer ? page.getByRole("dialog", { name: "技能详情" }) : section.getByRole("region", { name: label + "详情" });
-    const back = button(drawer ? "关闭技能详情" : "返回" + label + "列表", detail);
-    await detail.waitFor();
-    if (!drawer) {
-      await section.evaluate(root => {
-        const frames = [];
-        const read = () => {
-          if (innerWidth === 896 && !root.inert) {
-            const split = root.querySelector('.ops-split[data-selected="true"]');
-            if (split) frames.push({
-              width: split.closest(".ops").getBoundingClientRect().width,
-              list: !!split.querySelector(".ops-index")?.getClientRects().length,
-              back: !!split.querySelector(".ops-return")?.getClientRects().length,
-            });
-          }
-          frame = requestAnimationFrame(read);
-        };
-        let frame = requestAnimationFrame(read);
-        root.finishSettingsCheck = () => {
-          cancelAnimationFrame(frame);
-          return frames;
-        };
-      });
-    }
-    for (const width of [1500, 1120, 1024, 896, 704, 703, 390, 896]) {
-      await size(width);
-      if (drawer) {
-        if (!await back.isVisible() || !await detail.evaluate(node => node.contains(document.activeElement))) throw Error("技能抽屉没有关闭入口或焦点离开了详情 " + width);
-      } else {
-        if (await list.isVisible() === await back.isVisible()) throw Error(label + "列表和返回入口不互补 " + width);
-        if (await list.isVisible() !== await button("收起详情", detail).isVisible()) throw Error(label + "宽栏没有单独收起操作 " + width);
-      }
-      if (await detail.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error(label + "详情越界 " + width);
-      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("页面横向溢出");
-      if (width === 390 && drawer) {
-        await page.keyboard.press("Escape");
-        await detail.waitFor({ state: "hidden" });
-        await focused(first);
-        await first.click();
-        await detail.waitFor();
-      } else if (width === 390) {
-        await switcher.press("Enter");
-        await button("预设模板", nav).waitFor();
-        await page.keyboard.press("Escape");
-        await nav.waitFor({ state: "hidden" });
-        await focused(switcher);
-        await detail.waitFor();
-        await switcher.press("Enter");
-        await skip.focus();
-        await focused(skip);
-        const currentUrl = page.url();
-        await page.keyboard.press("Enter");
-        await nav.waitFor({ state: "hidden" });
-        await focused(section);
-        if (page.url() !== currentUrl || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
-      }
-    }
-    if (!drawer) {
-      const frames = await section.evaluate(root => root.finishSettingsCheck());
-      if (!frames.length || frames.some(frame => frame.list || !frame.back || Math.abs(frame.width - frames[0].width) > 1)) {
-        throw Error(label + "从单栏返回时导航占位不稳定 " + JSON.stringify(frames));
-      }
-    }
-    await back.press("Enter");
-    if (drawer) await detail.waitFor({ state: "hidden" });
-    await focused(first);
-    if (drawer && await list.getByRole("searchbox", { name: "搜索技能" }).inputValue() !== "ct0x") throw Error("返回丢失查询");
-  }
-  await size(390);
-  for (const name of ["预设模板", "服务商"]) {
-    await switcher.click();
-    await button(name, nav).click();
-    await nav.waitFor({ state: "hidden" });
-    if ((await switcher.innerText()).trim() !== name) throw Error("未进入" + name);
-  }
-  await button("返回工作区", dialog).click();
-  await dialog.waitFor({ state: "hidden" });
-  await size(1500);
-  await button("工作区设置").click();
-  await page.reload();
   await section.waitFor();
   await focused(section);
+  const url = page.url();
+  if (!url.includes("page=models")) throw Error("首次设置未进入模型与账号");
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await focused(section);
+  if (page.url() !== url) throw Error("跳到正文改变历史");
+  for (const [index, key] of pages.entries()) {
+    await button(labels[index], nav).click();
+    await focused(section);
+    for (const width of [1440, 1200, 900, 390, 1440]) {
+      await size(width);
+      await inspect(key, width);
+    }
+    if (key === "skills") {
+      const search = section.getByRole("searchbox", { name: "搜索技能" });
+      await search.fill("整理");
+      await search.press("Enter");
+      await search.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+      if (await search.inputValue() !== "整理") throw Error("输入法确认清空搜索");
+      await page.reload();
+      await search.waitFor();
+      if (await search.inputValue() !== "整理") throw Error("刷新丢失技能查询");
+    }
+  }
+  await page.goBack();
+  await section.getByRole("searchbox", { name: "搜索技能" }).waitFor();
+  await page.goForward();
+  await button("添加设备").waitFor();
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-  await button("工作区设置").click();
-  await button("通用", nav).focus();
-  await dialog.locator(":scope > header").click();
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  await settings.waitFor({ state: "hidden" });
+  await focused(button("工作区设置"));
+  const home = page.url().split("#")[0];
+  for (const [old, target] of [
+    ["general", "page=general"], ["usage", "page=usage"], ["skills", "page=skills"],
+    ["providers", "page=models"], ["accounts", "page=models"], ["remote", "page=devices"],
+    ["schedules", "page=automation"], ["profiles", "page=bots&tab=profiles"],
+    ["runs", "inbox=pending"], ["reconcile", "inbox=pending"], ["journal", "inbox=pending"],
+  ]) {
+    await page.goto(home + "#aw?page=" + old);
+    await page.waitForFunction(key => location.hash.includes(key), target);
+    await page.reload();
+    await page.waitForFunction(key => location.hash.includes(key), target);
+    if (target === "inbox=pending") {
+      await page.getByRole("dialog", { name: "收件箱" }).waitFor();
+    } else if (old === "profiles") {
+      await page.getByRole("dialog", { name: "管理模板" }).waitFor();
+    } else if (old === "schedules") {
+      await page.getByRole("region", { name: "自动化", exact: true }).waitFor();
+    } else {
+      await nav.locator('[aria-current="page"][data-route="' + target.slice(5) + '"]').waitFor();
+    }
+    if (page.url().includes("page=" + old) && !target.includes(old)) throw Error("地址未规范化 " + old);
+  }
+  await page.goto(home + "#aw?page=profiles");
+  const profiles = page.getByRole("dialog", { name: "管理模板" });
+  await profiles.waitFor();
+  await page.goto(home + "#aw?page=providers");
+  const active = key => nav.locator('[aria-current="page"][data-route="' + key + '"]');
+  await active("models").waitFor();
+  await page.goBack();
+  await profiles.waitFor();
+  await page.goForward();
+  await active("models").waitFor();
+  await page.goto(home + "#aw?page=journal");
+  const pending = page.getByRole("dialog", { name: "收件箱" });
+  await pending.waitFor();
+  await page.goto(home + "#aw?page=remote");
+  await active("devices").waitFor();
+  await page.goBack();
+  await pending.waitFor();
+  await page.goBack();
+  await active("models").waitFor();
+  await page.goForward();
+  await pending.waitFor();
+  await page.goForward();
+  await active("devices").waitFor();
   return "settings-navigation-e2e passed";
 }

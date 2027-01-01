@@ -16,22 +16,29 @@ async page => {
   await page.screenshot({ path: "task-list.png" });
   const readDetail = page.waitForResponse(response => /[/]tasks[/][^/]+$/.test(new URL(response.url()).pathname) && response.ok());
   await row.click();
-  const task = await (await readDetail).json();
+  const currentTask = await readDetail;
+  const task = await currentTask.json();
   const returned = task.activity.find(item => item.kind === "delivered");
   if (!returned?.run || returned.message) throw Error("报告缺少执行记录或错误地暴露了后台通知");
   const detail = page.getByRole("region", { name: "任务详情", exact: true });
   const events = detail.getByRole("region", { name: "任务活动" });
   await events.getByRole("button", { name: "查看报告" }).click();
   await events.getByText("周末样本已核对", { exact: true }).waitFor();
-  const reportEvent = events.locator('li[data-kind="delivered"]').filter({ hasText: "交回了报告" });
+  const reportEvent = events.locator('li[data-kind="delivered"]').filter({ hasText: "周末样本已核对" });
   const time = reportEvent.locator("time");
-  if (await time.count() !== 1 || !/\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/.test(await time.innerText()) ||
-    await time.getAttribute("datetime") !== returned.at) throw Error("报告精确时间与执行回执不符");
+  if (await time.count() !== 1 || await time.getAttribute("datetime") !== returned.at) throw Error("报告时间与执行回执不符");
+  const stamp = reportEvent.getByRole("button", { name: /^发生于 / });
+  await stamp.press("Enter");
+  await page.getByRole("tooltip").filter({ hasText: /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/ }).waitFor();
+  await page.keyboard.press("Escape");
   if (await reportEvent.getByText(/报告正文/).count()) throw Error("报告上重复展示了时间标题");
   await events.getByRole("button", { name: "收起", exact: true }).click();
   if (/\d{2}:\d{2}:\d{2}/.test(await time.innerText())) throw Error("收起时没有还原短时间");
   const participants = detail.getByRole("group", { name: "参与成员" });
-  await participants.getByRole("button", { name: /协作成员.*已回报/ }).waitFor();
+  await participants.getByRole("button", { name: /^查看参与成员/ }).click();
+  const roster = page.getByRole("dialog", { name: "参与成员" });
+  await roster.getByRole("button", { name: /协作成员.*已回报/ }).waitFor();
+  await button("关闭参与成员列表").click();
   const composer = page.getByRole("group", { name: "子区讨论" });
   await composer.getByRole("textbox").waitFor();
   const top = async locator => (await locator.boundingBox()).y;
@@ -41,38 +48,33 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "mobile.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await detail.getByRole("button", { name: "任务管理" }).click();
-  await detail.getByText("任务内协作", { exact: true }).click();
-  const delegation = detail.getByRole("region", { name: "任务委派" });
-  const handback = detail.getByRole("region", { name: "报告与回交" });
-  await delegation.getByText("核对周末样本", { exact: true }).waitFor();
-  const report = handback.getByRole("article").filter({ hasText: "周末样本已核对" });
-  await report.getByText("查看报告标识").click();
-  await report.getByText("报告 ID", { exact: true }).waitFor();
-  await report.getByText("登记人轮次", { exact: true }).waitFor();
+  await reportEvent.getByRole("button", { name: "查看报告", exact: true }).click();
   if (Math.abs(await top(participants) - headY) > 1 || Math.abs(await top(composer) - footY) > 1) {
-    throw Error("滚动协作记录时概览或输入框离开原位");
+    throw Error("展开协作记录时概览或输入框离开原位");
   }
+  if (await detail.getByText(/报告 ID|登记人轮次|查看报告标识/).count()) throw Error("展开报告泄漏内部标识");
   await page.screenshot({ path: "report-source.png" });
-  await report.getByText("查看报告标识").click();
-  const submitReport = handback.getByRole("button", { name: /^回交给当前协调员 / });
-  await submitReport.waitFor();
-  if (await handback.getByLabel("回交说明").count()) throw Error("未选择回交时不应展开说明");
-  await submitReport.click();
-  if (await handback.getByLabel("回交说明").inputValue()) throw Error("回交说明不应预填历史报告");
-  await handback.getByLabel("回交说明").fill("两组样本已核对");
-  if (await detail.getByText(/附上(委派|回交)成果版本/).count()) throw new Error("委派或报告仍要求成果版本");
-  const posted = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/handbacks"));
-  await handback.getByRole("button", { name: "回交协调员" }).click();
-  const response = await posted;
-  if (!response.ok() || "artifacts" in response.request().postDataJSON()) throw new Error("未能仅用正文交回报告");
-  await handback.getByText("两组样本已核对", { exact: true }).waitFor();
-  await page.screenshot({ path: "report-handback.png" });
-  await events.getByRole("button", { name: "查看报告" }).first().click();
   const readRun = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/me/agent-runs/" + returned.run) && response.ok());
-  await reportEvent.getByRole("button", { name: "查看本次执行", exact: true }).click();
-  await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
+  await reportEvent.getByRole("button", { name: "查看记录", exact: true }).click();
+  const result = page.getByRole("dialog", { name: "工作结果" });
+  await result.getByRole("heading", { name: "协作成员", exact: true }).waitFor();
   const run = await (await readRun).json();
   if (run.task_id !== task.id || run.member_id !== returned.actor) throw Error("报告定位到了其他任务或成员");
+  if ((await result.innerText()).includes(returned.run)) throw Error("工作结果出现内部执行编号");
+  await page.keyboard.press("Escape");
+  await result.waitFor({ state: "detached" });
+  await reportEvent.getByText("周末样本已核对", { exact: true }).waitFor();
+  const handback = await page.evaluate(async path => {
+    const response = await fetch(path + "/handbacks", {
+      method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ report: "两组样本已核对" }),
+    });
+    if (response.status !== 201) throw Error("回交失败 " + response.status);
+    return response.json();
+  }, new URL(currentTask.url()).pathname);
+  if (handback.task_id !== task.id || handback.kind !== "handback" || handback.artifacts?.length ||
+      handback.report !== "两组样本已核对") throw Error("回交未按任务保存或包含额外文件");
+  await events.getByText(handback.report, { exact: true }).waitFor();
+  await page.screenshot({ path: "report-handback.png" });
   return "reports-e2e passed";
 }

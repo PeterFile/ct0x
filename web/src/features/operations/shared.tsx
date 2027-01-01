@@ -32,6 +32,7 @@ export interface PanelContext {
   terminalLocation?: string;
   terminalOffline?: boolean;
   usageConnecting?: boolean;
+  onAccountUsage?: (account: string) => void;
   sessionTasks?: ReadonlyMap<string, Task>;
   members: Member[];
   loadingMembers?: boolean;
@@ -69,8 +70,8 @@ export function failure(error: unknown): ApiError {
 function errorText(error: unknown) {
   const { status, problem } = failure(error);
   if (problem?.message) return errorMessage(problem.message);
-  if (status === 412) return t("进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。");
-  if (status === 428) return t("请核对原生执行变更后再次确认。");
+  if (status === 412) return t("工作状态或文件已变化。请重新读取后再确认。");
+  if (status === 428) return t("请先查看本轮文件修改，再确认是否接受。");
   return t("请求未取得确认，请重试。");
 }
 
@@ -177,7 +178,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
-  Pick<CommandOptions, "terminal" | "signal" | "key" | "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "syncRepositoryName" | "inspectionTarget" | "confirmReceipt">;
+  Pick<CommandOptions, "terminal" | "signal" | "key" | "accountProvider" | "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "syncRepositoryName" | "inspectionTarget" | "confirmReceipt">;
 
 type WriteStatus = {
   id: string;
@@ -211,6 +212,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
         ...(notice?.terminal && { terminal: notice.terminal }),
         ...(notice?.key && { key: notice.key }),
         ...(notice?.signal && { signal: notice.signal }),
+        ...(notice?.accountProvider && { accountProvider: notice.accountProvider }),
         ...(notice?.skillChecksum && { skillChecksum: notice.skillChecksum }),
         ...(notice?.skillCommit && { skillCommit: notice.skillCommit }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
@@ -225,8 +227,8 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
       return result;
     } catch (error) {
       const reason = errorText(error);
-      const unknown = failure(error).status === 0 && !reason.includes("写入待确认") && !reason.includes(t("写入待确认"));
-      const text = notice ? notice.action + " " + reason + (unknown ? t("请在「写入待确认」核对原请求。") : "") : reason;
+      const unknown = failure(error).status === 0 && !reason.includes("收件箱") && !reason.toLowerCase().includes("inbox");
+      const text = notice ? notice.action + " " + reason + (unknown ? t("请在「收件箱」核对原请求。") : "") : reason;
       setStatus({ ...operation, variant: "error", text });
       onError?.(error);
       if (failure(error).status === 412) refresh();

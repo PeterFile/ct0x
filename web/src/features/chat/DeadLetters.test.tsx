@@ -39,7 +39,7 @@ function mount(get: (params: URLSearchParams) => Response | Promise<Response>,
     throw Error(pathname);
   });
   const view = (revision = 0, readOnly = false) => <MemberWork value={{ revision, readOnly, onRun,
-    onQuestion: vi.fn(), onRuns: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
+    onQuestion: vi.fn(), onUsage: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
     <DeadLetters messageId={messageId} path={path} members={members} revision={revision}
       trigger={trigger} onClose={vi.fn()} onLocate={locate} onChange={change} readOnly={readOnly} />
   </MemberWork>;
@@ -58,6 +58,18 @@ function chooseFilter(name: string, option: string) {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+it("旧投递失败指引回到原消息，不能重放的消息不出现重放按钮", async () => {
+  const { locate, writes } = mount(() => page([{ ...first, can_replay: false, can_reassign: false,
+    advice: "原消息缺少可核对的投递记录，请查看运行日志。" }]));
+  const row = within(await screen.findByRole("article", { name: /#5.*已离开/ }));
+  expect(row.getByText(/请定位原消息查看回复/)).toBeVisible();
+  expect(row.queryByText(/运行日志/)).toBeNull();
+  expect(row.queryByRole("button", { name: "重放" })).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: "定位原消息" }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith(first.message);
+  expect(writes).toEqual([]);
+});
 
 it("分页与筛选只作用于当前页，原文、失败目标、历史和子区定位保持对应", async () => {
   const { locate, writes } = mount(params => {

@@ -48,10 +48,8 @@ it.each([["platform", "平台"], ["user", "你"], ["member", "验证者"]])("按
   };
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
   expect(screen.getByText(name)).toBeVisible();
-  expect(screen.getByText("事项版本")).not.toBeVisible();
-  fireEvent.click(screen.getByText("查看技术标识"));
-  expect(screen.getByText("事项版本")).toBeVisible();
-  expect(screen.getByText("3")).toBeVisible();
+  expect(screen.queryByText(/事项版本|查看技术标识|事项 ID|频道 ID/)).toBeNull();
+  expect(screen.getByText(decision.question.text)).toBeVisible();
 });
 
 it("选中业务选项后问题过期，无法提交", () => {
@@ -129,7 +127,8 @@ it("业务选项可清除，保留独立文字，重试前只读核对原选项�
   const path = "/api/v1/me/decisions/q/answer";
   localStorage.setItem("aw:v1:writes", JSON.stringify([{ path, method: "POST", body, key: "same" }]));
   view.rerender(<DecisionCard decision={decision} onAnswer={vi.fn()} request={request} />);
-  expect(screen.getByText("事项版本 1")).toBeVisible();
+  expect(screen.getByText("正在确认回答")).toBeVisible();
+  expect(screen.queryByText(/事项版本/)).toBeNull();
   expect(screen.getByText(/正文\s+确认/)).toBeVisible();
   expect(screen.queryByRole("radio")).toBeNull();
   expect(screen.queryByRole("textbox")).toBeNull();

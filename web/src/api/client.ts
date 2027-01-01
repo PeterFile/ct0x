@@ -1,4 +1,6 @@
 import { errorMessage, t } from "../i18n/remote";
+import { matchesSettingsReceipt } from "./settingsReceipts";
+import { recordDiagnostic } from "./diagnostics";
 import { isClient, readStored, writeLocal } from "./clientState";
 import { confirmedTeamGroup, teamGroupCommand, teamWriteMatchesHost } from "./teamGroups";
 import { sameCheckin, type CheckinKey } from "./botCheckins";
@@ -11,10 +13,10 @@ import { matchesExecutorSwitch } from "./executorSwitch";
 import { matchesOwner, matchesSyncReceipt, releasedWorktree, validSyncRequest, worktreeCopies, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
-  SubareaInput, AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
+  AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, Project, ProjectInput, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillAccessInput, SkillDraftJob, SkillDraftRequest, SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
-  TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
+  TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, SubareaInput, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   Bot, BotCreation, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
@@ -26,6 +28,7 @@ export type RequestOptions = {
   body?: unknown;
   key?: string;
   signal?: AbortSignal;
+  accountProvider?: string;
   skillChecksum?: string;
   skillCommit?: string;
   experienceChannel?: string;
@@ -45,6 +48,7 @@ export type Write = {
   channelOrigin?: AnswerInput["chat_source"];
   branchProject?: string;
   inspectionTarget?: InspectionTarget;
+  accountProvider?: string;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
   worktreeOwner?: WorktreeOwner;
   syncRepositoryName?: string;
@@ -175,12 +179,17 @@ function journalEntry(write: Write) {
 }
 
 function updateJournal(key: string, entry?: Write) {
-  const remaining = (storedJournal() ?? []).filter(item => item.key !== key);
+  const journal = storedJournal();
+  if (!journal || new Set(journal.map(write => write.key)).size !== journal.length) {
+    recordDiagnostic("write.unreadable");
+    throw new ApiError(0, { code: "unavailable", message: "无法读取本浏览器的暂存记录，请在收件箱重新读取。" });
+  }
+  const remaining = journal.filter(item => item.key !== key);
   if (entry) remaining.push(journalEntry(entry));
   const saved = writeLocal(journalKey, remaining);
   if (!entry) localImports.delete(key);
   const notify = () => window.dispatchEvent(new Event("aw:writes"));
-  if (saved) queueMicrotask(notify);
+  if (entry || saved) queueMicrotask(notify);
   else notify();
   return saved;
 }
@@ -192,15 +201,15 @@ export function dismissWrite(key: string) {
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
   const receipt = method === "POST" && path.split("?", 1)[0].endsWith("/receipt") &&
-    (isClient || isRelayReceipt(path) || terminalWrite.test(path.slice(0, -"/receipt".length)) || directReadPath.test(path.slice(0, -"/receipt".length)));
+    (isClient || isRelayReceipt(path) || terminalWrite.test(path.slice(0, -"/receipt".length)) || canCheckLocalWrite({ path: path.slice(0, -"/receipt".length), method }));
   const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
   const terminalAction = options.terminal && terminalWrite.exec(path)?.[2];
   if (terminalAction && signal?.aborted) {
     throw new ApiError(0, { code: "unavailable", message: "已失去终端控制，操作未发送。" });
   }
-  const unknown = options.terminal ? "终端操作结果未知，请在「写入待确认」核对原请求。" :
+  const unknown = options.terminal ? "终端操作结果待确认，请回到原终端核对。" :
     !isClient && !directReadPath.test(path) ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
-    "附件上传结果未知，未添加到消息。" : "写入结果未知。请在「写入待确认」核对。";
+    "附件上传结果未知，未添加到消息。" : isClient ? "写入结果未知，请查看主机回执。" : "已读位置待确认，请在「收件箱」核对。";
   let response: Response;
   try {
     response = await fetch(path, {
@@ -273,7 +282,7 @@ function checkQuickChannelReceipt(write: Write, result: unknown) {
   const name = input?.bot_group ? input.group_name?.trim() || "新群聊" : "新频道";
   if (!validId(channel?.id) || !validId(channel?.project_id) || channel.name !== name ||
       !input || !!channel.bot_group !== !!input.bot_group || input.project_id && input.project_id !== channel.project_id) {
-    throw new ApiError(0, { code: "unavailable", message: "新建会话回执与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "新建会话回执与原请求不符，请在「收件箱」核对。" });
   }
 }
 
@@ -283,7 +292,7 @@ function checkSelectionReceipt(write: Write, result: unknown) {
   const receipt = result as ProviderBinary | undefined;
   if (typeof choice?.path !== "string" || !receipt || receipt.path !== choice.path ||
     (receipt.version ?? "") !== (choice.version ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "运行器回执与原版本或路径不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "运行器回执与原版本或路径不符，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -292,7 +301,7 @@ function checkConfigurationReceipt(write: Write, result: unknown) {
   const choice = write.body as Partial<ConnectionModel> | undefined;
   const model = result as ConnectionModel | undefined;
   if (!choice || !model || model.provider !== (choice.provider ?? "") || model.model !== (choice.model ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "连接配置回执与所选的厂商或模型不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "连接配置回执与所选的厂商或模型不符，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -302,13 +311,13 @@ function checkReprobeReceipt(write: Write, result: unknown) {
     !["unchecked", "missing", "installed", "incompatible"].includes(item.install) ||
     !["unknown", "logged_in", "logged_out", "not_required"].includes(item.account) ||
     !["unchecked", "available", "unavailable", "limited"].includes(item.connectivity))) {
-    throw new ApiError(0, { code: "unavailable", message: "未收到有效的本机检测记录。请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "未收到有效的本机检测记录。请在「收件箱」核对原请求。" });
   }
 }
 
 export class ReconcileMismatch extends ApiError {
   constructor() {
-    super(0, { code: "unavailable", message: "未收到对应执行的结算回执，请到运行日志核对。" });
+    super(0, { code: "unavailable", message: "未收到对应执行的结算回执，请在收件箱查看结果。" });
   }
 }
 
@@ -340,7 +349,7 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   const matches = !!attempt?.id && !!attempt.project_id && projectPath(attempt.project_id) === project;
   if (action === "cancel") {
     if (!matches || encodeURIComponent(attempt.id) !== tree || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
-      throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「写入待确认」核对原请求。" });
+      throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「收件箱」核对原请求。" });
     }
   } else if (!matches || !releasedWorktree(attempt, decodeURIComponent(tree), write.worktreeOwner)) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
@@ -359,12 +368,12 @@ async function checkSyncReceipt(owner: WorktreeOwner, body: unknown, result: unk
   if (body && typeof body === "object" && "revision" in body && typeof body.revision === "string" &&
       matchesSyncReceipt(result, owner, body.revision)) {
     const history = await readSyncHistory(owner, signal).catch(() => {
-      throw new ApiError(0, { code: "unavailable", message: "无法读取同步后的工作树，请到「写入待确认」核对原请求。" });
+      throw new ApiError(0, { code: "unavailable", message: "无法读取同步后的工作树，请到「收件箱」核对原请求。" });
     });
     if (history?.some(item => item.id === result.tree_id && item.sync?.revision === result.revision &&
         (item.copy === "current" || replay && item.copy === "superseded"))) return;
   }
-  throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「写入待确认」核对原请求。" });
+  throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「收件箱」核对原请求。" });
 }
 
 function checkApplyReceipt(write: Write, result: unknown) {
@@ -383,7 +392,7 @@ function checkConversationReceipt(write: Write, result: unknown) {
     const host = (write.body as { team_host_id?: string } | undefined)?.team_host_id;
     if (!validId(chat?.id) || chat.branch || !chat.bot_id || chat.team_host_id !== host ||
         write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
-      throw new ApiError(0, { code: "unavailable", message: "主会话回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "主会话回执与原请求不符，请在「收件箱」核对。" });
     }
   }
   if (write.method === "PUT" && write.path === api + "/conversations/pin") {
@@ -391,7 +400,7 @@ function checkConversationReceipt(write: Write, result: unknown) {
     const pin = result as Record<string, unknown> | undefined;
     if (!pin || !target || typeof pin.pinned !== "boolean" ||
         ["channel_id", "project_id", "direct_chat_id", "pinned"].some(key => pin[key] !== target[key])) {
-      throw new ApiError(0, { code: "unavailable", message: "置顶回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "置顶回执与原请求不符，请在「收件箱」核对。" });
     }
   }
 }
@@ -399,12 +408,12 @@ function checkConversationReceipt(write: Write, result: unknown) {
 function checkBotReceipt(write: Write, result: unknown) {
   if (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/check-ins\/dismiss$/.test(write.path) &&
       !sameCheckin(write.body as CheckinKey, result)) {
-    throw new ApiError(0, { code: "unavailable", message: "跟进回执与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "跟进回执与原请求不符，请在「收件箱」核对。" });
   }
   if (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/primary$/.test(write.path)) {
     const bot = result as Bot | undefined;
     if (!bot?.id || !bot.workspace_id || bot.primary !== true || write.path !== api + "/bots/" + encodeURIComponent(bot.id) + "/primary") {
-      throw new ApiError(0, { code: "unavailable", message: "主 Bot 回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "主 Bot 回执与原请求不符，请在「收件箱」核对。" });
     }
   }
   if ((write.method === "POST" && write.path === api + "/bots") ||
@@ -446,14 +455,14 @@ function checkDeleteReceipt(write: Write, result: unknown) {
     const profile = result as AgentProfile | undefined;
     if (!profile?.id || api + "/agent-profiles/" + encodeURIComponent(profile.id) !== write.path ||
         typeof profile.archived_at !== "string" || !(new Date(profile.archived_at).getUTCFullYear() > 1)) {
-      throw new ApiError(0, { code: "unavailable", message: "归档结果未知。请在「写入待确认」核对模板。" });
+      throw new ApiError(0, { code: "unavailable", message: "归档结果未知。请在「收件箱」核对模板。" });
     }
     return;
   }
   if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members\/[^/]+$/.test(write.path)) {
     const member = result as Member | undefined;
     if (!member?.id || member.status !== "left" || channelPath(member) + "/members/" + encodeURIComponent(member.id) !== write.path) {
-      throw new ApiError(0, { code: "unavailable", message: "移出结果未知。请在「写入待确认」核对频道和成员。" });
+      throw new ApiError(0, { code: "unavailable", message: "移出结果未知。请在「收件箱」核对频道和成员。" });
     }
     return;
   }
@@ -461,7 +470,7 @@ function checkDeleteReceipt(write: Write, result: unknown) {
   const receipt = result as ScopeDeleteReceipt | undefined;
   const scope = receipt?.scope;
   if (!receipt?.audit_id || !scope?.project_id || (scope.channel_id ? channelPath(scope) : projectPath(scope.project_id)) !== write.path) {
-    throw new ApiError(0, { code: "unavailable", message: "删除结果未知。请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "删除结果未知。请在「收件箱」核对原请求。" });
   }
 }
 
@@ -507,7 +516,7 @@ function checkDeadLetterReceipt(write: Write, result: unknown) {
   if (!Array.isArray(items) || !items.length || items.length !== expected.size ||
     items.some(item => !expected.delete(item?.id) || ![outcome, "unchanged", "skipped"].includes(item.status) ||
       typeof item.detail !== "string" || !item.detail.trim())) {
-    throw new ApiError(0, { code: "unavailable", message: "死信处理回执与原请求不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "死信处理回执与原请求不符，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -544,7 +553,7 @@ function checkTaskDependencyReceipt(write: Write, result: unknown) {
   if (!task?.id || channelPath(task) + "/tasks/" + encodeURIComponent(task.id) + "/" + action !== write.path ||
       (action === "restore" ? !task.status || task.status === "failed" || task.status === "stopped" :
         !sameDependencies(task.depends_on, (write.body as TaskInput)?.depends_on))) {
-    throw new ApiError(0, { code: "unavailable", message: "任务回执与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "任务回执与原请求不符，请在「收件箱」核对。" });
   }
 }
 
@@ -559,7 +568,7 @@ function checkSkillReceipt(write: Write, result: unknown) {
         (body.action === "limit" && JSON.stringify(access.bot_ids) !== JSON.stringify(body.bot_ids)) ||
         (body.action === "all" && access.bot_ids?.length) ||
         (body.action === "enable" && access.disabled) || (body.action === "disable" && !access.disabled)) {
-      throw new ApiError(0, { code: "unavailable", message: "技能范围回执不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "技能范围回执不符，请在收件箱核对。" });
     }
     return;
   }
@@ -569,7 +578,7 @@ function checkSkillReceipt(write: Write, result: unknown) {
     if (!body || !matchesImport(skill, body.project_id, "local") || !!skill.local_watch !== body.enabled ||
         (write.skillChecksum && write.skillChecksum !== skill.content_sha256) ||
         api + "/skills/" + encodeURIComponent(skill.id) + "/local-watch" !== write.path) {
-      throw new ApiError(0, { code: "unavailable", message: "监听回执与技能或设置不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "监听回执与技能或设置不符，请在「收件箱」核对。" });
     }
     return;
   }
@@ -577,13 +586,13 @@ function checkSkillReceipt(write: Write, result: unknown) {
   if (write.path === api + "/skill-drafts") {
     const job = result as SkillDraftJob;
     if (!validId(job?.chat_id) || !validId(job.turn_id) || job.bot_id !== (write.body as SkillDraftRequest)?.bot_id) {
-      throw new ApiError(0, { code: "unavailable", message: "技能草稿回执不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "技能草稿回执不符，请在收件箱核对。" });
     }
     return;
   }
   if (write.path === api + "/skill-imports") {
     if (!matchesSkillImport(write.body as SkillImportInput, result as SkillImportResult)) {
-      throw new ApiError(0, { code: "unavailable", message: "导入的技能与预览不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "导入的技能与预览不符，请在「收件箱」核对。" });
     }
     return;
   }
@@ -592,7 +601,7 @@ function checkSkillReceipt(write: Write, result: unknown) {
     const skill = result as SkillSnapshot;
     if (!body?.current_id || !matchesImport(skill, body.project_id) || skill.commit !== write.skillCommit ||
         api + "/skills/" + encodeURIComponent(skill.id) + "/rollback" !== write.path) {
-      throw new ApiError(0, { code: "unavailable", message: "技能回滚与目标版本不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "技能回滚与目标版本不符，请在「收件箱」核对。" });
     }
     return;
   }
@@ -606,7 +615,7 @@ function checkSkillReceipt(write: Write, result: unknown) {
       snapshot.source !== (global ? "user" : "project_draft") ||
       (snapshot.project_id ?? "") !== (global ? "" : body.project_id) ||
       (snapshot.channel_id ?? "") !== (global ? "" : body.channel_id ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "技能快照与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "技能快照与原请求不符，请在「收件箱」核对。" });
   }
 }
 
@@ -621,7 +630,7 @@ function checkExperience(write: Write, result: unknown) {
     !input.component || record.component !== input.component || !input.applicable_version || record.applicable_version !== input.applicable_version ||
     (record.conditions ?? "") !== (input.conditions ?? "") || (record.task_id ?? "") !== (input.task_id ?? "") ||
     (record.report_id ?? "") !== (input.report_id ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "回执与原消息不符或经验内容有变化，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "回执与原消息不符或经验内容有变化，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -637,7 +646,7 @@ function checkRetirement(write: Write, result: unknown) {
     !receipt || receipt.retirement_message_id !== input.retirement_message_id ||
     (receipt.replacement_version ?? "") !== (input.replacement_version ?? "") ||
     (receipt.task_id ?? "") !== (input.task_id ?? "") || (receipt.report_id ?? "") !== (input.report_id ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "停用回执与原经验或决定不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "停用回执与原经验或决定不符，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -654,7 +663,7 @@ function checkExperienceDelivery(write: Write, result: unknown) {
       !delivery?.id || delivery.state !== "queued" || delivery.message_id !== message.id ||
       delivery.project_id !== message.project_id || delivery.channel_id !== message.channel_id ||
       delivery.recipient_member_id !== body.recipient_member_id) {
-    throw new ApiError(0, { code: "unavailable", message: "没有匹配的经验投递回执，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "没有匹配的经验投递回执，请在「收件箱」核对原请求。" });
   }
 }
 
@@ -666,7 +675,7 @@ function checkCompactionReceipt(write: Write, result: unknown) {
   if (!session?.id || !session.project_id || !session.channel_id || !session.member_id ||
       !states.includes(session.compaction_state) ||
       channelPath(session) + "/sessions/" + encodeURIComponent(session.id) + (recover ? "/recover-compaction" : "/compact") !== write.path) {
-    throw new ApiError(0, { code: "unavailable", message: "未取得当前会话的有效回执。请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "未取得当前会话的有效回执。请在「收件箱」核对原请求。" });
   }
 }
 
@@ -688,10 +697,15 @@ function checkTaskCreationReceipt(write: Write, result: unknown) {
 }
 
 const terminalWrite = /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/terminal-runs(?:\/([\w-]+)\/(cancel|reconcile))?$/;
+const localReceiptPath = /^\/api\/v1\/(projects|projects\/[\w-]+\/(channels\/[\w-]+\/(messages|tasks|subareas)|attempts\/[\w-]+\/apply-worktree)|direct-chats\/[\w-]+\/(messages|read)|me\/decisions\/[\w-]+\/answer|providers\/[\w-]+\/configuration)$/;
 const directReadPath = /^\/api\/v1\/direct-chats\/[\w-]+\/read$/;
 
 export function isLocalDirectRead({ method, path }: Pick<Write, "method" | "path">) {
   return !isClient && method === "POST" && directReadPath.test(path);
+}
+
+export function canCheckLocalWrite({ method, path }: Pick<Write, "method" | "path">) {
+  return !isClient && method === "POST" && localReceiptPath.test(path);
 }
 
 function writeSnapshot({ path, method, key, body, ...metadata }: Write) {
@@ -701,6 +715,10 @@ function writeSnapshot({ path, method, key, body, ...metadata }: Write) {
 function matchesStoredWrite(write: Write) {
   const matching = pendingWrites().filter(item => item.key === write.key);
   return matching.length === 1 && writeSnapshot(matching[0]) === writeSnapshot(write);
+}
+
+export function isCurrentWrite(write: Write) {
+  return !inFlight.has(write.key) && matchesStoredWrite(write);
 }
 
 export async function restoreDirectReadReceipts(signal: AbortSignal) {
@@ -730,12 +748,12 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
     }
   }
   if (path.startsWith(directChatsPath) && !confirmedDirectWrite(write, value)) {
-    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「收件箱」核对。" });
   }
   if (isClient && path === api + "/me/inbox/read") {
     const channels = (body as { channels?: unknown[] })?.channels;
     if (!Array.isArray(channels) || !channels.length || value !== channels.length) {
-      throw new ApiError(0, { code: "unavailable", message: "已读回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "已读回执与原请求不符，请在「收件箱」核对。" });
     }
   }
   if (isClient && /\/tasks\/[^/]+\/(pause|resume)$/.test(path)) {
@@ -743,7 +761,7 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
     const paused = path.endsWith("/pause");
     if (!task?.id || !task.status || channelPath(task) + "/tasks/" + encodeURIComponent(task.id) + (paused ? "/pause" : "/resume") !== path ||
         (paused ? task.pause_state !== "requested" && task.pause_state !== "paused" : !!task.pause_state)) {
-      throw new ApiError(0, { code: "unavailable", message: "任务状态回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "任务状态回执与原请求不符，请在「收件箱」核对。" });
     }
   }
   const terminal = method === "POST" && terminalWrite.exec(path);
@@ -755,10 +773,18 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
       path === channelPath(run) + "/terminal-runs" + (action ? "/" + run.id + "/" + action : "") &&
       (action === "cancel" ? run.state === "cancel_requested" : action === "reconcile" ?
         run.state === "failed" || run.state === "exited" : run.provider_id === input?.provider_id && run.state === "starting");
-    if (!valid) throw new ApiError(0, { code: "unavailable", message: "终端回执与原操作不符，请核对运行记录。" });
+    if (!valid) throw new ApiError(0, { code: "unavailable", message: "终端回执与原操作不符，请回到原终端查看当前状态。" });
   }
   if (isClient && method === "POST" && teamGroupCommand(path) && !confirmedTeamGroup(write, value)) {
     throw new ApiError(0, { code: "unavailable", message: "群聊回执与原请求不符，请核对主机、群聊和成员。" });
+  }
+  if (method === "POST" && path === api + "/projects") {
+    const input = body as ProjectInput;
+    const created = value as Project;
+    if (!validId(created?.id) || !input?.name?.trim() || created.name !== input.name.trim() ||
+        input.create_default_channel && !validId(created.default_channel_id)) {
+      throw new ApiError(0, { code: "unavailable", message: "创建结果与原项目不符，请在收件箱核对。" });
+    }
   }
   checkConversationReceipt(write, value);
   checkMessageReceipt(write, value);
@@ -767,8 +793,8 @@ function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) 
   checkAttemptReceipt(write, value);
 }
 
-export function unconfirmedWrites() {
-  return pendingWrites().filter(write => !inFlight.has(write.key));
+export function unconfirmedWrites(writes = pendingWrites()) {
+  return writes.filter(write => !inFlight.has(write.key));
 }
 
 function remoteCommand({ method, path }: Write) {
@@ -784,28 +810,34 @@ export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHo
   const path = write.path.split("?", 1)[0];
   const original = { ...write, path };
   const localRead = isLocalDirectRead(write);
-  const supported = isClient ? remoteCommand(original) : isTerminalWrite(write) || localRead;
-  if (localRead && (!key || /[ ,\p{Cc}]/u.test(key) || new TextEncoder().encode(key).length > 128)) return;
+  const supported = isClient ? remoteCommand(original) : isTerminalWrite(write) || canCheckLocalWrite(write);
+  if (!key || /[ ,\p{Cc}]/u.test(key) || new TextEncoder().encode(key).length > 128) return;
   if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
   if (!teamWriteMatchesHost(original, teamHostID)) return;
   if ((path === branchesPath || path.endsWith("/primary-chat")) &&
       (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
-  const snapshot = localRead ? writeSnapshot(write) : undefined;
-  const unchanged = () => {
-    const saved = unconfirmedWrites().filter(item => item.key === key);
-    if (localRead) return saved.length === 1 && writeSnapshot(saved[0]) === snapshot;
-    return saved.some(item => JSON.stringify(item) === JSON.stringify(write));
-  };
-  if (!unchanged()) return;
+  if (!isCurrentWrite(write)) return;
+  const snapshot = writeSnapshot(write);
   const value = await fetchJSON(path + "/receipt" + write.path.slice(path.length), { method: "POST", key, body, signal });
   checkWorkspaceReceipt(original, value, true);
+  if (!isClient) {
+    if (path.endsWith("/messages")) {
+      const message = (value as MessageResult).message;
+      if (message.sender_id !== "user" || message.reply_to_message_id !== (body as MessageInput).reply_to_message_id) {
+        throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
+      }
+    }
+    checkApplyReceipt(write, value);
+    checkConfigurationReceipt(write, value);
+  }
   if (localRead && ((value as DirectChat).through_message_id !== (body as DirectChat).through_message_id ||
       Object.keys(value as DirectChat).length !== 2)) {
-    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
+    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「收件箱」核对。" });
   }
-  if (signal.aborted || !unchanged()) return;
+  if (signal.aborted || snapshot !== writeSnapshot(write) || !isCurrentWrite(write)) return;
   await dismissWrite(key);
+  recordDiagnostic("write.confirmed");
   return value;
 }
 
@@ -833,6 +865,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
       previous.worktreeOwner && options.worktreeOwner && JSON.stringify(previous.worktreeOwner) !== JSON.stringify(options.worktreeOwner) ||
+      previous.accountProvider && options.accountProvider && previous.accountProvider !== options.accountProvider ||
       previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
@@ -860,6 +893,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     write.channelOrigin = { project_id, channel_id, subarea_id, message_id };
   }
   if (direct && !validDirectWrite(write)) throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
+  if (options.accountProvider && path.startsWith(api + "/me/accounts/")) write.accountProvider = options.accountProvider;
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
   if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
@@ -874,7 +908,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const pendingRead = isLocalDirectRead(write) && pendingWrites().some(item => item.path === path && item.method === method &&
     (item.body as DirectChat)?.through_message_id === (body as DirectChat).through_message_id);
   if (pendingRead || previous && (isClient || isTerminalWrite(write))) {
-    throw new ApiError(409, { code: "conflict", message: "写入待确认，请先核对结果。" });
+    throw new ApiError(409, { code: "conflict", message: "结果待确认，请先核对原操作。" });
   }
   const saved = updateJournal(write.key, write);
   const send = () => fetchJSON<T>(path, { ...write, signal, terminal: options.terminal });
@@ -883,17 +917,20 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkQuickChannelReceipt(write, value);
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
+    if (!matchesSettingsReceipt(write, value)) {
+      throw new ApiError(0, { code: "unavailable", message: "保存结果与原设置不符，请在收件箱核对。" });
+    }
     checkConfigurationReceipt(write, value);
     checkBotReceipt(write, value);
     if (!confirmedScheduleAction(write, value)) {
-      throw new ApiError(0, { code: "unavailable", message: "回执与定时工作不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "回执与定时工作不符，请在「收件箱」核对。" });
     }
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
     checkDeadLetterReceipt(write, value);
     if (!confirmedSuggestionWrite(write, value)) {
-      throw new ApiError(0, { code: "unavailable", message: "主动建议回执与原请求不符，请在「写入待确认」核对。" });
+      throw new ApiError(0, { code: "unavailable", message: "主动建议回执与原请求不符，请在「收件箱」核对。" });
     }
     checkWorkInputReceipt(write, value);
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
@@ -913,14 +950,16 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
     }
-    if (previous && path.endsWith("/subareas") && !matchesStoredWrite(write)) {
-      throw new ApiError(0, { code: "unavailable", message: "原请求已变化，请在「写入待确认」重新核对。" });
+    if (previous && !matchesStoredWrite(write)) {
+      throw new ApiError(0, { code: "unavailable", message: "原请求已变化，请在收件箱重新核对。" });
     }
     await dismissWrite(write.key);
+    if (previous) recordDiagnostic("write.confirmed");
     return value;
   }, async error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-      if (previous && path.endsWith("/subareas") && !matchesStoredWrite(write)) throw error;
+      recordDiagnostic("write.failed");
+      if (previous && !matchesStoredWrite(write)) throw error;
       if (previous && error.status === 400 && path.endsWith("/subareas") && (body as SubareaInput)?.initial_budget_usd !== undefined) throw error;
       if (sync && write.worktreeOwner) {
         if (error.status === 404) {
@@ -937,7 +976,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     throw error;
   }).finally(() => {
     inFlight.delete(write.key);
-    if (isClient && pendingWrites().some(item => item.key === write.key)) window.dispatchEvent(new Event("aw:writes"));
+    if (pendingWrites().some(item => item.key === write.key)) {
+      recordDiagnostic("write.pending");
+      window.dispatchEvent(new Event("aw:writes"));
+    }
   });
   inFlight.set(write.key, result);
   return result;

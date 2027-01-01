@@ -5,12 +5,12 @@ import { Icon } from "../Icon";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { AboutHelp } from "./AboutHelp";
+import { SettingsActions } from "./SettingsHeader";
 import { SettingsExit } from "./settingsExit";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import "./shell.css";
 
-export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
@@ -19,6 +19,7 @@ export function AppShell({
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
   const settings = useRef<HTMLElement>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const localExit = useRef<((leave: () => void) => void) | null>(null);
   const exit = settingsExit ?? localExit;
   const narrow = layout === "single";
@@ -108,7 +109,7 @@ export function AppShell({
     if (!pageId && chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
     if (returnRoute.current) {
       const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
-        ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
+        ?? shell.current?.querySelector<HTMLElement>('[data-route="models"]');
       returnRoute.current = undefined;
       if (trigger && !trigger.closest("[hidden]")) {
         trigger.focus({ preventScroll: true });
@@ -126,15 +127,12 @@ export function AppShell({
   }, [pageId, destination, sectionId, chatVisible, listOnly, projectsVisible]);
 
   function navButton(item: ShellNavigation) {
-    const detail = item.id === "journal" ? t(journalHint) : undefined;
     return <div key={item.id} className="workspace-link">
       <button type="button" aria-label={item.label}
-        aria-description={detail && (item.reminder ? t("{0}，{1} 项", detail, item.reminder) : detail)}
         data-route={item.id}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => choosePage(item.id)}>
-        <Icon name={item.id} size={15} />
+        <Icon name={item.icon ?? item.id} size={15} />
         <span>{item.label}</span>
-        {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={t("{0}：{1}", item.label, item.reminder)}>{item.reminder}</span>}
       </button>
     </div>;
   }
@@ -179,7 +177,7 @@ export function AppShell({
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label={t("项目列表")} tabIndex={-1} hidden={!projectsVisible || !!pageId}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label={t("工作区工具")}>
-        <Button type="button" variant="icon" className="ws-utility-settings" data-route="providers" aria-label={t("工作区设置")} data-tip={t("设置")} onClick={() => onNavigate("providers")}>
+        <Button type="button" variant="icon" className="ws-utility-settings" data-route="models" aria-label={t("工作区设置")} data-tip={t("设置")} onClick={() => onNavigate("models")}>
           <Icon name="settings" size={15} />
         </Button>
         <QuotaShortcut onNavigate={onNavigate} />
@@ -198,7 +196,7 @@ export function AppShell({
         {status === "offline" && <p className="connection-warning" role="status">{t(connection.offline)}</p>}
         <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
       </div>
-    </section> : pageId && <section className="ws-settings" aria-label={t("工作区设置")} ref={settings} tabIndex={-1}>
+    </section> : pageId && <section className="ws-settings" data-page={pageId} aria-label={t("工作区设置")} ref={settings} tabIndex={-1}>
       {skip}
       <header>
         {narrow ? <div className="settings-mobile-bar">
@@ -211,6 +209,7 @@ export function AppShell({
             {workspaceLabel}<Icon name="down" size={14} />
           </Button>
         </div> : <strong aria-hidden="true">{workspaceLabel}</strong>}
+        <div className="settings-actions" ref={setActions} inert={narrow && navigationOpen} />
       </header>
       {narrow && navigationOpen && <div className="settings-dismiss" onClick={dismissNavigation} />}
       <nav id="settings-navigation" className="ws-settings-nav" aria-label={t("工作区导航")} hidden={narrow && !navigationOpen}>
@@ -224,7 +223,7 @@ export function AppShell({
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
         {status === "offline" && <p className="connection-warning" role="status">{t(connection.offline)}</p>}
-        <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
+        <SettingsExit.Provider value={exit}><SettingsActions.Provider value={actions}>{page}</SettingsActions.Provider></SettingsExit.Provider>
       </section>
     </section>}
     {botHome && <section id="bot-home" className="bot-home" aria-label={t("Bot 工作区")} tabIndex={-1}

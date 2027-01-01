@@ -40,7 +40,7 @@ function makeWork() {
     readOnly: false,
     onHistory: vi.fn(),
     onRun: vi.fn(),
-    onRuns: vi.fn(),
+    onUsage: vi.fn(),
     onQuestion: vi.fn(),
     onMention: vi.fn(),
     onTask: vi.fn(),

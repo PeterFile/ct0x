@@ -80,6 +80,22 @@
     :is(a, button)[class*="active:scale-"]:active { scale: none; }
   }
 
+  @media (forced-colors: active) {
+    button[role=switch] {
+      border: var(--rule-width) solid ButtonText;
+      padding: calc(var(--space-1) / 2 - var(--rule-width));
+      outline-offset: 2px;
+    }
+    button[role=switch] > span {
+      forced-color-adjust: none;
+      background: ButtonText;
+      box-shadow: none;
+    }
+    button[role=switch]:enabled[aria-checked=true] > span { background: Highlight; }
+    button[role=switch]:disabled > span { background: GrayText; }
+    .ui-kit:has(> span > button[role=switch]:disabled) { opacity: 1; }
+  }
+
   .ui-text-control:has(> :is(input, textarea):focus-visible) {
     @apply ring-2 ring-offset-2 ring-offset-[var(--bg)] ring-[var(--select)];
   }

@@ -3,6 +3,7 @@ import { useId, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAc
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { accountSpec, providerName, type ProviderAccount } from "../../api/accounts";
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
+import type { QuotaReport } from "../../api/quotas";
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
@@ -16,7 +17,27 @@ import { Select, type SelectGroup, type SelectOption } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { useRead, type PanelContext, type Write } from "../operations/shared";
+import { usePendingSetting } from "./usePendingSetting";
 import "./routing.css";
+
+export function subscriptionAccounts(providers: ProviderStatus[], accounts: ProviderAccount[], report?: QuotaReport) {
+  const eligible = new Map<string, Set<string>>();
+  for (const provider of providers) {
+    if (provider.install !== "installed" || !provider.capabilities.subscription_models || !accountSpec(provider)) continue;
+    const ids = new Set<string>();
+    for (const account of accounts) {
+      if (account.provider_id !== provider.id || account.paused || !account.auth_present) continue;
+      const quota = report?.items?.find(item => item.provider_id === provider.id && item.account_id === account.id &&
+        item.auth_revision === account.auth_revision);
+      if (!quota || quota.status !== "ok" || quota.stale || quota.paused || quota.ordinary_usage_allowed === false) continue;
+      const windows = quota.windows?.filter(w => w.key === "five_hour" || w.key === "seven_day");
+      if (windows?.length && windows.every(w => w.used_percent >= 0 && w.used_percent < 100 &&
+          (!w.resets_at || Date.parse(w.resets_at) > Date.now()))) ids.add(account.id);
+    }
+    if (ids.size > 1) eligible.set(provider.id, ids);
+  }
+  return eligible;
+}
 
 type RoutingProps = {
   context: PanelContext;
@@ -24,6 +45,7 @@ type RoutingProps = {
   accounts: ProviderAccount[];
   providers: ProviderStatus[];
   owner?: string;
+  subscriptions?: Map<string, Set<string>>;
   draft?: RoutingPolicy;
   onSelectOwner?: (owner: string) => void;
   onDraftChange: Dispatch<SetStateAction<RoutingPolicy | undefined>>;
@@ -44,18 +66,23 @@ function modelAvailable(target: ProviderFallback, status?: ProviderStatus) {
   return !target.model || !status?.models?.length || !!model;
 }
 
-export function RoutingSettings({ context, write, accounts, providers, owner, draft, onSelectOwner, onDraftChange }: RoutingProps) {
+export function RoutingSettings({ context, write, accounts, providers, owner, subscriptions, draft, onSelectOwner, onDraftChange }: RoutingProps) {
   const result = useRead<RoutingReport>(context, routingPath);
-  const members = result.data?.items ?? [];
+  const members = (result.data?.items ?? []).filter(item => !subscriptions || subscriptions.has(item.provider_id));
   const member = owner ? members.find(m => m.member_id === owner) : members[0];
   const policy = member && (draft?.member_id === member.member_id ? draft : input(member));
   const source = providers.find(p => p.id === member?.provider_id);
-  const busy = write.busy || result.loading;
+  const pending = usePendingSetting(item => item.path === routingPath && item.method === "PUT" &&
+    !!member && (item.body as Partial<RoutingPolicy>)?.member_id === member.member_id);
+  const busy = pending || write.busy || result.loading;
   const dirty = !!draft && !!member && draft.member_id === member.member_id;
   const ready = accounts.filter(a => !a.paused && a.auth_present && a.id !== member?.account_id &&
     accountSpec(providers.find(p => p.id === a.provider_id)));
   const primary = member?.account_id ? accounts.find(a => a.id === member.account_id)?.label ?? t("账号不可用") : t("本机配置");
-  const same = ready.filter(a => a.provider_id === member?.provider_id);
+  const same = ready.filter(a => a.provider_id === member?.provider_id &&
+    (!subscriptions || subscriptions.get(a.provider_id)?.has(a.id)));
+  const exception = subscriptions && member && (member.auto_provider ||
+    member.accounts.some(id => !subscriptions.get(member.provider_id)?.has(id)));
   const other = ready.filter(a => a.provider_id !== member?.provider_id &&
     providers.some(p => p.id === a.provider_id && p.install === "installed"));
   const stale = policy && policy.revision !== member?.revision;
@@ -91,7 +118,7 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
   }
 
   async function save() {
-    if (!policy || stale || invalid || busy || !dirty) return;
+    if (!policy || stale || invalid || busy || !dirty || exception) return;
     const body = { ...policy, accounts: policy.auto_account ? policy.accounts : [], providers: policy.auto_provider ? policy.providers : [] };
     if (await write.send<RoutingReport>(routingPath, "PUT", body, t("已保存自动切换设置，下次执行时生效。"))) {
       onDraftChange(current => current === policy ? undefined : current);
@@ -99,14 +126,16 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
   }
 
   return <section aria-label={t("成员自动切换")} className="routing-settings">
-    <p className="routing-intro">{t("额度耗尽时，先试同一服务商的备用账号，再试备用服务商。")}</p>
+    <p className="routing-intro">{subscriptions ? t("只在所选成员额度耗尽时，使用同一服务的指定订阅账号。") : t("额度耗尽时，先试同一服务商的备用账号，再试备用服务商。")}</p>
     <Data {...result} label={t("切换设置")} skeleton="detail">
       {!onSelectOwner ? member && <strong>{member.name}</strong> : members.length > 0 ? <label>{t("成员")}
         <Select aria-label={t("成员")} value={member?.member_id ?? ""} disabled={busy || dirty}
           options={memberOptions} onChange={e => onSelectOwner(e.target.value)} />
       </label> : <EmptyState compact announce={false} variant="no-results" title={t("暂无可设置的本机成员。")} />}
       {!member && owner && <AlertBanner size="sm" variant="warning" title={t("成员不可用或你无权修改此成员。")} />}
-      {member && policy && <div className="account-editor">
+      {pending && <p role="status">{t("正在确认是否保存。可在收件箱查看原操作。")}</p>}
+      {exception && <AlertBanner size="sm" variant="warning" title={t("此成员有其他备用账号或服务。已有设置保持不变，请在成员配置中修改。")} />}
+      {member && policy && !exception && <div className="account-editor">
         <dl className="routing-summary">
           <div className="routing-summary-row">
             <dt>{t("首选")}</dt>
@@ -129,8 +158,8 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
           disabled={busy} onCheckedChange={auto_account => edit({ auto_account })} />}
         {policy.auto_account && <Order label={t("备用账号")} selected={policy.accounts} available={same}
           busy={busy} onChange={ids => edit({ accounts: ids })} />}
-        <Switch label={t("自动切换备用服务商")} checked={policy.auto_provider}
-          disabled={busy} onCheckedChange={auto_provider => edit({ auto_provider })} />
+        {!subscriptions && <Switch label={t("自动切换备用服务商")} checked={policy.auto_provider}
+          disabled={busy} onCheckedChange={auto_provider => edit({ auto_provider })} />}
         {policy.auto_provider && <>
           <small>{t("切换后会把任务上下文发送给所选服务商，可能产生费用。请只添加信任的账号。")}</small>
           <Order label={t("备用服务商")} selected={policy.providers.map(p => p.account_id)} available={other} providers={providers} busy={busy}
@@ -173,7 +202,6 @@ function Order({ label, selected, available, providers, busy, onChange, children
       return <div key={id}>
         <div className="account-heading">
           <span className="routing-order-item">
-            <span className="routing-order-index">{i + 1}.</span>
             {account && providers && <ProviderIcon identity={`agent:${account.provider_id}`} fallback="providers" />}
             <span>{title}</span>
           </span>
@@ -204,7 +232,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
           onSelect: () => onChange([...selected, a.id]),
         })),
       }]}
-    /> : selected.length === 0 && <small>{t("暂无可用{0}。请先添加账号并检查凭据。", label)}</small>}
+    /> : selected.length === 0 && <small>{t("暂无可用{0}。请先添加账号并确认登录。", label)}</small>}
   </div>;
 }
 

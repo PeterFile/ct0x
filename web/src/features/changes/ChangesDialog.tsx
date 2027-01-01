@@ -6,7 +6,6 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
-import { Disclosure } from "../../ui/Accordion";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
@@ -26,11 +25,11 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   const { data, error } = "revision" in result && result.revision === retry ? result : {};
   return <section className="worktree-review-diff" aria-label={t("文件差异")} tabIndex={0}>
     <h3 ref={heading}>
-      {file.tree_id && <span className="change-repository">{file.repository_name || file.repository_id} · </span>}
+      {file.tree_id && <span className="change-repository">{file.repository_name || t("未命名仓库")} · </span>}
       {file.old_path && <><span className="muted">{file.old_path}</span> → </>}<span>{file.path}</span>
     </h3>
     {file.tree_id && <p>{worktreeSource(file)}{file.worktree_state === "released" && t(" · 工作树已释放")}</p>}
-    {file.attribution === "isolated" ? <p className="muted">{t("{0}本轮的独立副本", run.member_name || run.member_id)}</p> :
+    {file.attribution === "isolated" ? <p className="muted">{t("{0}本轮的独立副本", run.member_name || t("未命名成员"))}</p> :
       file.attribution === "conflict" ? <p className="change-warning">{t("文件有冲突。这里显示本轮保留的改动，未写入原目录。")}</p> :
       <p className="muted">{t("归属不确定。差异可能包含同时进行的其他改动，例如你或其他程序保存的内容。")}</p>}
     {file.preexisting && <p className="change-warning">{t("运行前原目录已有改动。")}{run.source === "worktree" && t("差异仅显示本次工作树变更。")}</p>}
@@ -51,8 +50,8 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
 }) {
   const { counts, source, label } = changeOverview(run);
   const project = useContext(ChangeProjects)?.find(item => item.id === run.project_id);
-  const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && t("任务 {0}", run.task_id))]
-    .filter(Boolean).join(" ") || t("项目 {0}", run.project_id);
+  const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && t("任务"))]
+    .filter(Boolean).join(" ") || t("项目");
   const countId = useId();
   const context = useScrollableContent<HTMLDivElement>(run);
   const files = useScrollableContent<HTMLElement>(run);
@@ -84,7 +83,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
         <div>
           <h2>{t("本次变更")} <span id={countId}>{counts}</span></h2>
           <div className="change-context" ref={context}>
-            <p>{t("执行者")} <strong>{run.member_name || run.member_id}</strong> <time dateTime={run.created_at}>
+            <p>{t("执行者")} <strong>{run.member_name || t("未命名成员")}</strong> <time dateTime={run.created_at}>
               {date.getUTCFullYear() > 1 ? formatDateTime(run.created_at) : t("执行时间未知")}</time> {scope}</p>
             <p ref={origin}>{source}{!current.tree_id && run.worktree_state === "released" && t(" 工作树已释放")}</p>
             {sourceTree.continuation && <p>{t("这里显示本轮差异。续办时可能已修改或删除本轮内容。")}</p>}
@@ -102,7 +101,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
             <button type="button" aria-pressed={current.key === file.key} aria-describedby={sharedCount ? countId : undefined}
               onClick={() => setSelected(file.key)}>
               <span className="change-path">
-                {file.tree_id && <span className="change-repository">{file.repository_name || file.repository_id} · </span>}
+                {file.tree_id && <span className="change-repository">{file.repository_name || t("未命名仓库")} · </span>}
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
                 {file.attribution === "conflict" ? <small>{t("副本 有冲突")}</small> :
                   <small><span className="change-file-source">{run.source === "native" ? t("原目录") : t("工作树")} </span>
@@ -127,16 +126,6 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
           dialog.onDismiss();
           onLocate(run.trigger_message_id);
         }}>{t("定位触发消息")}</Button>}
-        <Disclosure variant="plain" className="changes-origin-details" label={t("查看来源标识")}>
-          <dl>{[
-            [t("执行者"), run.member_id], [t("执行时间"), run.created_at], [t("项目"), run.project_id], [t("频道"), run.channel_id],
-            [t("任务"), run.task_id], [t("运行"), run.run_id], [t("执行尝试"), run.attempt_id],
-            [t("仓库"), current.repository_id], [t("工作树"), current.tree_id],
-            [current.tree_id ? t("续办工作树") : t("续办尝试"), sourceTree.continuation?.attempt_id],
-            [t("触发消息"), run.trigger_message_id], [t("成员回复"), run.reply_message_id], [t("起始提交"), sourceTree.base_commit],
-            [t("差异版本"), sourceTree.revision],
-          ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        </Disclosure>
       </footer>
     </div>
   </DialogSurface>, document.body);

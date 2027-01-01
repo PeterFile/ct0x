@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { flushSync } from "react-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -85,7 +86,7 @@ function setup(providers: unknown[] = []) {
         return response(item);
       }
       if (path === `${base}/projects`) {
-        const project = { ...body, ...stamp, workspace_id: "ws", node_id: "local", id: "p3" };
+        const project = { ...body, ...stamp, workspace_id: "ws", node_id: "local", id: "3".repeat(32), default_channel_id: "4".repeat(32) };
         projects.push(project);
         return response(project);
       }
@@ -129,6 +130,7 @@ function setup(providers: unknown[] = []) {
     if (path === `${base}/me/bot-messaging`) return response({ enabled: true, version: 2 });
     if (path === `${base}/me/quotas`) return response({ monitoring: true, threshold: 80, items: [], alerts: [] });
     if (path === `${base}/me/inbox`) return response([]);
+    if (path === `${base}/me/unknown-attempts`) return page([]);
     if (path === `${base}/direct-chats`) return page([]);
     if (path === `${base}/conversations`) return response({
       bots, items: projects.flatMap(project => ["告警", "规划"].map((name, i) => {
@@ -223,6 +225,45 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
+it.each([false, true])("用量深链首次订阅只读一次，返回工作区恢复频道，已有频道=%s", async remembered => {
+  setup();
+  const channel = remembered ? "c2" : "c1";
+  const selection = { projectId: "p1", channels: { p1: channel } };
+  if (remembered) localStorage.setItem("aw:v1:selection", JSON.stringify(selection));
+  history.replaceState(null, "", "/#aw?page=usage&rank=agent&from=2026-12-01&to=2026-12-07");
+  const fallback = globalThis.fetch;
+  const reads: string[] = [];
+  let openChannels!: () => void;
+  const ready = new Promise<void>(resolve => { openChannels = resolve; });
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path.split("?")[0] === p("p1") + "/channels") await ready;
+    if (!path.startsWith(base + "/me/usage?")) return fallback(path, init);
+    reads.push(path);
+    const totals = { input: 10, output: 1, cache_read: 0, cache_write: 0 };
+    return Response.json({ totals, rankings: { account: [], agent: [{ ...totals, id: "member:m1", name: "林青" }] }, days: [] });
+  });
+  render(<App />);
+  const initial = FakeSource.instances[0];
+  await act(async () => initial.onopen?.());
+  await act(() => vi.dynamicImportSettled());
+  expect(await screen.findByRole("listbox", { name: "Agent Token 占比" })).toBeVisible();
+  expect(reads).toHaveLength(1);
+  expect(Object.fromEntries(new URL(reads[0], "http://localhost").searchParams)).toMatchObject({
+    summary: "agent", from: "2026-12-01", to: "2026-12-07",
+  });
+  await act(async () => openChannels());
+  expect(FakeSource.instances).toHaveLength(1);
+  expect(initial.closed).toBe(false);
+  expect(initial.url.includes("activity_channel_id=c2")).toBe(remembered);
+  expect(reads).toHaveLength(1);
+  act(() => initial.send("turn", "usage-updated", scope));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+  await channelInput(remembered ? "规划" : "告警");
+  expect(JSON.parse(localStorage.getItem("aw:v1:selection")!)).toEqual(selection);
+  expect(FakeSource.instances.at(-1)?.url).toContain("activity_channel_id=" + channel);
+});
+
 it("失焦时保留未读，已读写入失败后恢复焦点重试同一边界", async () => {
   setup();
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -246,7 +287,7 @@ it("失焦时保留未读，已读写入失败后恢复焦点重试同一边界"
     expect(calls).toHaveLength(0);
     focus.mockReturnValue(true);
     fireEvent.focus(window);
-    await screen.findByRole("button", { name: "写入待确认" });
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("aw:v1:writes") ?? "[]")).toHaveLength(1));
     expect(unread()).toBeVisible();
     expect(calls).toHaveLength(1);
     focus.mockReturnValue(false);
@@ -298,7 +339,7 @@ function memberWorkFixture() {
   return { ...fixture, calls };
 }
 
-function openMemberMore(item: "成员工作记录" | "Agent 运行日志") {
+function openMemberMore(item: "成员工作记录" | "用量分析") {
   fireEvent.click(screen.getByRole("menuitem", { name: "更多操作" }));
   const option = within(screen.getByRole("menu", { name: /林青.*的更多操作$/ })).getByRole("menuitem", { name: item });
   fireEvent.pointerDown(option);
@@ -422,8 +463,8 @@ it("成员资料卡直达首页 Bot 文档，往返设置保留草稿，放弃�
   const link = location.hash;
   fireEvent.change(input, { target: { value: "新的偏好" } });
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
-  await screen.findByText("暂无预设模板");
+  fireEvent.click(screen.getByRole("button", { name: "通用" }));
+  await screen.findByText("外观");
   fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
   expect(input).toBeVisible();
   expect(input).toHaveValue("新的偏好");
@@ -624,100 +665,137 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(writes).toEqual([]);
 });
 
-it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用同一份运行日志", async () => {
-  const { calls } = memberWorkFixture();
+it("从成员历史直接查看所选工作和交付入口，关闭后保留原位置", async () => {
+  const { calls, writes } = memberWorkFixture();
   render(<App />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   openMemberMore("成员工作记录");
-  const trigger = await screen.findByRole("button", { name: /修正列名.*追踪/ });
-  await act(async () => { fireEvent.click(trigger); });
-  await screen.findByRole("region", { name: "运行详情" });
-  await act(() => vi.dynamicImportSettled());
-  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
-  expect(trace.getByText(/本轮\.csv/)).toBeVisible();
-  expect(trace.queryByText(/未计时.csv/)).toBeNull();
+  const trigger = await screen.findByRole("button", { name: /修正列名/ });
+  const historyLink = location.hash;
+  fireEvent.click(trigger);
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByText("运行中")).toBeVisible();
+  expect(result.getByRole("button", { name: "查看交付文件" })).toBeVisible();
+  expect(result.queryByText(/本轮.csv|未计时.csv|查看追踪/)).toBeNull();
   expect(calls).toContain(base + "/me/agent-runs/job");
-  expect(calls.filter(path => path.endsWith("/trace"))).toEqual([base + "/me/agent-runs/job/trace"]);
-  expect(calls).not.toContain(base + "/me/agent-runs/chat");
-  const escape = new Event("cancel", { cancelable: true });
-  fireEvent(screen.getByRole("dialog", { name: "追踪" }), escape);
-  expect(escape.defaultPrevented).toBe(false);
-  expect(screen.getByRole("region", { name: "工作区设置" })).toBeVisible();
-  fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
-  expect(screen.getByRole("region", { name: "工作区设置" })).toBeVisible();
-  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
-  expect(screen.getByRole("heading", { name: "运行时间线" })).toBeVisible();
+  expect(calls.some(path => path.endsWith("/trace") || path.endsWith("/chat"))).toBe(false);
+  expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
+  fireEvent.click(result.getByRole("button", { name: "关闭" }));
+  expect(screen.queryByRole("dialog", { name: "工作结果" })).toBeNull();
+  expect(trigger).toBeVisible();
+  expect(location.hash).toBe(historyLink);
+  expect(writes).toEqual([]);
 });
 
-it("已观察到工具但没有时间记录时从成员历史定位日志，保留手动追踪和用量缺失提示", async () => {
-  const { calls } = memberWorkFixture();
+it("成员历史不展示其他任务的结果和操作", async () => {
+  const { writes } = memberWorkFixture();
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path === base + "/me/agent-runs/job" ?
+    Promise.resolve(Response.json({ ...scope, ...stamp, id: "job", task_id: "other", member_id: author.id,
+      state: "running", member_name: "不应显示" })) : fallback(path, init));
   render(<App />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   openMemberMore("成员工作记录");
-  fireEvent.click(await screen.findByRole("button", { name: /对照导出结果.*追踪/ }));
-  expect(await screen.findByRole("heading", { name: "运行时间线" })).toHaveFocus();
-  expect(calls).toContain(base + "/me/agent-runs/chat");
-  expect(screen.getByText("回执未提供累计用量。")).toBeVisible();
-  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
-  expect(screen.getByRole("button", { name: "查看追踪" })).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: /修正列名/ }));
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByRole("alert")).toHaveTextContent("这次工作和原来的记录不符");
+  expect(result.queryByText(/不应显示|取消运行/)).toBeNull();
+  expect(writes).toEqual([]);
 });
 
-it("从成员历史翻页后打开选中轮次的真实用量，并保留日志成员筛选", async () => {
-  const { calls } = memberWorkFixture();
+it("首次进入归档频道也可从头像查看只读工作结果", async () => {
+  const { writes } = memberWorkFixture();
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === p("p1") + "/channels"
+    ? page([{ id: "c1", name: "归档记录", project_id: "p1", archived_at: now }]) : fallback(url, init));
+  render(<App />);
+  await screen.findByText("此频道只读，恢复归档后可继续协作。");
+  const avatar = await screen.findByRole("button", { name: "成员头像 林青 前端" });
+  act(() => avatar.focus());
+  fireEvent.click(avatar);
+  openMemberMore("成员工作记录");
+  fireEvent.click(await screen.findByRole("button", { name: /修正列名/ }));
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByText("运行中")).toBeVisible();
+  expect(result.queryByText(/取消运行|检查结果/)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("归档频道仍可查看成员工作结果，立即停止提供取消或恢复操作", async () => {
+  const { writes } = memberWorkFixture();
   render(<App />);
   await openChannel();
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
+  openMemberMore("成员工作记录");
+  fireEvent.click(await screen.findByRole("button", { name: /修正列名/ }));
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByText("取消运行")).toBeVisible();
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === p("p1") + "/channels"
+    ? page([{ id: "c1", name: "归档记录", project_id: "p1", archived_at: now }]) : fallback(url, init));
+  act(() => FakeSource.instances.at(-1)!.send("channel", "archived", scope));
+  await screen.findByText("此频道只读，恢复归档后可继续协作。");
+  expect(await result.findByText("运行中")).toBeVisible();
+  expect(result.queryByText(/取消运行|检查结果/)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("成员历史翻页后查看结果，按成员查用量后回到同一页", async () => {
+  const { calls } = memberWorkFixture();
+  render(<App Operations={({ section }) => <p>{section}</p>} />);
+  const input = await openChannel();
+  fireEvent.change(input, { target: { value: "继续核对" } });
   const sender = await screen.findByRole("button", { name: "成员头像 林青 前端" });
   fireEvent.click(sender);
   expect(calls).toEqual([]);
   openMemberMore("成员工作记录");
   const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
   fireEvent.click(await pane.findByRole("button", { name: "查看更早记录" }));
-  const usage = await pane.findByRole("button", { name: "用量 昨天的讨论" });
+  const row = await pane.findByRole("button", { name: /昨天的讨论/ });
   expect(calls).toHaveLength(2);
   expect(sender.querySelector("[data-mood]")).toBeNull();
   expect(pane.getByRole("region", { name: "较早工作记录" })).toHaveFocus();
-  expect(pane.getByRole("button", { name: "按此成员查看运行日志" })).toBeVisible();
   expect(pane.getByRole("button", { name: "回到最新" })).toBeVisible();
-  expect(calls).not.toContain(base + "/me/session-logs?member_id=m1");
-  fireEvent.click(usage);
-  expect(await screen.findByRole("heading", { name: "本轮用量" })).toHaveFocus();
-  expect(screen.getByRole("columnheader", { name: "累计" })).toBeVisible();
-  expect(screen.getByText("首次调用未提供")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
-  expect(screen.getByText("502")).toBeVisible();
-  expect(screen.getByText("164")).toBeVisible();
-  expect(screen.getByText("103")).toBeVisible();
-  expect(calls).toContain(base + "/me/session-logs?member_id=m1");
+  fireEvent.click(row);
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByText("已完成")).toBeVisible();
+  expect(result.queryByText(/502|164|103/)).toBeNull();
+  fireEvent.click(result.getByRole("button", { name: "关闭" }));
   expect(calls).toContain(base + "/me/agent-runs/past");
+  expect(calls.some(path => path.includes("/session-logs"))).toBe(false);
+  fireEvent.click(pane.getByRole("button", { name: "查看成员用量" }));
+  expect(await screen.findByText("usage")).toBeVisible();
+  expect(Object.fromEntries(new URLSearchParams(location.hash.slice(4)))).toMatchObject({ page: "usage", rank: "agent", member: author.id });
+  history.back();
+  await waitFor(() => expect(row).toBeVisible());
+  expect(input).toHaveValue("继续核对");
 });
 
-it("从资料卡更多菜单直接打开按该成员筛选的运行日志且不预选单轮", async () => {
+it("资料卡更多菜单直达此成员用量，跳过日志列表与原始明细", async () => {
   const { calls } = memberWorkFixture();
-  render(<App />);
+  render(<App Operations={({ section }) => <p>{section}</p>} />);
   await openChannel();
   fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
-  openMemberMore("Agent 运行日志");
-  expect(await screen.findByRole("heading", { name: "Agent 运行日志" })).toBeVisible();
-  expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
-  await waitFor(() => expect(calls).toContain(base + "/me/session-logs?member_id=m1"));
-  expect(screen.queryByRole("region", { name: "运行详情" })).toBeNull();
-  expect(calls.some(path => path.endsWith("/work"))).toBe(false);
-  expect(calls.some(path => /\/me\/agent-runs\/[^?]+$/.test(path))).toBe(false);
+  openMemberMore("用量分析");
+  expect(await screen.findByText("usage")).toBeVisible();
+  expect(Object.fromEntries(new URLSearchParams(location.hash.slice(4)))).toMatchObject({ page: "usage", rank: "agent", member: author.id });
+  expect(screen.queryByRole("dialog", { name: "工作结果" })).toBeNull();
+  expect(calls).toEqual([]);
 });
 
-it("另一窗口中的运行结束后，已打开的日志更新本轮执行回执", async () => {
-  setup();
+it("另一窗口中工作结束后，已打开的工作结果显示真实回复并撤销取消按钮", async () => {
+  memberWorkFixture();
   const fallback = globalThis.fetch;
-  const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "running", trust: "trusted_local" };
+  const run = { ...scope, ...stamp, id: "chat", member_id: author.id, state: "running", trust: "trusted_local" };
   const states: string[] = [];
   let finished = false;
   vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
-    const detail = finished ? { ...run, state: "succeeded", receipt: { state: "succeeded", finished_at: now, text: "已核对频道记录" } } : run;
-    if (path === base + "/me/session-logs") return Promise.resolve(page([detail]));
-    if (path === base + "/me/agent-runs/execution") {
+    if (path === base + "/me/agent-runs/chat") {
+      const detail = finished ? { ...run, state: "succeeded", reply_message_id: message.id,
+        reply: { ...message, content: "已核对频道记录" }, receipt: { state: "succeeded", finished_at: now, text: "内部回执" } } : run;
       states.push(detail.state);
       return Promise.resolve(Response.json(detail));
     }
@@ -725,20 +803,16 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   });
   render(<App />);
   await openChannel();
-  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  fireEvent.click(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("button", { name: "Agent 运行日志" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^运行中/ }));
-  expect(await screen.findByText("取消运行")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
+  openMemberMore("成员工作记录");
+  fireEvent.click(await screen.findByRole("button", { name: /对照导出结果/ }));
+  const result = within(await screen.findByRole("dialog", { name: "工作结果" }));
+  expect(await result.findByText("取消运行")).toBeVisible();
   expect(states).toEqual(["running"]);
   finished = true;
   act(() => FakeSource.instances.at(-1)!.send("turn", run.id, scope));
-  await waitFor(() => expect(states).toEqual(["running", "succeeded"]));
-  const receipt = await screen.findByRole("button", { name: "执行回执" });
-  expect(receipt).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByText("已核对频道记录")).not.toBeVisible();
-  fireEvent.click(receipt);
-  expect(await screen.findByText("已核对频道记录")).toBeVisible();
-  expect(screen.queryByText("取消运行")).toBeNull();
+  expect(await result.findByText("已核对频道记录")).toBeVisible();
+  expect(result.queryByText(/取消运行|内部回执/)).toBeNull();
   expect(states).toEqual(["running", "succeeded"]);
 });
 
@@ -789,26 +863,39 @@ describe("原生工作台", () => {
     expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("规划频道草稿");
   });
 
-  it("待确认页面重试后移除聊天中的未知结果提示并保留后续草稿", async () => {
+  it("收件箱重试后移除聊天中的未知结果提示并保留后续草稿", async () => {
     const { writes, options } = setup();
+    const fallback = globalThis.fetch;
+    let release!: () => void;
+    const sending = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === c("p1") + "/messages" && init?.method === "POST") await sending;
+      return fallback(url, init);
+    });
     render(<App />);
     const input = await openChannel();
+    const entry = screen.getByRole("button", { name: "收件箱" });
     options.dropNextWrite = true;
     fireEvent.change(input, { target: { value: "重试同一条消息" } });
-    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送" })); });
+    expect(entry).toHaveAccessibleDescription(/待我处理 2 项/);
+    await act(async () => release());
     const warning = "原消息 发送结果未知";
     await screen.findByText(warning);
     expect(screen.getByRole("button", { name: "重试原消息" })).toBeEnabled();
     fireEvent.change(input, { target: { value: "这段暂不发送" } });
-    fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
-    fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
+    expect(entry).toHaveAccessibleDescription(/待我处理 3 项/);
+    fireEvent.click(entry);
+    const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
+    fireEvent.click(await inbox.findByRole("button", { name: "重试原请求" }));
+    await waitFor(() => expect(inbox.queryByRole("button", { name: "重试原请求" })).toBeNull());
+    await closeInbox();
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
     expect(screen.queryByText(warning)).toBeNull();
     expect(screen.queryByRole("region", { name: "待确认的原消息" })).toBeNull();
     expect(input).toHaveValue("这段暂不发送");
+    expect(entry).toHaveAccessibleDescription(/待我处理 2 项/);
     expect(writes).toHaveLength(2);
     expect(writes[0].key).toBeTruthy();
     expect(writes[1]).toEqual(writes[0]);
@@ -1640,8 +1727,8 @@ describe("原生工作台", () => {
     const settings = within(screen.getByRole("region", { name: "工作区设置" }));
     expect(settings.queryByRole("searchbox", { name: "查找设置项" })).toBeNull();
     expect(settings.queryByRole("button", { name: /Bot/ })).toBeNull();
-    fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
-    expect(await settings.findByRole("button", { name: "新建模板" })).toBeVisible();
+    fireEvent.click(settings.getByRole("button", { name: "通用" }));
+    expect(settings.getByRole("group", { name: "界面语言" })).toBeVisible();
     fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
     expect(name).toBeVisible();
     expect(name).toHaveValue("资料校对");
@@ -1670,14 +1757,14 @@ describe("原生工作台", () => {
     const name = screen.getByRole("textbox", { name: "名称" });
     fireEvent.change(name, { target: { value: "暂存" } });
     click("工作区设置");
-    click("Agent 运行日志");
+    click("用量分析");
     click("定位触发消息");
     click("继续编辑");
     expect(name).toBeVisible();
     expect(name).toHaveValue("暂存");
     expect(location.hash).toContain("bot=new");
     click("工作区设置");
-    click("Agent 运行日志");
+    click("用量分析");
     click("定位触发消息");
     click("放弃修改");
     expect(screen.queryByRole("region", { name: "Bot 工作区" })).toBeNull();
@@ -1699,7 +1786,7 @@ describe("原生工作台", () => {
       expect(name).not.toBeVisible();
       if (covered) {
         click("工作区设置");
-        await screen.findByRole("region", { name: "服务商" });
+        await screen.findByRole("region", { name: "模型与账号" });
       }
       await act(async () => {
         const changed = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
@@ -1746,9 +1833,11 @@ describe("原生工作台", () => {
   it("从预设模板添加固定成员，并单独确认其退出", async () => {
     const { writes } = setup([{ id: "pi", display_name: "Pi", install: "installed" }]);
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-    const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-    fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
+    await openChannel();
+    fireEvent.click(openMembers().getByRole("button", { name: "添加 Bot" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+    fireEvent.click(await screen.findByRole("button", { name: "管理模板" }));
+    const dialog = within(screen.getByRole("dialog", { name: "管理模板" }));
     fireEvent.click(await screen.findByRole("button", { name: "新建模板" }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "复核员" } });
     fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "验收复核" } });
@@ -1756,11 +1845,9 @@ describe("原生工作台", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Pi" }));
     fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
     fireEvent.click(screen.getByRole("button", { name: "创建模板" }));
-    expect(await screen.findByText("复核员")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
-    await openChannel();
-    fireEvent.click(openMembers().getByRole("button", { name: "添加 Bot" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+    expect(await dialog.findByText("复核员")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "管理模板" })).toBeNull());
     fireEvent.click(await screen.findByText("复核员"));
     fireEvent.click(screen.getByRole("button", { name: "保存成员" }));
     const person = (await screen.findByText("复核员")).closest("article")!;
@@ -2455,16 +2542,16 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
   expect(row("告警")).toHaveAccessibleDescription("2 项待决");
 });
 
-it("全局待我处理和写入待确认各有一个入口，本频道待决只展示当前范围", async () => {
+it("待答和待确认操作共用收件箱，本频道待决只展示当前范围", async () => {
   setup();
   localStorage.setItem("aw:v1:writes", JSON.stringify([{ method: "POST", path: c("p1") + "/messages", key: "unconfirmed", body: { content: "等待回执" } }]));
   render(<App />);
   await openChannel();
   const notifications = within(screen.getByRole("navigation", { name: "工作区通知" }));
-  for (const name of ["收件箱", "写入待确认"]) {
-    expect(screen.getAllByRole("button", { name })).toHaveLength(1);
-    expect(notifications.getByRole("button", { name })).toBeVisible();
-  }
+  expect(notifications.getAllByRole("button", { name: "收件箱" })).toHaveLength(1);
+  expect(notifications.getByRole("button", { name: "收件箱" })).toHaveAccessibleDescription(/待我处理 3 项/);
+  expect(notifications.getByRole("status", { name: "待我处理：3" })).toHaveTextContent("待办 3");
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^工作区(收件箱)?$/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
   fireEvent.click(screen.getByRole("button", { name: "待答问题" }));
@@ -2472,21 +2559,20 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   expect(await panel.findAllByRole("article")).toHaveLength(1);
   expect(panel.getByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
   fireEvent.click(notifications.getByRole("button", { name: "收件箱" }));
-  expect(await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article")).toHaveLength(2);
+  const box = within(screen.getByRole("dialog", { name: "收件箱" }));
+  expect(await box.findByRole("heading", { name: "等待确认的操作" })).toBeVisible();
+  expect(box.getByRole("button", { name: "查看结果" })).toBeVisible();
+  expect(box.getAllByRole("article")).toHaveLength(3);
+  expect(box.getByRole("tab", { name: "待我处理" })).toHaveAccessibleDescription("3 项");
   await closeInbox();
   expect(panel.getByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
-  fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
-  expect(screen.getByRole("heading", { name: "写入待确认" })).toBeVisible();
-  expect(screen.getByText(/系统回执/)).toBeVisible();
-  fireEvent.keyDown(screen.getByRole("region", { name: "工作区设置" }), { key: "Escape" });
-  expect(screen.getByRole("button", { name: "写入待确认" })).toHaveFocus();
   screen.getByRole("button", { name: "收件箱" }).focus();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   await closeInbox();
   expect(screen.getByRole("button", { name: "收件箱" })).toHaveFocus();
 });
 
-it("重新读取暂存记录时通知与设置计数同步，不影响待答", async () => {
+it("暂存损坏与没有记录分开显示，重读不改变待答", async () => {
   setup();
   const key = "aw:v1:writes";
   const drafts = ["1", "2"].map(id => ({
@@ -2495,32 +2581,35 @@ it("重新读取暂存记录时通知与设置计数同步，不影响待答", a
   localStorage.setItem(key, JSON.stringify(drafts));
   render(<App />);
   await openChannel();
-  const entry = () => screen.getByRole("button", { name: "写入待确认" });
-  const count = () => screen.getByRole("status", { name: "写入待确认：2" });
-  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");
-  const pending = screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description");
-  fireEvent.click(entry());
-  const view = within(screen.getByRole("region", { name: "工作区设置" }));
-  expect(count()).toHaveTextContent("2");
-  localStorage.setItem(key, "?");
-  fireEvent(window, new StorageEvent("storage", { key }));
-  expect(await view.findByText("无法读取本浏览器的暂存记录")).toBeVisible();
-  expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
+  const entry = screen.getByRole("button", { name: "收件箱" });
+  expect(entry).toHaveAccessibleDescription(/待我处理 4 项/);
+  fireEvent.click(entry);
+  const view = within(screen.getByRole("dialog", { name: "收件箱" }));
+  expect(view.getAllByRole("button", { name: "查看结果" })).toHaveLength(2);
+  const pendingTab = view.getByRole("tab", { name: "待我处理" });
+  expect(pendingTab).toHaveAccessibleDescription("4 项");
+  for (const invalid of ["?", JSON.stringify([drafts[0], drafts[0]])]) {
+    localStorage.setItem(key, invalid);
+    fireEvent(window, new StorageEvent("storage", { key }));
+    expect(await view.findByText("无法读取本浏览器的暂存记录")).toBeVisible();
+    expect(view.queryByRole("button", { name: "重试原请求" })).toBeNull();
+    expect(entry).toHaveAccessibleDescription(/待办读取不完整/);
+    expect(entry).toHaveTextContent("待办未知");
+    expect(pendingTab).not.toHaveAttribute("aria-description");
+  }
   localStorage.setItem(key, JSON.stringify(drafts));
   fireEvent.click(view.getByRole("button", { name: "重新读取" }));
-  const journal = within(view.getByRole("region", { name: "写入待确认" }));
-  expect(journal.getByRole("group", { name: "本浏览器的暂存记录" })).toHaveFocus();
-  expect(view.getAllByRole("article")).toHaveLength(2);
-  expect(count()).toHaveTextContent("2");
-  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");
+  const journal = view.getByRole("group", { name: "本浏览器的暂存记录" });
+  expect(journal).toHaveFocus();
+  expect(within(journal).getAllByRole("article")).toHaveLength(2);
+  expect(entry).toHaveAccessibleDescription(/待我处理 4 项/);
+  expect(pendingTab).toHaveAccessibleDescription("4 项");
   localStorage.setItem(key, "[]");
   fireEvent(window, new StorageEvent("storage", { key }));
   expect(view.getByText("本浏览器暂无待确认的写入")).toBeVisible();
-  expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入");
-  expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
-  fireEvent.keyDown(screen.getByRole("region", { name: "工作区设置" }), { key: "Escape" });
+  await closeInbox();
   expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
-  expect(screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description")).toBe(pending);
+  expect(entry).toHaveAccessibleDescription(/待我处理 2 项/);
 });
 
 it("同一待决按 ID 仅主动提醒一次，查看本频道只消除本频道提醒", async () => {
@@ -2818,15 +2907,16 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   expect(screen.queryByText(/目录授权|越级授权预览|工作区访问|只读调查/)).toBeNull();
 });
 
-it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡新的决定", async () => {
+it("同版答复与待决只算一项，旧版写入和新的决定分别计入收件箱", async () => {
   setup();
   localStorage.setItem("aw:v1:writes", JSON.stringify(["d1", "d2"].map((id, i) => ({
     method: "POST", path: base + "/me/decisions/" + id + "/answer", key: id, body: { version: 4 - i, option_index: 0 },
   }))));
   render(<App />);
   await openChannel();
-  expect(await screen.findByRole("status", { name: "待我处理：1" })).toBeVisible();
-  expect(screen.getByRole("status", { name: "写入待确认：2" })).toBeVisible();
+  expect(await screen.findByRole("status", { name: "待我处理：3" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes") ?? "[]")).toHaveLength(2);
   expect(screen.getByRole("button", { name: "频道侧栏" })).not.toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: /查看待决事项/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
@@ -2873,7 +2963,7 @@ it("切换设置页和退出时保留侧栏入口、Bot 选项、任务详情和
   const inbox = shortcuts.getByRole("button", { name: "收件箱" });
   const settings = screen.getByRole("button", { name: "工作区设置" });
   fireEvent.click(settings);
-  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+  fireEvent.click(screen.getByRole("button", { name: "通用" }));
   for (const item of [create, inbox, detail]) {
     expect(item).toBeInTheDocument();
     expect(item).not.toBeVisible();
@@ -2883,7 +2973,7 @@ it("切换设置页和退出时保留侧栏入口、Bot 选项、任务详情和
   expect(bots).toHaveAttribute("aria-pressed", "true");
   expect(input).toHaveValue("核对草稿");
   for (const item of [create, inbox, detail]) expect(item).toBeVisible();
-  expect(writes).toEqual([]);
+  expect(writes).toEqual([expect.objectContaining({ method: "POST", path: base + "/me/browser-device", body: { action: "status" } })]);
 });
 
 it("抽屉打开设置后按返回仍显示原抽屉及详情", async () => {
@@ -2943,9 +3033,9 @@ it("浏览器在设置页间后退再回首页时仍保留 Bot 列表和当前�
   fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 进行中" }));
   const detail = await screen.findByRole("region", { name: "任务详情" });
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+  fireEvent.click(screen.getByRole("button", { name: "通用" }));
   history.back();
-  await screen.findByRole("region", { name: "服务商" });
+  await screen.findByRole("region", { name: "模型与账号" });
   history.back();
   await screen.findByRole("button", { name: "Bot", pressed: true });
   expect(detail).toBeVisible();
@@ -2956,7 +3046,7 @@ it("通过链接直达设置时聚焦正文，可直接按 Escape 返回工作�
   history.replaceState(null, "", "/#aw?page=providers");
   render(<App />);
   const settings = await screen.findByRole("region", { name: "工作区设置" });
-  expect(within(settings).getByRole("region", { name: "服务商" })).toHaveFocus();
+  expect(within(settings).getByRole("region", { name: "模型与账号" })).toHaveFocus();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(settings).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "工作区设置" })).toHaveFocus();
@@ -2976,12 +3066,12 @@ it("窄屏设置导航收起后焦点回到入口，点击返回工作区退出�
     fireEvent.click(entry);
     const region = screen.getByRole("region", { name: "工作区设置" });
     const settings = within(region);
-    const toggle = settings.getByRole("button", { name: "服务商", expanded: false });
+    const toggle = settings.getByRole("button", { name: "模型与账号", expanded: false });
     fireEvent.click(toggle);
     const navigation = settings.getByRole("navigation", { name: "工作区导航" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveAttribute("aria-controls", navigation.id);
-    expect(within(navigation).getByRole("button", { name: "服务商" })).toHaveFocus();
+    expect(within(navigation).getByRole("button", { name: "模型与账号" })).toHaveFocus();
     fireEvent.keyDown(region, { key: "Escape" });
     expect(navigation).not.toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -3014,19 +3104,19 @@ it("无待确认写入时隐藏设置中的写入待确认入口，工作区仅�
   fireEvent.click(skip);
   expect(modal.querySelector("#workspace-page")).toHaveFocus();
   expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
-  expect(screen.getByRole("heading", { name: "服务商" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "模型与账号" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
   expect(within(modal).getByRole("button", { name: "返回工作区" })).toBeVisible();
-  expect(within(modal).getByRole("button", { name: "账号与额度" })).toBeVisible();
+  expect(within(modal).queryByRole("button", { name: "账号与额度" })).toBeNull();
   const navigation = within(within(modal).getByRole("navigation", { name: "工作区导航" }));
   expect(navigation.queryByRole("searchbox")).toBeNull();
   expect(navigation.queryByRole("heading")).toBeNull();
   fireEvent.keyDown(modal, { key: "Escape", isComposing: true });
   fireEvent.keyDown(modal, { key: "Escape", keyCode: 229 });
   expect(modal).toBeInTheDocument();
-  fireEvent.click(navigation.getByRole("button", { name: "技能库" }));
-  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("技能库");
-  expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(navigation.getByRole("button", { name: "技能" }));
+  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("技能");
+  expect(screen.getByRole("button", { name: "技能" })).toHaveAttribute("aria-current", "page");
   fireEvent.keyDown(modal, { key: "Escape" });
   expect(modal).not.toBeInTheDocument();
   expect(settings).toHaveFocus();
@@ -3318,7 +3408,10 @@ describe("运行中消息", () => {
     options.dropNextWrite = true;
     fireEvent.keyDown(input, { key: "Enter" });
     const retry = await screen.findByRole("button", { name: "重试原消息" });
-    expect(screen.getByLabelText("待确认的原消息")).toHaveTextContent("排队轮次 work-a");
+    const original = screen.getByLabelText("待确认的原消息");
+    expect(original).toHaveTextContent("排队发送");
+    expect(original).toHaveTextContent("原收件人 林青 前端");
+    expect(original).not.toHaveTextContent("work-a");
     fireEvent.change(input, { target: { value: "新的说明" } });
     fireEvent.click(retry);
     await waitFor(() => expect(writes).toHaveLength(2));
@@ -3456,17 +3549,75 @@ it("从首页 Bot 选择器管理模板，返回后保留筛选和焦点，不�
   expect(reads.some(url => url.includes("/bots?"))).toBe(false);
 });
 
-it.each(["page=profiles", "page=bots&tab=profiles"])("预设模板链接 %s 打开设置，不读取 Bot", async route => {
+function visitHash(route: string) {
+  act(() => {
+    history.pushState(null, "", "/#aw?" + route);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+}
+
+it("其他订阅先刷新当前页时，外部设备地址仍能切换正文", async () => {
+  setup();
+  history.replaceState(null, "", "/#aw?page=models");
+  const refresh = () => flushSync(() => app.rerender(<App />));
+  window.addEventListener("popstate", refresh, { once: true });
+  const app = render(<App />);
+  try {
+    await screen.findByRole("heading", { name: "模型与账号" });
+    visitHash("page=remote");
+    expect(await screen.findByRole("heading", { name: "设备与访问" })).toBeVisible();
+    expect(location.hash).toBe("#aw?page=devices");
+  } finally {
+    window.removeEventListener("popstate", refresh);
+  }
+});
+
+it("同标签从模板旧地址进入服务商并能按原顺序后退和前进", async () => {
+  setup();
+  history.replaceState(null, "", "/#aw?page=profiles");
+  render(<App />);
+  await screen.findByRole("dialog", { name: "管理模板" });
+  visitHash("page=providers");
+  expect(await screen.findByRole("heading", { name: "模型与账号" })).toBeVisible();
+  expect(location.hash).toBe("#aw?page=models");
+  history.back();
+  expect(await screen.findByRole("dialog", { name: "管理模板" })).toBeVisible();
+  expect(location.hash).toBe("#aw?page=bots&tab=profiles");
+  history.forward();
+  expect(await screen.findByRole("heading", { name: "模型与账号" })).toBeVisible();
+  expect(location.hash).toBe("#aw?page=models");
+});
+
+it("同标签从设置经待确认写入旧地址转到设备，返回时正文跟随地址", async () => {
+  setup();
+  history.replaceState(null, "", "/#aw?page=models");
+  render(<App />);
+  await screen.findByRole("heading", { name: "模型与账号" });
+  visitHash("page=journal");
+  expect(await screen.findByRole("dialog", { name: "收件箱" })).toBeVisible();
+  expect(location.hash).toBe("#aw?inbox=pending");
+  visitHash("page=remote");
+  expect(await screen.findByRole("heading", { name: "设备与访问" })).toBeVisible();
+  expect(location.hash).toBe("#aw?page=devices");
+  history.back();
+  expect(await screen.findByRole("dialog", { name: "收件箱" })).toBeVisible();
+  history.back();
+  expect(await screen.findByRole("heading", { name: "模型与账号" })).toBeVisible();
+  expect(location.hash).toBe("#aw?page=models");
+});
+
+it.each(["page=profiles", "page=bots&tab=profiles"])("预设模板链接 %s 打开模板管理，不读取 Bot", async route => {
   const { reads } = setup();
   history.replaceState(null, "", "/#aw?" + route + "&q=review");
   render(<App />);
-  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-  expect(settings.getByRole("button", { name: "预设模板" })).toHaveAttribute("aria-current", "page");
+  const settings = within(screen.getByRole("dialog", { name: "管理模板" }));
+  expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
   expect(settings.queryByRole("tab", { name: "Bot" })).toBeNull();
   await settings.findByText("暂无预设模板");
   expect(Object.fromEntries(new URLSearchParams(location.hash.slice(4)))).toEqual({ page: "bots", tab: "profiles", q: "review" });
   expect(reads.some(url => url.includes("/bots?"))).toBe(false);
-  fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
+  fireEvent.click(settings.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "管理模板" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Bot" }));
   expect(screen.getByRole("button", { name: "新建 Bot" })).toBeVisible();
 });
@@ -3495,7 +3646,7 @@ it("通用设置切换后导航同步翻译，切换界面语言时保留聊天�
     expect(document.title).toBe("ct0x / Workspace");
     expect(localStorage.getItem("aw:v1:locale")).toBe('"en-US"');
     expect(screen.getByRole("heading", { name: "General" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Models and accounts" })).toBeVisible();
     expect(toggle).toHaveAccessibleName("Messaging between Bots");
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");

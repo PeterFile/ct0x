@@ -219,7 +219,7 @@ it("serializes nonpersistent keyboard input, sends fitted dimensions and waits f
     source.frame(unknown, 86, "", { input_sequence: 9, control: control(3, true) });
     source.close();
   });
-  expect(await screen.findByText("待对账", { selector: "[role=status]" })).toBeVisible();
+  expect(await screen.findByText("结果待确认", { selector: "[role=status]" })).toBeVisible();
   expect(await screen.findByText("终端连接中断，正在重连…")).toBeVisible();
   expect(screen.queryByText(/已退出/)).toBeNull();
   expect(screen.queryByRole("button", { name: "核对退出状态" })).toBeNull();

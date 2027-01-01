@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { validId } from "../../api/directChats";
 import { useCatalog } from "../../api/queries";
@@ -49,7 +49,12 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
   const [selected, select] = useState<string>();
   const [edit, setEdit] = useState<Edit>();
   const selectedButton = useRef<HTMLButtonElement>(null);
-  const focusSaved = useRef(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"saved" | "summary" | "edit">(undefined);
+  const summaryRef = useCallback((node: HTMLButtonElement | null) => {
+    if (!node && selectedButton.current === document.activeElement) pendingFocus.current ??= "summary";
+    selectedButton.current = node;
+  }, []);
   const plans = useCatalog<Schedule>(botSchedulesPath(bot.id), revision);
   const loading = plans.revision !== revision;
   const wrong = plans.data?.some(item => !validId(item?.id) || !item.target ||
@@ -64,10 +69,13 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
   useScheduleRefresh(!!items?.some(plan => plan.active_run_id), loading, refresh);
 
   useLayoutEffect(() => {
-    if (!focusSaved.current || edit || loading) return;
-    focusSaved.current = false;
-    selectedButton.current?.focus();
-  }, [edit, loading]);
+    const focus = pendingFocus.current;
+    if (!focus || edit || loading || !items && !error) return;
+    pendingFocus.current = undefined;
+    if (focus !== "saved" && document.activeElement !== document.body) return;
+    const trigger = focus === "edit" ? editButton.current : null;
+    (trigger && !trigger.disabled ? trigger : selectedButton.current)?.focus();
+  }, [edit, loading, items, error, selected]);
 
   return <section className="direct-plans" aria-label={t("定时工作")}>
     <div className="direct-plans-title">
@@ -86,8 +94,8 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
           <ScheduleDetails plan={plan} bot={bot} choices={choices} targetRevision={revision} revision={revision} disabled={locked}
             refresh={refresh} refreshTarget={() => { refresh(); choices.refresh(); }} openSource={onMessageJump}
             openMemory={onMemory} onOpenReport={() => onPlan(plan.id)}
-            edit={trigger => setEdit({ trigger, plan })} compact={{ expanded, summary: control => <div className="direct-plan">
-              <button type="button" aria-label={plan.title} aria-expanded={expanded} ref={expanded ? selectedButton : undefined}
+            edit={trigger => setEdit({ trigger, plan })} compact={{ expanded, editRef: editButton, summary: control => <div className="direct-plan">
+              <button type="button" aria-label={plan.title} aria-expanded={expanded} ref={expanded ? summaryRef : undefined}
                 aria-description={[status, rule, ...target].filter(Boolean).join(t("，"))}
                 onClick={() => select(expanded ? undefined : plan.id)}>
                 <strong>{plan.title}</strong>
@@ -102,7 +110,11 @@ export function BotSchedules({ chat, bot, choices, problem, blocked, revision: e
     </Data>
     {edit && <Editor edit={edit} choices={choices} chat={chat} blocked={locked || !!outdated}
       retry={error ? () => { refresh(); choices.refresh(); } : undefined}
-      issue={error || (outdated ? t("计划已变化，请保留草稿内容并重新打开计划。") : undefined)} close={() => setEdit(undefined)}
-      saved={plan => { focusSaved.current = true; select(plan.id); refresh(); }} />}
+      issue={error || (outdated ? t("计划已变化，请保留草稿内容并重新打开计划。") : undefined)}
+      close={() => {
+        if (edit.plan) pendingFocus.current ??= "edit";
+        setEdit(undefined);
+      }}
+      saved={plan => { pendingFocus.current = "saved"; select(plan.id); refresh(); }} />}
   </section>;
 }

@@ -1165,9 +1165,9 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 	var fallback string
 	switch turn.State {
 	case domain.RunUnknown:
-		const review = "请核对原运行。在确认前，执行锁会保留。"
+		const review = "暂时无法确认是否完成，不会自动重做。请先核对原消息或任务中的结果。"
 		if turn.CancelRequestedAt != nil {
-			return "已请求停止，执行结果未确认。" + review
+			return "已请求停止。" + review
 		}
 		if turn.Receipt != nil {
 			if reason := turn.Receipt.Interruption.Message(); reason != "" {
@@ -1175,12 +1175,8 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 			}
 		}
 		return review
-	case domain.RunNotStarted:
-		fallback = "提供方未能启动，请查看运行日志。"
-	case domain.RunFailed:
-		fallback = "提供方报告执行失败，请查看运行日志。"
-	case domain.RunTruncated:
-		fallback = "提供方未完成本轮回复，请查看运行日志。"
+	case domain.RunNotStarted, domain.RunFailed, domain.RunTruncated:
+		fallback = "请先检查已有结果和文件，再决定是否重试。"
 	default:
 		return ""
 	}

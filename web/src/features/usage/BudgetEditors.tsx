@@ -1,6 +1,7 @@
 import { t } from "../../i18n/accounts";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
+import type { BoundBudget } from "./BudgetAction";
 import type { ProviderStatus } from "../../api/types";
 import { Input } from "../../ui/Input";
 import { NumberInput } from "../../ui/NumberInput";
@@ -26,23 +27,14 @@ export function targetLabels(items: readonly { id: string; label: string }[]) {
   const result = new Map<string, string>();
   for (const ids of groups.values()) {
     if (ids.length < 2) continue;
-    const sorted = [...ids].sort();
-    sorted.forEach((id, index) => {
-      let length = 8;
-      while (length < id.length) {
-        const prefix = id.slice(0, length);
-        if (!sorted[index - 1]?.startsWith(prefix) && !sorted[index + 1]?.startsWith(prefix)) break;
-        length++;
-      }
-      result.set(id, id.slice(0, length));
-    });
+    ids.sort().forEach((id, index) => result.set(id, t("第 {0} 项", index + 1)));
   }
   return result;
 }
 
-export function limitName(limit: BudgetUsage, labels?: ReadonlyMap<string, string>) {
+export function limitName(limit: Pick<BudgetUsage, "scope" | "target_id" | "target_name">, labels?: ReadonlyMap<string, string>) {
   if (limit.scope === "workspace") return scopes.workspace;
-  const name = limit.target_name || limit.target_id;
+  const name = limit.target_name || t("原对象不可用");
   const suffix = limit.target_name ? labels?.get(limit.target_id) : undefined;
   return [scopes[limit.scope], name, suffix].filter(Boolean).join(" ");
 }
@@ -117,7 +109,7 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
         <div role="listbox" id={list} aria-label={t("{0}候选", label)} aria-busy={targets.loading}>
           {items.map((item, i) => <div role="option" key={item.id} id={list + "-" + i} aria-selected={item.id === selected?.id}
             ref={index === i ? active : undefined} data-highlight={index === i} onClick={() => choose(item.id)}>
-            {item.label}{suffixes.has(item.id) && <> <code>{suffixes.get(item.id)}</code></>}
+            {item.label}{suffixes.has(item.id) && <> <span>{suffixes.get(item.id)}</span></>}
           </div>)}
         </div>
         <Data {...targets} label={label}>
@@ -125,14 +117,14 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
         </Data>
       </div>}
     </div>
-    {suffix && <code className="budget-wide budget-identity" id={list + "-suffix"}>{suffix}</code>}
+    {suffix && <span className="budget-wide budget-identity" id={list + "-suffix"}>{suffix}</span>}
   </>;
 }
 
-export function LimitFields({ context, initial }: { context: PanelContext; initial?: BudgetUsage }) {
+export function LimitFields({ context, initial, target }: { context: PanelContext; initial?: BudgetUsage; target?: BoundBudget }) {
   const [scope, setScope] = useState<BudgetScope>("workspace");
   return <>
-    {initial ? <strong>{limitName(initial)}</strong> : <>
+    {target ? <strong>{limitName(target)}</strong> : initial ? <strong>{limitName(initial)}</strong> : <>
       <label>{t("预算范围")}<Select name="scope" value={scope} onChange={e => setScope(e.target.value as BudgetScope)}>
         {Object.entries(scopes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
       </Select></label>

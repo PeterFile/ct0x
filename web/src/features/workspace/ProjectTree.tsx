@@ -3,9 +3,9 @@ import { byLocale } from "../../i18n";
 import { useOpenArtifacts } from "../artifacts/ArtifactNavigation";
 import "./project-tree.css";
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { useLayoutEffect, useSyncExternalStore, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
+import { api, channelPath, checkRemoteWrite, errorText, pendingWrites, projectPath, readLocal, request, subscribeJournal, unconfirmedWrites } from "../../api/client";
 import type { Channel, ChannelInput, BotConversation, ConversationIndex, Decision, DirectChat, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
 import { Disclosure } from "../../ui/Accordion";
@@ -158,6 +158,33 @@ function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget, onP
   </div>;
 }
 
+const projectsPath = api + "/projects";
+
+function PendingProject({ onCreated }: { onCreated: () => void }) {
+  const key = useSyncExternalStore(subscribeJournal, () => unconfirmedWrites().find(write => write.method === "POST" && write.path === projectsPath)?.key);
+  const [checking, setChecking] = useState(false);
+  const [failure, setFailure] = useState("");
+  if (!key) return null;
+
+  async function check() {
+    const original = unconfirmedWrites().find(write => write.key === key && write.method === "POST" && write.path === projectsPath);
+    if (checking || !original) return;
+    setChecking(true);
+    setFailure("");
+    try {
+      if (await checkRemoteWrite(original, new AbortController().signal)) onCreated();
+      else setFailure(t("原请求已变化，请重新核对本浏览器的暂存记录。"));
+    } catch {
+      setFailure(t("无法确认原操作，请检查连接和访问权限。"));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return <AlertBanner className="tree-notice" size="sm" variant="warning" title={t("正在确认创建结果。可在收件箱查看原操作。")}
+    action={{ label: t("查看结果"), disabled: checking, onClick: () => void check() }}>{failure}</AlertBanner>;
+}
+
 export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, quickCreate, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
   botVisit, onBotTarget, leaveBot = action => action(),
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
@@ -303,7 +330,10 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
         const root_path = form === "folder" ? rootPath : undefined;
         if (form === "folder" && !root_path) return setFailure(t("请选择本机目录。"));
         const body: ProjectInput = { name, description, root_path, create_default_channel: true };
-        const project = await request<Project>(`${api}/projects`, { method: "POST", body });
+        if (pendingWrites().some(write => write.method === "POST" && write.path === projectsPath && (write.body as ProjectInput)?.name === name)) {
+          return setFailure(t("存在同名项目的待确认请求。请先在收件箱查看结果。"));
+        }
+        const project = await request<Project>(projectsPath, { method: "POST", body });
         onMutation("project");
         if (project.default_channel_id) onChannel(project.id, project.default_channel_id);
         else onProject(project.id);
@@ -560,6 +590,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
       </nav>
       <nav ref={nav} tabIndex={-1} aria-label={t("项目与频道")} className="project-tree channel-list">
         {alerts}
+        <PendingProject onCreated={() => onMutation("project")} />
         {notice && <AlertBanner className="tree-notice" size="sm" title={notice} icon={false}
           dismissible dismissLabel={t("关闭删除结果")} onOpenChange={() => setNotice("")} />}
         {menuError && <AlertBanner className="tree-notice" size="sm" variant="danger" title={menuError} icon={false}

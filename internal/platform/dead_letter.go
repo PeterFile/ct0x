@@ -58,10 +58,10 @@ func deadLetterOptions(r domain.Reader, row *domain.DeadLetterRecord) error {
 	case row.State != domain.DeadLetterOpen:
 		return nil
 	case row.Stage == domain.DeadLetterRecovery:
-		row.Advice = "请在原运行核对结果，确认前不能重放。"
+		row.Advice = "请核对原消息的工作结果。结果未确认前不能重放。"
 		return nil
 	case m.SourceKind == domain.SourcePlatform:
-		row.Advice = "请在定时工作中核对执行记录。此处不能重放或改派定时消息。"
+		row.Advice = "请在「自动化」中核对执行历史。此处不能重放或改派定时消息。"
 		return nil
 	case m.SourceKind != domain.SourceUser || m.SenderID != domain.LocalUser:
 		row.Advice = "这是成员发出的消息，请回到原讨论查看权限和协作额度。"
@@ -77,7 +77,7 @@ func deadLetterOptions(r domain.Reader, row *domain.DeadLetterRecord) error {
 		row.CanReplay, row.CanReassign = true, true
 		return nil
 	case m.Route == nil || len(row.RecipientMemberIDs) != 1:
-		row.Advice = "原消息缺少可核对的投递记录，请查看运行日志。"
+		row.Advice = "原消息缺少可核对的投递记录，请定位原消息查看回复。"
 		return nil
 	case m.TaskID != "" || m.SubareaID != "":
 		row.Advice = "请前往原任务检查当前负责人和任务状态，再继续处理。"
@@ -100,7 +100,7 @@ func deadLetterOptions(r domain.Reader, row *domain.DeadLetterRecord) error {
 			return err
 		}
 		if !safe {
-			row.Advice = "无法确认原执行没有产生写入，请先核对运行记录。"
+			row.Advice = "暂时无法确认是否已写入，请先核对原消息和文件变更。"
 			return nil
 		}
 	} else if m.Route.SteerState != domain.SteerStateRejected && !slices.ContainsFunc(m.Route.DeliveryOutcomes, func(o domain.RecipientDeliveryOutcome) bool {

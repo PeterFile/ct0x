@@ -74,9 +74,9 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
         <span className="live-tool-status">{tool.uncertain ? t("结果待核对") : t(toolStatus[tool.state])}</span>
         <Icon name="down" size={14} />
       </>}>
-      <p>{t("第 {0} 项", tool.index)}{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
-        {tool.state === "failed" && <>{t("。请先在运行日志中核对影响，再重试。")}
-          {onLog && <Button type="button" variant="link" onClick={onLog}>{t("查看本轮日志")}</Button>}
+      <p>{t("第 {0} 项", tool.index)}
+        {tool.state === "failed" && <>{t("。请先检查已有结果和文件，再决定是否重试。")}
+          {onLog && <Button type="button" variant="link" onClick={onLog}>{t("查看工作结果")}</Button>}
         </>}
       </p>
     </Disclosure>;
@@ -334,10 +334,11 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
   </section>;
 }
 
-export function LiveActivity<T extends HistoryRow>({ activity, path, names, fresh = true, administratorId, onPreview, history = [], children, stops }: RunProps & {
+export function LiveActivity<T extends HistoryRow>({ activity, path, names, fresh = true, administratorId, onPreview, history = [], reviewing, children, stops }: RunProps & {
   stops: ReadonlyMap<string, Stop>;
   fresh?: boolean;
   history?: readonly T[];
+  reviewing?: ReadonlySet<string>;
   children?: (row: T, interrupted: boolean) => ReactNode;
   administratorId?: string;
   onPreview: (reference: PreviewReference) => void;
@@ -379,7 +380,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
         {result && <div className="live-progress live-receipt">
           <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : result.label}</span>
           {result.reason && <span className="live-reason">{result.reason}</span>}
-          {run.state === "unknown" && record && work && !work.readOnly &&
+          {run.state === "unknown" && fresh && record && work && !work.readOnly &&
             <Button type="button" variant="link" className="live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
               {t("核对原运行")}
             </Button>}
@@ -388,7 +389,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     </article>;
   }
 
-  const runs = activity ? segments(activity, history) : [];
+  const runs = activity ? segments(activity, history).filter(({ run }) => run.state !== "unknown" || !reviewing?.has(run.turn_id)) : [];
   const timeline: ReactNode[] = [];
   let next = 0;
   for (let slot = 0; slot <= history.length; slot++) {

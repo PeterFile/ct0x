@@ -1,11 +1,13 @@
-.write-journal.workspace-page {
-  max-width: var(--settings-width);
-  margin-inline: auto;
+.write-journal {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  min-width: 0;
   font-size: var(--text-small);
   container-type: inline-size;
 }
-.write-empty { margin: 56px auto; }
-.write-empty small { text-wrap: balance; font-size: var(--text-meta); }
+.write-journal > h2 { font-size: var(--text-small); }
+.write-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .write-list { border-top: var(--border-rule); }
 .write-row {
   display: grid;
@@ -23,18 +25,15 @@
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
-.write-body h2 { font-size: var(--text-small); font-weight: var(--weight-semibold); }
+.write-body h3 { font-size: var(--text-small); font-weight: var(--weight-semibold); }
 .write-body p { color: var(--color-secondary); white-space: pre-wrap; }
 .write-body .write-warning { color: var(--color-warning); }
-.write-body .write-action, .write-body details { color: var(--color-muted); font-size: var(--text-meta); }
-.write-body summary { cursor: pointer; width: fit-content; }
-.write-body summary:hover { color: var(--color-heading); }
+.write-body .write-action { color: var(--color-muted); font-size: var(--text-meta); }
 .write-body code { display: block; margin-top: 4px; white-space: pre-wrap; }
 @container (max-width: 28rem) {
   .write-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .write-row > button { justify-self: start; }
+  .write-actions { justify-self: start; }
 }
 @media (pointer: coarse) {
-  .write-journal :is(button, summary) { min-height: 44px; }
-  .write-body summary { align-content: center; }
+  .write-journal button { min-height: 44px; }
 }

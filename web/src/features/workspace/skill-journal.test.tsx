@@ -44,10 +44,10 @@ it("批量导入须逐项核对来源、归属和摘要，重试沿用原提交�
     expect(pendingWrites()).toHaveLength(1);
   }
   render(<Journal onRetry={vi.fn()} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(/项目名未知（p）.*导入技能/);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/原项目.*导入技能/);
   expect(screen.getByText("audit、check")).toBeVisible();
-  fireEvent.click(screen.getByText("请求详情"));
-  expect(screen.getByText(/快照 ID.*another/)).toBeVisible();
+  expect(screen.queryByText("请求详情")).toBeNull();
+  expect(screen.queryByText(/快照 ID|another|commit2/)).toBeNull();
   expect(screen.queryByText(/private/)).toBeNull();
   fireEvent.click(screen.getByText("重试原请求"));
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
@@ -75,7 +75,7 @@ it("历史导入请求可沿用原标识重试，界面不展示旧目录", asyn
   const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ items: [{ ...local, local_watch: undefined }] }));
   vi.stubGlobal("fetch", send);
   render(<Journal onRetry={vi.fn()} />);
-  fireEvent.click(screen.getByText("请求详情"));
+  expect(screen.queryByText("请求详情")).toBeNull();
   expect(screen.queryByText(/private/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
@@ -123,7 +123,7 @@ it("重新授权只在原页保留目录标识和路径，重试沿用原始选�
   expect(summary).not.toContain(directory_revision);
   render(<Journal onRetry={vi.fn()} />);
   expect(screen.getByText(/授权使用新目录/)).toBeVisible();
-  fireEvent.click(screen.getByText("请求详情"));
+  expect(screen.queryByText("请求详情")).toBeNull();
   expect(screen.queryByText(directory_revision, { exact: false })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
@@ -146,8 +146,8 @@ it("监听操作核对本地来源、项目、当前快照和开关，原标识�
     expect(pendingWrites()).toHaveLength(1);
   }
   render(<Journal onRetry={vi.fn()} />);
-  expect(screen.getByRole("article")).toHaveAccessibleName(/项目名未知（p）.*开启本地更新监听/);
-  expect(screen.getByText(/目标快照 ID.*new/)).toBeVisible();
+  expect(screen.getByRole("article")).toHaveAccessibleName(/原项目.*开启本地更新监听/);
+  expect(screen.queryByText(/目标快照 ID|new/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
   expect(new Set(send.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).size).toBe(1);
@@ -175,7 +175,7 @@ it("Git 恢复旧内容时只接受本次预览的提交，快照 ID 不变也�
   }
 });
 
-it("回滚仅接受目标历史快照和原有范围，待确认显示两个版本", async () => {
+it("回滚仅接受目标历史快照和原有范围，不将两个版本标识展示在收件箱", async () => {
   const path = "/api/v1/skills/previous%2Fone/rollback";
   const body = { current_id: "current", current_commit: "commit3" };
   const target = { ...skill, id: "previous/one", project_id: undefined, source: "user" };
@@ -186,8 +186,9 @@ it("回滚仅接受目标历史快照和原有范围，待确认显示两个版�
   }
   render(<Journal onRetry={vi.fn()} />);
   expect(screen.getByRole("article")).toHaveAccessibleName(/工作区.*回滚技能/);
-  expect(screen.getByText(/previous\/one/)).toBeVisible();
-  expect(screen.getByText(/current/)).toBeVisible();
+  expect(screen.queryByText(/previous\/one|current|commit2|commit3/)).toBeNull();
+  expect(screen.getByText(/正文和资源一起恢复到目标版本/)).toBeVisible();
+  expect(pendingWrites()[0]).toMatchObject({ path, body, skillCommit: "commit2" });
   fireEvent.click(screen.getByText("重试原请求"));
   expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
   expect(pendingWrites()).toEqual([]);
@@ -206,11 +207,11 @@ it.each([
     unmatched: { id: "list", access: { version: 2, bot_ids: ["other"] } },
     receipt: { id: "list", access: { version: 2, bot_ids: ["writer"] } },
   },
-])("$action 的错误回执指向待确认页，用户核对后按原内容和标识重试", async ({ method, path, action, body, unmatched, receipt }) => {
+])("$action 的错误回执指向收件箱，用户核对后按原内容和标识重试", async ({ method, path, action, body, unmatched, receipt }) => {
   const replies = [unmatched, receipt];
   const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
   vi.stubGlobal("fetch", send);
-  await expect(request(path, { method, body })).rejects.toThrow("请在「写入待确认」核对");
+  await expect(request(path, { method, body })).rejects.toThrow("请在收件箱核对");
   const [saved] = pendingWrites();
   const onRetry = vi.fn();
   render(<Journal onRetry={onRetry} />);

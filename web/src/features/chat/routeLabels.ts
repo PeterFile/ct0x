@@ -114,7 +114,7 @@ export function routeText(route: MessageRoute, names: Label | undefined, hasDeci
   if (queue === "suppressed") return { text: t("有投递已停止") };
   const queued = queue === "queued";
   const review = queue === "awaiting_reconciliation" && !recovery;
-  const label = primary || (queued ? join(names, t("排队中")) : review ? t("等待对账") : undefined);
+  const label = primary || (queued ? join(names, t("排队中")) : review ? t("等待确认结果") : undefined);
   if (route.status === "resolved") {
     if (detail === inputRecorded || detail === inputRecorded + "，" + missingSome) {
       return { text: join(input || t("任务已收到补充"), input ? undefined : label, detail === inputRecorded ? undefined : t("部分指定成员不可用")) };

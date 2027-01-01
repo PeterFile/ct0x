@@ -1,5 +1,9 @@
 import { t } from "../../i18n/accounts";
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { ApiRequest } from "../../api/client";
+import { Dialog } from "../../ui/Dialog";
+import type { BoundBudget } from "./BudgetAction";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
@@ -19,7 +23,7 @@ import "./budgets.css";
 
 type Edit =
   | { kind: "models"; initial?: never }
-  | { kind: "limit"; initial?: BudgetUsage }
+  | { kind: "limit"; initial?: BudgetUsage; target?: BoundBudget }
   | { kind: "rate"; initial?: BudgetRate }
   | { kind: "removeLimit"; initial: BudgetUsage }
   | { kind: "removeRate"; initial: BudgetRate }
@@ -33,7 +37,8 @@ function actionKey(edit: Edit) {
   return JSON.stringify([edit.kind, item.provider_id, item.model]);
 }
 
-function Editor({ edit, report, context, onClose, onSave }: {
+function Editor({ edit, report, context, onClose, onSave, onRemove }: {
+  onRemove?: () => void;
   edit: Edit; report: BudgetReport; context: PanelContext; onClose: () => void; onSave: (message: string) => void;
 }) {
   const [validation, setValidation] = useState("");
@@ -56,8 +61,8 @@ function Editor({ edit, report, context, onClose, onSave }: {
       .map(({ scope, target_id, limit_usd }) => ({ scope, target_id, limit_usd }));
     const rates = report.rates.filter(row => row !== edit.initial);
     if (edit.kind === "limit") {
-      const scope = edit.initial?.scope ?? (value(data, "scope") as BudgetScope);
-      const target_id = edit.initial?.target_id ?? value(data, "target_id");
+      const scope = edit.initial?.scope ?? edit.target?.scope ?? (value(data, "scope") as BudgetScope);
+      const target_id = edit.initial?.target_id ?? edit.target?.target_id ?? value(data, "target_id");
       if (scope !== "workspace" && !target_id) return setValidation(t("请先选择要限制的对象。"));
       if (limits.some(row => row.scope === scope && row.target_id === target_id)) return setValidation(t("已有这项预算，请直接编辑。"));
       limits.push({ scope, target_id, limit_usd: Number(value(data, "limit_usd")) });
@@ -78,26 +83,47 @@ function Editor({ edit, report, context, onClose, onSave }: {
   const submitLabel = removing ? t("确认移除") : edit.kind === "settle" ? t("确认结算") : edit.kind === "limit" ? t("保存预算") : t("保存价格");
   return <Form onSubmit={save}>
     <fieldset className="budget-editor" disabled={write.busy}>
-      {edit.kind === "limit" && <LimitFields context={context} initial={edit.initial} />}
+      {edit.kind === "limit" && <LimitFields context={context} initial={edit.initial} target={edit.target} />}
       {edit.kind === "rate" && <RateFields context={context} initial={edit.initial} />}
       {edit.kind === "removeLimit" && <p className="budget-wide">{t("移除「{0}」后，新一轮执行不再受此预算限制。", limitName(edit.initial, limitLabels))}</p>}
       {edit.kind === "removeRate" && <p className="budget-wide">{t("移除「{0}」的价格后，受预算限制的成员将无法使用该模型。", rateName(edit.initial))}</p>}
       {edit.kind === "settle" && <>
         <div className="budget-wide budget-identity">
           <strong>{t("{0} 预留 {1}", rateName(edit.initial), money(edit.initial.reserved_usd))}</strong>
-          <p>{formatDateTime(edit.initial.created_at)}{t(" 执行 ")}<code>{edit.initial.turn_id}</code></p>
+          <p>{formatDateTime(edit.initial.created_at)} · {t("第 {0} 项", report.pending.indexOf(edit.initial) + 1)}</p>
         </div>
         <p className="budget-wide">{t("请按账单填写实际费用。确认后将结算本轮预留，无法撤销。")}</p>
         <NumberInput label={t("实际费用（美元）")} {...amount} name="actual_usd" autoFocus />
       </>}
       <div className="budget-wide button-row">
         <Button type="button" variant="secondary" onClick={onClose} autoFocus={removing}>{t("取消")}</Button>
+        {onRemove && <Button variant="link" onClick={onRemove}>{t("移除消费上限")}</Button>}
         <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing} label={submitLabel} />
       </div>
     </fieldset>
     {validation && <p role="alert">{validation}</p>}
     {write.feedback}
   </Form>;
+}
+
+export function BoundBudgetDialog({ target, trigger, request, onClose }: {
+  target: BoundBudget; trigger: HTMLElement | null; request: ApiRequest; onClose: () => void;
+}) {
+  const context = { members: [], request, revision: 0 };
+  const report = useRead<BudgetReport>(context, budgetsPath);
+  const existing = report.data?.limits.find(row => row.scope === target.scope && row.target_id === target.target_id);
+  const [removing, setRemoving] = useState(false);
+  return createPortal(<Dialog open title={t("设置消费上限")} trigger={trigger} onDismiss={onClose}
+    onSubmit={event => event.stopPropagation()} onChange={event => event.stopPropagation()}>
+    <Data {...report} label={t("预算")}>
+      {report.data && <>
+        <Editor key={String(removing)} edit={removing && existing ? { kind: "removeLimit", initial: existing }
+          : { kind: "limit", initial: existing, target }} report={report.data} context={context}
+          onRemove={existing && !removing ? () => setRemoving(true) : undefined}
+          onClose={removing ? () => setRemoving(false) : onClose} onSave={onClose} />
+      </>}
+    </Data>
+  </Dialog>, document.body);
 }
 
 function BudgetList({ report, onEdit, readOnly }: {
@@ -117,12 +143,12 @@ function BudgetList({ report, onEdit, readOnly }: {
   return <>
     {!!report.pending.length && <section aria-label={t("待核对费用")}>
       <h3>{t("待核对费用")}</h3>
-      {report.pending.map(row => <div className="budget-row" key={row.turn_id}>
+      {report.pending.map((row, index) => <div className="budget-row" key={row.turn_id}>
         <div>
           <strong>{t("{0} 预留 {1}", rateName(row), money(row.reserved_usd))}</strong>
-          <p><TimeHint at={row.created_at} className="budget-time" />{t(" 执行 ")}{row.turn_id}</p>
+          <p><TimeHint at={row.created_at} className="budget-time" /> · {t("第 {0} 项", index + 1)}</p>
         </div>
-        {!readOnly && <Button type="button" variant="secondary" size="xs" aria-description={t("执行 ") + row.turn_id} {...action({ kind: "settle", initial: row })}>{t("核对费用")}</Button>}
+        {!readOnly && <Button type="button" variant="secondary" size="xs" aria-description={t("第 {0} 项", index + 1)} {...action({ kind: "settle", initial: row })}>{t("核对费用")}</Button>}
       </div>)}
     </section>}
     <section data-budget-section="limit" aria-label={t("当前预算")}>

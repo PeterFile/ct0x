@@ -10,7 +10,7 @@ export const terminalStates = {
   get cancelled() { return t("已取消"); },
   get exited() { return t("已退出"); },
   get failed() { return t("启动或运行失败"); },
-  get unknown() { return t("待对账"); },
+  get unknown() { return t("结果待确认"); },
 } as const;
 
 export function terminalFinished({ state }: TerminalRun) {

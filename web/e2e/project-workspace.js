@@ -1,4 +1,4 @@
-async page => {
+async (page, openMemberWork) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
   const folder = await page.evaluate(async () => (await fetch("/__fixture/project")).text());
@@ -81,19 +81,22 @@ async page => {
   const preview = page.getByRole("region", { name: "checked.txt 最近变更片段", exact: true });
   await preview.getByText("核对通过", { exact: true }).waitFor();
   await page.screenshot({ path: "direct-change.png" });
-  await button("工作区设置").click();
-  await button("Agent 运行日志").click();
-  const runs = page.getByRole("region", { name: "运行列表" });
-  await runs.getByRole("button", { name: /^已完成.*请只读调查项目中的样本.*2 轮/ }).click();
-  const detail = page.getByRole("region", { name: "运行详情" });
-  await detail.getByText("切换轮次", { exact: true }).click();
-  await detail.getByRole("list", { name: "会话轮次" }).getByRole("button", { name: /请修改项目样本并测试/ }).click();
-  await detail.getByRole("list", { name: "运行时间线" }).getByText("请修改项目样本并测试", { exact: true }).waitFor();
-  await detail.getByText("工作位置", { exact: true }).waitFor();
-  await detail.getByText("项目原目录", { exact: true }).waitFor();
+  const { panel, records, result: detail } = await openMemberWork(page, "频道管理员");
+  const turns = records.filter(row => row.kind === "turn" && row.section === "history");
+  if (turns.length !== 2 || new Set(turns.map(row => row.id)).size !== 2 ||
+      !turns.some(item => item.title === "请只读调查项目中的样本")) throw Error("两次工作没有分别保留");
+  const selected = turns.find(item => item.title === "请修改项目样本并测试");
+  if (!selected) throw Error("未找到修改文件的工作");
+  const loaded = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + selected.id) && r.ok());
+  await panel.getByRole("button", { name: /请修改项目样本并测试/ }).click();
+  const run = await (await loaded).json();
+  if (run.trigger?.content !== selected.title || !run.has_changes) throw Error("变更未定位原请求");
+  await detail.getByText("已写入验证文件", { exact: true }).waitFor();
   await detail.getByRole("button", { name: "1 个文件有变更 +1 −0 原目录 运行期间观察到，归属不确定", exact: true }).waitFor();
   await page.screenshot({ path: "write-run.png" });
-  await button("返回工作区").click();
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  await panel.getByRole("button", { name: "关闭详情" }).click();
   await button("子区").click();
   const areas = page.getByRole("dialog", { name: "子区", exact: true });
   await areas.getByRole("button", { name: "创建", exact: true }).waitFor();

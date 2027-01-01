@@ -1,0 +1,20 @@
+.execution-inbox, .execution-inbox article, .execution-recovery section, .execution-recovery form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.execution-inbox article {
+  border-bottom: var(--border-rule);
+  padding-block: var(--space-3);
+}
+.execution-inbox h3, .execution-recovery h4 { margin: 0; font-size: var(--text-body); }
+.execution-inbox small { color: var(--color-secondary); font-size: var(--text-meta); }
+.execution-recovery > summary { min-height: 32px; }
+.execution-recovery section { padding-block: var(--space-2); }
+.execution-recovery section > button { justify-self: start; }
+.execution-recovery ul { margin: 0; padding-inline-start: var(--space-4); }
+.execution-recovery .button-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+@media (pointer: coarse) {
+  .execution-recovery :is(summary, button) { min-height: 44px; }
+}

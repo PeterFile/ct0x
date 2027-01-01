@@ -327,7 +327,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
             <MemoryInfo item={draft.original} scopes={scopes} />
           </div>}
           {draft.candidate && <div className="memory-item">
-            <h4>{t("建议原文 ")}{pending ? t("写入待确认") : t("未生效")}</h4>
+            <h4>{t("建议原文 ")}{pending ? t("正在确认是否保存") : t("未生效")}</h4>
             <bdi className="memory-text">{draft.candidate.content}</bdi>
             <SourceDetails source={draft.candidate} scopes={scopes} />
             <CandidateStatus candidates={candidates} />

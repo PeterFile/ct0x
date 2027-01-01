@@ -64,7 +64,7 @@ it.each([
   expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
   fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["任务变更", "工作树", "停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["任务变更", "工作树", "设置消费上限", "停止任务"]);
 });
 
 it("从任务更多按需查看本任务的变更，过滤其他任务和频道，返回保留当前任务", async () => {
@@ -264,7 +264,7 @@ it("任务详情直接展示目标，更多菜单提供工作树，任务完成�
 
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "任务变更", "工作树", "停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "任务变更", "工作树", "设置消费上限", "停止任务"]);
   expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
   expect(discuss).toHaveBeenCalledExactlyOnceWith({ id: "t1", title: "修复导出排序" });
@@ -503,7 +503,7 @@ it("待核对任务按正序展示时间轴卡片并直达核对或记录，向�
       { kind: "failed", actor: "m1", run: "r2", at: "2026-12-22T09:10:00Z", body: "渲染断言失败" },
     ],
   };
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onUsage: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
   const request = vi.fn(async (path: string) => {
     if (path.endsWith("/tasks/t-blocked")) return task;
@@ -539,11 +539,11 @@ it("待核对任务按正序展示时间轴卡片并直达核对或记录，向�
     expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
 
     fireEvent.click(within(rows[0]).getByRole("button", { name: "核对" }));
-    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "reconcile");
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "reconcile", task.id);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "查看记录" }));
-    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "timeline");
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "timeline", task.id);
     fireEvent.click(within(rows[1]).getByRole("button", { name: "查看失败详情" }));
-    expect(work.onRun).toHaveBeenCalledWith(members[0], "r2", "timeline");
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r2", "timeline", task.id);
   } finally {
     scrollHeightSpy.mockRestore();
     clientHeightSpy.mockRestore();

@@ -120,7 +120,7 @@ function Choices({ member, provider, source, configured, report, context, onClos
         })}
         <label className="budget-wide">{t("添加候选模型")}<Select value="" disabled={options.length >= 16}
           onChange={e => { if (e.target.value) setOptions([...options, { model: e.target.value }]); }}>
-          <option value="">{models.length ? t("从可用模型中选择") : t("请先在服务商页面检测模型")}</option>
+          <option value="">{models.length ? t("从可用模型中选择") : t("请先在「模型与账号」中添加服务")}</option>
           {models.filter(model => !options.some(o => o.model === model)).map(model => <option key={model} value={model}>{model}</option>)}
         </Select></label>
         {allowsSubscription && <p className="budget-wide muted">{t("仅标记套餐覆盖的模型。检测到可用额度时优先选择，不预留金额。额度不明时跳过该模型。服务商仍可能按账号设置额外收费。")}</p>}
