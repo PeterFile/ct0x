@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode"
 
 	"agentworkspace/internal/domain"
@@ -83,6 +84,10 @@ func TestPromptKeepsSystemAcrossChatTurns(t *testing.T) {
 }
 
 func TestPromptLongTurnWithDefaultResponder(t *testing.T) {
+	synctest.Test(t, testPromptLongTurnWithDefaultResponder)
+}
+
+func testPromptLongTurnWithDefaultResponder(t *testing.T) {
 	f := newFixture(t)
 	lead := f.member(t, "小林", domain.Permanent)
 	f.member(t, "小张", domain.Permanent)
@@ -94,6 +99,10 @@ func TestPromptLongTurnWithDefaultResponder(t *testing.T) {
 	for i, letter := range []string{"x", "y"} {
 		body := strings.Repeat(letter, 63<<10)
 		msg := f.message(t, domain.MessageInput{Content: body}, key(letter)).Message
+		routed := routeMessage(t, f, msg.ID, domain.MessageRouteResolved)
+		if !slices.Equal(routed.Route.RecipientMemberIDs, []domain.ID{lead.ID}) {
+			t.Fatal("长输入未路由给默认接话人")
+		}
 		req := nextRun(t, f.p)
 		waitForContextRun(t, f, f.scope, lead.ID, msg.ID)
 		turn := readTurn(t, req)

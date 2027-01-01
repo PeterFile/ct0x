@@ -10,10 +10,10 @@ from pathlib import Path
 PLATFORM_PACKAGE = "internal/platform"
 PLATFORM_SECONDS = json.loads(Path(__file__).with_name("platform_race_seconds.json").read_text())
 SPLIT_PACKAGES = {
-    PLATFORM_PACKAGE: 20,
-    "internal/httpapi": 2,
+    PLATFORM_PACKAGE: 18,
+    "internal/httpapi": 1,
     "internal/provider": 2,
-    "internal/remote/mesh": 1,
+    "internal/store": 1,
 }
 TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
 
@@ -76,8 +76,20 @@ def test_pattern(shard, tests):
     return "^(" + "|".join(selected) + ")$"
 
 
-def run(shard):
+def platform_command(binary, shard, tests, timeout):
+    return [
+        binary, "-test.paniconexit0", "-test.v", "-test.count=1", f"-test.timeout={timeout}",
+        "-test.run", test_pattern(shard, tests),
+    ]
+
+
+def run(shard, binary=None):
     package = shards()[shard][0]
+    if binary is not None:
+        if package != PLATFORM_PACKAGE:
+            raise ValueError("预编译的平台测试程序只能运行平台分组")
+        tests = package_tests(package, binary)
+        return subprocess.call(platform_command(binary, shard, tests, "8m"), cwd=package)
     if package is None:
         return subprocess.call(["go", "test", *TEST_FLAGS, *remaining_packages()])
     pattern = test_pattern(shard, package_tests(package))
@@ -120,10 +132,7 @@ def run_local(requested=None):
                 if tests is None:
                     subprocess.run(["go", "test", "-race", "-p", "1", "-c", "-o", binary, f"./{package}"], check=True)
                     tests = package_tests(package, binary)
-                command = [
-                    binary, "-test.paniconexit0", "-test.v", "-test.count=1", "-test.timeout=40m",
-                    "-test.run", test_pattern(shard, tests),
-                ]
+                command = platform_command(binary, shard, tests, "40m")
             if subprocess.call(command, cwd=package, env=env):
                 failed.append(shard)
             print(f"[race] {shard} 用时 {time.monotonic() - started:.2f} 秒", flush=True)
@@ -135,12 +144,12 @@ def run_local(requested=None):
 if __name__ == "__main__":
     if sys.argv[1:] == ["matrix"]:
         print(json.dumps({"shard": list(shards())}))
-    elif len(sys.argv) == 3 and sys.argv[1] == "test" and sys.argv[2] in shards():
-        sys.exit(run(sys.argv[2]))
+    elif len(sys.argv) in (3, 4) and sys.argv[1] == "test" and sys.argv[2] in shards():
+        sys.exit(run(*sys.argv[2:]))
     elif sys.argv[1:2] == ["local"] and len(sys.argv) <= 3:
         try:
             sys.exit(run_local(*sys.argv[2:]))
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             sys.exit(f"本地竞态测试准备失败，{error}")
     else:
-        sys.exit("用法：go_race.py matrix | test SHARD | local [SHARD]")
+        sys.exit("用法：go_race.py matrix | test SHARD [PLATFORM_BINARY] | local [SHARD]")

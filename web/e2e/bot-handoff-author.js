@@ -12,7 +12,7 @@ async page => {
   for (const text of ["@小圆：核对名单", "已发消息给 小圆", "收到 小圆 的回复"]) {
     const message = chat.getByRole("article").filter({ hasText: text });
     await message.first().waitFor();
-    if (await button(message, "查看 Bot 小圆").count()) throw Error("旧记录被链接到接管原名的 Bot");
+    if (await button(message, "查看 Bot 小圆").count() || await button(message, "与小圆私聊").count()) throw Error("旧记录被链接到接管原名的 Bot");
   }
   const receipt = await page.evaluate(async () => {
     const { bots } = await (await fetch("/api/v1/conversations")).json();

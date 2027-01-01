@@ -118,7 +118,7 @@ func (remoteReader) Conversations(context.Context) (domain.Conversations, error)
 	return domain.Conversations{Items: []domain.Conversation{
 		{Channel: &domain.Channel{ID: "c", ProjectID: "p", ChannelInput: domain.ChannelInput{Name: "频道", Description: "private"}}, Pinned: true},
 		{DirectChatID: "branch"},
-	}, Bots: []domain.BotConversation{{LastMessage: "private"}}}, nil
+	}, Bots: []domain.BotConversation{{Role: "private", ProviderID: "private", Model: "private", LastMessage: "private"}}}, nil
 }
 
 func (remoteReader) DirectChats(context.Context, domain.PageQuery) (domain.Page[domain.DirectChat], error) {

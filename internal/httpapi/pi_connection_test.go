@@ -944,7 +944,7 @@ func TestPiConnectionFixture(t *testing.T) {
 		ref := vendor + "/" + model
 		hold := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK")
 		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) {
-			if err := os.WriteFile(checkFile, []byte(ref), 0600); err != nil {
+			if err := os.WriteFile(checkFile+".tmp", []byte(ref), 0600); err != nil || os.Rename(checkFile+".tmp", checkFile) != nil {
 				os.Exit(17)
 			}
 			for {

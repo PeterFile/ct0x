@@ -158,6 +158,7 @@ it("交接回报显示实际收件人的头像和姓名，只读收件会话保�
   for (const text of ["@小圆：核对名单", "收到 小圆 的回复"]) {
     const original = screen.getByText(text).closest("article")!;
     expect(within(original).queryByRole("button", { name: "查看 Bot 小圆" })).toBeNull();
+    expect(within(original).queryByRole("button", { name: "与小圆私聊" })).toBeNull();
   }
   fireEvent.click(button("私聊 校对记录"));
   expect(await screen.findByText("此交接会话仅供核对，请在原私聊继续。")).toBeVisible();
@@ -254,13 +255,18 @@ it("私聊系统事件与流式正文可点 Bot，执行头像只打开正在回
   const event = await within(list).findByRole("article", { name: "" });
   expect(event).toHaveAccessibleDescription(`发送于 ${new Date(notice.created_at).toLocaleString("zh-CN")}`);
   expect(event).toHaveTextContent("林青已添加例行任务");
-  expect(within(event).getByRole("button", { name: "查看 Bot 林青" })).toHaveTextContent("林青");
+  expect(within(event).getByRole("button", { name: "与林青私聊" })).toHaveTextContent("林青");
   const current = within(await within(list).findByRole("region", { name: "当前运行" }));
   expect(current.getByRole("status")).toHaveTextContent("正在回复");
-  const links = current.getAllByRole("button", { name: "查看 Bot 林青" });
-  expect(links.map(link => link.textContent)).toEqual(["林青", ""]);
-  expect(links[1].querySelector("svg")).toBeVisible();
-  fireEvent.click(links[1]);
+  const link = current.getByRole("button", { name: "与林青私聊" });
+  expect(link).toHaveTextContent(/^林青$/);
+  fireEvent.click(link);
+  expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
+  expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBeNull();
+  const actor = current.getByRole("button", { name: "查看 Bot 林青" });
+  expect(actor.textContent).toBe("");
+  expect(actor.querySelector("svg")).toBeVisible();
+  fireEvent.click(actor);
   expect(new URLSearchParams(location.hash.slice(4)).get("bot")).toBe(bot.id);
   expect(new URLSearchParams(location.hash.slice(4)).get("direct")).toBe(a);
   expect(writes).toEqual([]);
@@ -285,15 +291,18 @@ it("私聊普通事件核实当前身份，旧交接提示即使同名也不自�
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "私聊 原私聊" }));
   const list = within(await screen.findByRole("region", { name: "消息时间线" }));
-  const ordinary = await list.findByRole("button", { name: "查看 Bot 林青" });
+  const ordinary = await list.findByRole("button", { name: "与林青私聊" });
+  expect(ordinary).toHaveTextContent(/^林青$/);
   expect(ordinary.closest("article")).toHaveTextContent("林青已添加例行任务");
   for (const text of notices) {
     const row = list.getByText(text).closest("article")!;
     expect(within(row).queryByRole("button", { name: /^查看 Bot / })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^与.+私聊$/ })).toBeNull();
   }
   fireEvent.click(button("私聊 更名前的私聊"));
   const staleRow = (await screen.findByText("林青已更新例行任务")).closest("article")!;
   expect(within(staleRow).queryByRole("button", { name: "查看 Bot 林青" })).toBeNull();
+  expect(within(staleRow).queryByRole("button", { name: "与林青私聊" })).toBeNull();
   expect(writes).toEqual([]);
 });
 

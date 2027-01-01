@@ -41,8 +41,10 @@ async page => {
   }
   const request = pending.handoffs[0];
   const confirm = button("仅这一次", approval);
+  await confirm.click({ trial: true });
   await capture("approval", confirm);
   await page.setViewportSize({ width: 390, height: 844 });
+  await confirm.click({ trial: true });
   await capture("approval-mobile", confirm);
   await confirm.click();
   const report = chat.getByRole("article").filter({ hasText: "三月报表有两行缺日期" });
@@ -94,6 +96,7 @@ async page => {
   await button("会话", nav).click();
   await button(/^私聊 交接 · 小云/, list).click();
   await chat.getByText("此交接会话仅供核对，请在原私聊继续。").waitFor();
+  await chat.getByText("三月报表有两行缺日期", { exact: true }).waitFor();
   if (await composer.count() || await chat.getByText(/四月报表/).count()) throw Error("交接会话可写或串入了另一次任务");
   const received = await portrait(page.locator(".direct-heading svg.avatar-art"));
   if (shown.shape !== received.shape || shown.fill !== received.fill) throw Error("收件人头像与原聊回报不一致");

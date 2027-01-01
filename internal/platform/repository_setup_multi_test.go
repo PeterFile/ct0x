@@ -261,14 +261,15 @@ func TestSelectedSetupPauseResume(t *testing.T) {
 					t.Fatal("未到达第二仓初始化前的检查")
 				}
 			}
-			id := setupAttemptWithTrees(t, f.fixture, domain.Attempt{TaskID: f.task.ID}, index)
+			id := setupAttemptWithTrees(t, f.fixture, domain.Attempt{TaskID: f.task.ID}, index+1)
 			if mode != "between" {
+				trees := readSetupAttempt(t, f.fixture, id).RepositoryWorktrees
+				if len(trees) != index+1 || trees[index].Worktree == nil || trees[index].RepositoryID != f.task.RepositoryIDs[index] {
+					t.Fatal("初始化中的工作树与指定仓库不符")
+				}
+				partial := filepath.Join(trees[index].Worktree.Path, "partial")
 				waitFor(t, func() bool {
-					a := readSetupAttempt(t, f.fixture, id)
-					if len(a.RepositoryWorktrees) != index+1 {
-						return false
-					}
-					b, err := os.ReadFile(filepath.Join(a.RepositoryWorktrees[index].Worktree.Path, "partial"))
+					b, err := os.ReadFile(partial)
 					return err == nil && string(b) == "partial"
 				})
 			}
