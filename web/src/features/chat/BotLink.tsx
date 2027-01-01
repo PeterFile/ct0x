@@ -91,7 +91,9 @@ export function BotLinks({ bots, members, teamHostID, outgoingTint = "blue", chi
 
 type LinkProps = { plain?: boolean; hoverCard?: boolean; children: ReactNode; author?: ChatAuthor };
 
-function ChannelLink({ member, plain, hoverCard, children, author }: LinkProps & { member: Member }) {
+function ChannelLink({ member, plain, hoverCard, children, author, onMention }: LinkProps & {
+  member: Member; onMention?: BotActions["onMention"];
+}) {
   const index = useContext(Directory);
   const identity = useIdentity(member.id);
   const { suffix } = identity;
@@ -99,10 +101,10 @@ function ChannelLink({ member, plain, hoverCard, children, author }: LinkProps &
   const label = author?.name ?? (member.name || t("成员")) + (suffix ? " " + suffix : "");
   const fallback = isCloseBubbleTint(identity.tint.id, index?.outgoingTint) ? "true" : undefined;
   const displayName = index?.recipients.get(member.id)?.recipient ?? label;
-  if (!plain && index?.onMention && member.status === "active" && !member.task_id) {
+  if (onMention && member.status === "active" && !member.task_id) {
     const trigger = <button type="button" className="chat-bot-link chat-bot-name"
       data-member-tint={identity.tint.id} data-outgoing-fallback={fallback}
-      aria-label={t("提及 {0}", displayName)} onClick={() => index.onMention?.(member)}>
+      aria-label={t("提及 {0}", displayName)} onClick={() => onMention(member)}>
       <Avatar id={member.id} size={24} /><MemberName id={member.id} tinted>{children}</MemberName>
     </button>;
     return hoverCard ? <MemberHoverCard member={member} displayName={displayName} trigger={trigger} /> : trigger;
@@ -129,8 +131,10 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
   if (index?.teamHostID && (!bot || bot.team_host_id !== index.teamHostID ||
       "name" in target && target.name !== bot.name ||
       "channel_id" in entry && (index.byMember.get(entry.id) !== entry || entry.name !== bot.name))) return <>{children}</>;
+  const inline = !plain && ("name" in target || "member" in target);
+  const mention = inline ? index?.onMention : undefined;
   if (!bot || !index) return "channel_id" in entry
-    ? <ChannelLink key={entry.id} member={entry} author={author} plain={plain} hoverCard={hoverCard}>{children}</ChannelLink> : <>{children}</>;
+    ? <ChannelLink key={entry.id} member={entry} author={author} plain={plain} hoverCard={hoverCard} onMention={mention}>{children}</ChannelLink> : <>{children}</>;
   const member = "channel_id" in entry ? index.recipients.get(entry.id) : undefined;
   const visible = typeof children === "string" ? children.replace(/^@/, "") : member?.recipient;
   const identity = member?.shared && member.name === bot.name && visible === member.recipient
@@ -140,8 +144,6 @@ export function BotLink({ plain, hoverCard, children, author, ...target }: LinkP
   const appearance = resolveAppearance(storedAppearance(bot.id, bot.avatar));
   const fallback = isCloseBubbleTint(appearance.tint.id, index.outgoingTint) ? "true" : undefined;
   const resolvedMember = "channel_id" in entry ? entry : index.memberByBot.get(bot.id);
-  const inline = !plain && !("botId" in target);
-  const mention = inline && index.onMention;
   const message = inline && index.onMessage;
   const unavailable = mention && (resolvedMember?.status !== "active" || resolvedMember.task_id)
     ? t("当前频道没有可明确提及的对应成员")
