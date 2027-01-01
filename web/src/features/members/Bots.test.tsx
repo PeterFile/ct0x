@@ -145,7 +145,7 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
     if (url !== path || init.method !== "POST") throw Error("意外写入");
     calls.push(init);
     if (calls.length === 1) throw new TypeError();
-    return Response.json({ ...bot, ...JSON.parse(String(init.body)) });
+    return Response.json({ ...bot, ...JSON.parse(String(init.body)), primary_chat_id: "new-chat" });
   });
   const { save, close } = open({ kind: "new" });
   click("创建 Bot");
@@ -175,10 +175,11 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   expect(keys[0]).toEqual(keys[1]);
   expect(calls[0].body).toEqual(calls[1].body);
   expect(JSON.parse(String(calls[0].body))).toEqual({ name: "复核", role: "核对资料", public_role: "复核报告", provider_id: "test",
-    avatar: bot.avatar, skills: ["sql", "review"], model: "", thinking_level: "" });
+    avatar: bot.avatar, skills: ["sql", "review"], model: "", thinking_level: "", greeting_locale: "zh-CN" });
   expect(pendingWrites()).toHaveLength(0);
   expect(localStorage.getItem("aw:v1:avatar:reviewer")).toBeNull();
-  expect(close).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledWith("new-chat");
+  expect(close).not.toHaveBeenCalled();
 });
 
 it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、工具或旧成员引用", async () => {
@@ -191,7 +192,7 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
     if (url.startsWith(path + "?")) return page([]);
     const body = JSON.parse(String(init.body));
     writes.push(body);
-    return Response.json({ ...bot, ...body });
+    return Response.json({ ...bot, ...body, primary_chat_id: "copy-chat" });
   });
   const { save } = open({ kind: "copy" });
   fireEvent.click(await screen.findByRole("button", { name: "预设复核" }));
@@ -207,9 +208,17 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
   click("应用选择");
   click("创建 Bot");
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
-  expect(writes).toEqual([{ name: "预设复核", role: bot.role, provider_id: "test", template_profile_id: "s1",
+  expect(save).toHaveBeenCalledWith("copy-chat");
+  expect(writes).toEqual([{ name: "预设复核", role: bot.role, provider_id: "test", template_profile_id: "s1", greeting_locale: "zh-CN",
     avatar: expect.objectContaining({ shape: expect.any(String), tint: expect.any(String) }),
     model: "", thinking_level: "", skills: [] }]);
+});
+
+it("创建 Bot 的回执缺少主私聊时保留原请求", async () => {
+  vi.stubGlobal("fetch", async () => Response.json(bot));
+  const body = { name: bot.name, role: bot.role, provider_id: bot.provider_id, greeting_locale: "en-US" };
+  await expect(request(path, { method: "POST", body })).rejects.toThrow("回执与原请求不符");
+  expect(pendingWrites()[0].body).toEqual(body);
 });
 
 it("清空公开职责不会改动私有角色，旧职责的回执保留待确认", async () => {

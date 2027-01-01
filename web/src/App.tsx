@@ -1218,7 +1218,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         revision={revision("bot")} templateRevision={revision("agent_profile")}
         workRevision={workRevision}
         onMessageJump={origin => leaveBot(() => onMessageJump(origin))}
-        onMutation={() => { invalidate("bot"); invalidate("member"); }} />
+        onMutation={chatId => {
+          invalidate("bot");
+          invalidate("member");
+          if (!chatId) return closeBot();
+          botTrigger.current = null;
+          openDirect(chatId);
+        }} />
     </SettingsExit.Provider>}
     page={page === "schedules" ? <Schedules entry={scheduleEntry} onEntryHandled={() => setScheduleEntry(undefined)}
       openSuggestions={trigger => setSuggestions({ trigger })}

@@ -15,7 +15,7 @@ import type {
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   TerminalProof, TerminalRun, ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotCreation, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export { readStored, removeLocal, writeLocal } from "./clientState";
@@ -405,11 +405,12 @@ function checkBotReceipt(write: Write, result: unknown) {
   }
   if ((write.method === "POST" && write.path === api + "/bots") ||
       (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+$/.test(write.path))) {
-    const input = write.body as (Partial<BotInput> & { template_profile_id?: string }) | undefined;
+    const input = write.body as Partial<BotCreation> | undefined;
     const bot = result as Bot | undefined;
     if (!bot?.id || !bot.workspace_id || !bot.name || !bot.role || !bot.provider_id || !bot.avatar?.shape || !bot.avatar.tint || !input ||
         (write.method === "PUT" ? write.path !== api + "/bots/" + encodeURIComponent(bot.id) :
           bot.template_profile_id !== input.template_profile_id) ||
+        (input.greeting_locale && !validId(bot.primary_chat_id)) ||
         (input.name && bot.name !== input.name) || (input.role && bot.role !== input.role) ||
         (input.public_role !== undefined && (bot.public_role ?? "") !== input.public_role) ||
         (input.provider_id && bot.provider_id !== input.provider_id) ||
