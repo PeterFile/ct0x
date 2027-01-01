@@ -6,6 +6,7 @@ import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { ComposerFileTray } from "../chat/ComposerFileTray";
+import { ComposerFailure } from "../chat/ComposerFailure";
 import { ComposerPopover } from "../chat/ComposerPopover";
 import { ComposerRichInput } from "../chat/ComposerRichInput";
 import { detectComposerTrigger, replaceTextRange, type ComposerTrigger } from "../chat/composerTokens";
@@ -134,7 +135,7 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
     }
   }
 
-  return <form className="message-composer" aria-label={t("发送消息")} data-has-files={!!(draft.attachments?.length || files.length) || undefined}
+  const composer = <form className="message-composer" aria-label={t("发送消息")} data-has-files={!!(draft.attachments?.length || files.length) || undefined}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setTrigger(undefined); }}
     onSubmit={event => { event.preventDefault(); void send(); }}>
     <ComposerPopover open={!!trigger} id={popupId} ariaLabel={t("选择收件人")} selectedId={choices[current]?.[0]}
@@ -199,6 +200,9 @@ export function RemoteComposer({ path, online, writes, names, uploads, sent, pre
         </div>
       </div>
     </div>
-    {failure && <p role="alert">{failure}</p>}
   </form>;
+  return <>
+    {failure && <ComposerFailure message={failure} onDismiss={() => setFailure("")} />}
+    {composer}
+  </>;
 }

@@ -572,7 +572,11 @@ it("窄屏进入已关联项目的主聊后可返回列表，引用、发送失�
   type("原稿");
   options.failed = true;
   fireEvent.click(button("发送"));
-  await screen.findByText(/消息未获接受/);
+  const failure = await screen.findByRole("alert");
+  expect(failure).toHaveTextContent("消息未获接受：项目已归档");
+  expect(input().closest("form")).not.toContainElement(failure);
+  fireEvent.click(within(failure).getByRole("button", { name: "关闭通知" }));
+  expect(screen.queryByText(/消息未获接受/)).toBeNull();
   expect(input()).toHaveValue("原稿");
   expect(pendingWrites()).toEqual([]);
   options.failed = false;
