@@ -40,6 +40,8 @@
   --color-control-active: #1a1a1d;
   --color-hover: rgb(255 255 255 / 4%);
   --color-hover-strong: rgb(255 255 255 / 7.5%);
+  --color-outgoing-bot-hover: rgb(255 255 255 / 18%);
+  --color-outgoing-bot-active: rgb(255 255 255 / 26%);
   --color-message-hover: rgb(255 255 255 / 2%);
   --color-code-bg: rgb(255 255 255 / 6%);
   --color-rule: rgb(255 255 255 / 7.5%);
@@ -280,4 +282,23 @@
 
 .ui-kit.ui-field {
   --surface: #1f1f1f;
+}
+
+[data-member-tint="black"] { --member-tint: var(--color-member-name-black); }
+[data-member-tint="brown"] { --member-tint: var(--color-member-name-brown); }
+[data-member-tint="red"] { --member-tint: var(--color-member-name-red); }
+[data-member-tint="orange"] { --member-tint: var(--color-member-name-orange); }
+[data-member-tint="yellow"] { --member-tint: var(--color-member-name-yellow); }
+[data-member-tint="green"] { --member-tint: var(--color-member-name-green); }
+[data-member-tint="cyan"] { --member-tint: var(--color-member-name-cyan); }
+[data-member-tint="blue"] { --member-tint: var(--color-member-name-blue); }
+[data-member-tint="violet"] { --member-tint: var(--color-member-name-violet); }
+[data-member-tint="magenta"] { --member-tint: var(--color-member-name-magenta); }
+[data-member-tint="gray"] { --member-tint: var(--color-member-name-gray); }
+[data-member-tint] {
+  --member-tint-hover: color-mix(in srgb, var(--member-tint) 18%, transparent);
+  --member-tint-active: color-mix(in srgb, var(--member-tint) 26%, transparent);
+  --member-tint-focus: color-mix(in srgb, var(--member-tint) 30%, transparent);
+  --member-tint-outgoing-hover: color-mix(in srgb, var(--member-tint) 24%, rgb(255 255 255 / 14%));
+  --member-tint-outgoing-active: color-mix(in srgb, var(--member-tint) 32%, rgb(255 255 255 / 20%));
 }

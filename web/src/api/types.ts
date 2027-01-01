@@ -175,6 +175,9 @@ export type ConversationItem = {
 
 export interface BotConversation {
   public_role?: string;
+  role?: string;
+  provider_id?: string;
+  model?: string;
   primary?: boolean;
   team_host_id?: ID;
   id: ID;

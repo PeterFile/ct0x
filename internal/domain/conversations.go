@@ -12,6 +12,9 @@ type Conversation struct {
 
 type BotConversation struct {
 	PublicRole         string    `json:"-"`
+	Role               string    `json:"role,omitempty"`
+	ProviderID         string    `json:"provider_id,omitempty"`
+	Model              string    `json:"model,omitempty"`
 	Primary            bool      `json:"primary"`
 	ID                 ID        `json:"id"`
 	Name               string    `json:"name"`

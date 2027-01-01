@@ -603,3 +603,43 @@ it("拖拽选区期间抑制触发并关闭外部选区中的已开卡片，且�
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mark).not.toHaveAttribute("aria-describedby");
 });
+
+it("Hover Intent 在快速划过时推迟打开，停稳后展开并同步 data-hover-open，点击内部按钮立即关闭", () => {
+  fakeTimers();
+  const onInnerClick = vi.fn();
+  render(
+    <HoverCard
+      trigger={
+        <mark>
+          <button type="button" onClick={onInnerClick}>长名称触发器</button>
+        </mark>
+      }
+      aria-label="意图预览"
+      openDelay={300}
+      closeDelay={200}
+    >
+      <div>详情内容</div>
+    </HoverCard>,
+  );
+
+  const button = screen.getByRole("button", { name: "长名称触发器" });
+  const mark = button.parentElement as HTMLElement;
+
+  fireEvent.pointerEnter(mark, { pointerType: "mouse", clientX: 10, clientY: 10 });
+  act(() => vi.advanceTimersByTime(150));
+  fireEvent.pointerMove(mark, { pointerType: "mouse", clientX: 50, clientY: 10 });
+  act(() => vi.advanceTimersByTime(200));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mark).not.toHaveAttribute("data-hover-open");
+
+  fireEvent.pointerMove(mark, { pointerType: "mouse", clientX: 53, clientY: 11 });
+  act(() => vi.advanceTimersByTime(100));
+  const dialog = screen.getByRole("dialog", { name: "意图预览" });
+  expect(dialog).toBeInTheDocument();
+  expect(mark).toHaveAttribute("data-hover-open", "true");
+
+  fireEvent.click(button);
+  expect(onInnerClick).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mark).not.toHaveAttribute("data-hover-open");
+});
