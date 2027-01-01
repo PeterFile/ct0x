@@ -47,6 +47,7 @@ export type HoverCardProps = {
   portal?: boolean;
   width?: number;
   openDelay?: number;
+  allowWarmOpen?: boolean;
   closeDelay?: number;
   open?: boolean;
   defaultOpen?: boolean;
@@ -456,6 +457,7 @@ export function HoverCard({
   portal = true,
   width = 300,
   openDelay = 500,
+  allowWarmOpen = true,
   closeDelay = 150,
   open,
   defaultOpen = false,
@@ -716,7 +718,7 @@ export function HoverCard({
     clearCloseTimer();
     if (isOpenRef.current) return;
     const warm = group?.prepareOpen(cardId) ?? false;
-    const delay = warm && group ? Math.min(openDelay, group.warmOpenDelay) : openDelay;
+    const delay = allowWarmOpen && warm && group ? Math.min(openDelay, group.warmOpenDelay) : openDelay;
     scheduleOpen(delay);
     if (delay > 0) {
       intentAnchorRef.current = { x: event.clientX, y: event.clientY, at: Date.now(), delay };

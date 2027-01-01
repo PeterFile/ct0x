@@ -250,6 +250,7 @@ export function MemberHoverCard({
       align="start"
       width={272}
       openDelay={openDelay}
+      allowWarmOpen={false}
       closeDelay={closeDelay}
       disabled={disabled}
       aria-label={t("成员预览 {0}", displayName)}
@@ -339,6 +340,7 @@ export function BotHoverCard({
       align="start"
       width={272}
       openDelay={openDelay}
+      allowWarmOpen={false}
       closeDelay={closeDelay}
       disabled={disabled}
       aria-label={t("成员预览 {0}", displayName)}
