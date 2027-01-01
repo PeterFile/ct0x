@@ -156,8 +156,14 @@ export interface BotInput extends Omit<ProfileInput, "account_policy"> {
   public_role?: string;
 }
 
+export interface BotCreation extends BotInput {
+  template_profile_id?: ID;
+  greeting_locale?: "zh-CN" | "en-US";
+}
+
 export interface Bot extends BotInput {
   primary?: boolean;
+  primary_chat_id?: ID;
   id: ID;
   workspace_id: ID;
   template_profile_id?: ID;
@@ -1545,7 +1551,7 @@ export type REST = {
   "DELETE /api/v1/agent-profiles/{profile}": Command<null, AgentProfile>;
   "GET /api/v1/bots": Paged<Bot>;
   "GET /api/v1/bots/{bot}": Response<Bot>;
-  "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
+  "POST /api/v1/bots": Command<BotCreation | (Partial<BotCreation> & { template_profile_id: ID }), Bot>;
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/schedules": Paged<import("./schedules").Schedule>;
   "GET /api/v1/bots/{bot}/schedules": Paged<import("./schedules").Schedule>;

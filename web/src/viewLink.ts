@@ -40,7 +40,9 @@ function readMessage(params: URLSearchParams) {
 }
 
 export function readView(params = viewParams()) {
-  const requested = pages.find(key => key === params.get("page"));
+  const route = params.get("page");
+  const requested = route === "models" ? "providers" : route === "devices" ? "remote" :
+    route === "automation" ? "schedules" : pages.find(key => key === route);
   const page = requested === "bots" && params.get("tab") === "profiles" ? "profiles" : requested;
   const panel = !page ? panels.find(key => key === params.get("panel")) : undefined;
   const source = !page && !panel ? readMessage(params) : undefined;

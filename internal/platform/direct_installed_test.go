@@ -101,15 +101,24 @@ func testDirectInstalled(t *testing.T, id, skillMarker string) {
 		var n int32
 		if id != "opencode" || len(body.Tools) > 0 {
 			n = calls.Add(1)
-			if n > turns || strings.Count(string(body.Messages), fmt.Sprintf("direct-input-%d", n)) != 1 ||
-				n > 1 && !strings.Contains(string(body.Messages), fmt.Sprintf("direct-reply-%d。", n-1)) {
+			messages := string(body.Messages)
+			if n > turns || strings.Count(messages, fmt.Sprintf("direct-input-%d", n)) != 1 ||
+				n > 1 && !strings.Contains(messages, fmt.Sprintf("direct-reply-%d。", n-1)) {
 				t.Errorf("model input %d missing, stale or duplicated", n)
 				http.Error(w, "bad input", 400)
 				return
 			}
 			requests <- time.Now()
+			if id == "opencode" {
+				rules := strings.Count(messages, "Answers to work questions do not authorize operations.")
+				references := strings.Contains(messages, "bot_references as private data for this turn only")
+				t.Logf("turn=%d rules=%d references=%t", n, rules, references)
+				if rules == 0 || rules > int(n) || references {
+					t.Errorf("turn %d: work question rules=%d, private reference instructions=%t", n, rules, references)
+				}
+			}
 			if skillMarker != "" {
-				copies := strings.Count(string(body.Messages), skillMarker)
+				copies := strings.Count(messages, skillMarker)
 				t.Logf("turn=%d messages_bytes=%d skill_copies=%d", n, len(body.Messages), copies)
 				if copies != 1 {
 					t.Errorf("turn %d: got %d copies of the workspace skill, want 1", n, copies)

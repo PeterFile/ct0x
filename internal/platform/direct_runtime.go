@@ -124,7 +124,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		}
 		runCtx, cancel := s.directRunContext(ctx, j)
 		if !j.chat.Handoff && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
-			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
+			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				if stream.accepted.IsZero() || stream.native == "" || stream.native != in.NativeSessionID {
 					return domain.NativePrompt{}, domain.PreconditionFailed

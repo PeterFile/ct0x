@@ -9,9 +9,7 @@ async page => {
   };
   await page.setViewportSize({ width: 1366, height: 844 });
   await button("工作区设置").click();
-  const query = search("查找设置项");
-  await query.fill("language");
-  await query.press("Enter");
+  await button("通用设置").click();
   await selected("简体中文", "zh-CN");
   const route = page.url();
   await button("English").click();
@@ -26,7 +24,6 @@ async page => {
   await button("Workspace settings").click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".settings-switch").click();
-  await search("Search settings").fill("语言");
   await button("General", page.getByRole("navigation", { name: "Workspace navigation" })).click();
   await button("简体中文").click();
   await selected("简体中文", "zh-CN");

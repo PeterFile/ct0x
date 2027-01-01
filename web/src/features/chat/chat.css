@@ -949,6 +949,15 @@ button.message-decision:hover:not(:disabled) {
   min-width: 0;
   padding-bottom: max(14px, env(safe-area-inset-bottom));
 }
+.discussion-composer > .composer-failure {
+  position: absolute;
+  inset: auto 0 calc(100% + var(--space-2));
+  z-index: var(--layer-heading);
+}
+.composer-failure .toast-card {
+  max-height: 25dvh;
+  overflow: auto;
+}
 .channel-read-only {
   display: flex;
   align-items: center;

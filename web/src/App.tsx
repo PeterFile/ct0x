@@ -68,7 +68,7 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BotPanel } from "./features/workspace/BotPanel";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
-const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
+const globalOperations = { providers: "服务商", accounts: "账号与额度", usage: "工作区用量", skills: "技能库", runs: "Agent 运行日志", reconcile: "核对执行结果" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
 const contextPanels = { members: "频道成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
@@ -1218,7 +1218,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         revision={revision("bot")} templateRevision={revision("agent_profile")}
         workRevision={workRevision}
         onMessageJump={origin => leaveBot(() => onMessageJump(origin))}
-        onMutation={() => { invalidate("bot"); invalidate("member"); }} />
+        onMutation={chatId => {
+          invalidate("bot");
+          invalidate("member");
+          if (!chatId) return closeBot();
+          botTrigger.current = null;
+          openDirect(chatId);
+        }} />
     </SettingsExit.Provider>}
     page={page === "schedules" ? <Schedules entry={scheduleEntry} onEntryHandled={() => setScheduleEntry(undefined)}
       openSuggestions={trigger => setSuggestions({ trigger })}

@@ -1,6 +1,11 @@
 import { translator } from "./index";
 
 export const t = translator({
+  "通用": "General",
+  "模型与账号": "Models and accounts",
+  "用量分析": "Usage analytics",
+  "设备与访问": "Devices and access",
+  "自动化": "Automation",
   "通用设置": "General",
   "界面语言": "Interface language",
   "仅影响此浏览器的界面，消息内容保持原样。": "This changes the interface in this browser only. Messages stay in their original language.",
@@ -122,10 +127,6 @@ export const t = translator({
   "工作区设置": "Workspace settings",
   "返回工作区": "Back to workspace",
   "工作区导航": "Workspace navigation",
-  "查找设置项": "Search settings",
-  "运行与恢复": "Runs and recovery",
-  "未找到匹配的设置项": "No matching settings",
-  "清除筛选": "Clear filter",
   "Bot 工作区": "Bot workspace",
   "频道聊天": "Channel chat",
   "频道详情": "Channel details",

@@ -143,9 +143,7 @@ async page => {
   await composer.waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
-  const query = page.getByRole("searchbox", { name: "查找设置项" });
-  await query.fill("language");
-  await query.press("Enter");
+  await button("通用设置").click();
   await button("English").click();
   await button("Back to workspace").click();
   const translated = button("dr eggbot · Plan a Bot team");

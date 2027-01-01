@@ -2,14 +2,12 @@ import { Activity, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n/shell";
 import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
-import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { AboutHelp } from "./AboutHelp";
 import { SettingsExit } from "./settingsExit";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { EmptyState } from "../ui/EmptyState";
 import "./shell.css";
 
 export const journalHint = "本浏览器等待系统回执的写入";
@@ -37,24 +35,12 @@ export function AppShell({
   const previous = useRef({ destination: pageId ? undefined : destination, listOnly });
   const origin = useRef<HTMLElement | null>(null);
   const returnRoute = useRef<string | undefined>(undefined);
-  const [filter, setFilter] = useState("");
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationButton = useRef<HTMLButtonElement>(null);
   const skipNavigation = useRef(false);
-  const search = useRef<HTMLInputElement>(null);
-  const searchComposing = useRef(false);
-  const term = filter.trim().toLowerCase();
-  const entries = navigation.filter(item => item.label.toLowerCase().includes(term) ||
-    item.id === "general" && "通用设置 界面语言 中文 简体中文 英文 英语 bot 间互发消息 私聊交接 general language english chinese messaging between bots handoff".includes(term) ||
-    item.id === "remote" && "局域网配对设备扫码 lan pairing devices scan".includes(term) ||
-    item.id === "reconcile" && "执行对账 reconciliation".includes(term) ||
-    item.id === "skills" && "全局技能库 global skills".includes(term));
-  const workspace = entries.filter(item => ["general", "schedules", "profiles", "usage", "skills", "providers", "accounts", "remote"].includes(item.id));
-  const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? t("工作区");
 
   useLayoutEffect(() => {
-    setFilter("");
     setNavigationOpen(false);
     settings.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [pageId]);
@@ -69,14 +55,12 @@ export function AppShell({
   }, [narrow, navigationOpen]);
 
   function dismissNavigation() {
-    setFilter("");
     setNavigationOpen(false);
     navigationButton.current?.focus();
   }
 
   function choosePage(id: string) {
     if (narrow) dismissNavigation();
-    else setFilter("");
     if (id === pageId) onNavigate(id);
     else leavePage(() => onNavigate(id));
   }
@@ -150,7 +134,6 @@ export function AppShell({
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => choosePage(item.id)}>
         <Icon name={item.id} size={15} />
         <span>{item.label}</span>
-        {entries.length === 1 && filter.trim() && <kbd>Enter</kbd>}
         {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={t("{0}：{1}", item.label, item.reminder)}>{item.reminder}</span>}
       </button>
     </div>;
@@ -160,7 +143,6 @@ export function AppShell({
     event.preventDefault();
     if (navigationOpen) {
       skipNavigation.current = true;
-      setFilter("");
       setNavigationOpen(false);
     } else {
       shell.current?.querySelector<HTMLElement>(`#${sectionId}`)?.focus({ preventScroll: true });
@@ -174,7 +156,7 @@ export function AppShell({
         event.target.closest(".channel-nav > button, .channel-tabs > button, .channel-library > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
     }}
     onKeyDown={event => {
-      if (searchComposing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.defaultPrevented || event.key !== "Escape") return;
       if (event.target instanceof Element && event.target.closest('dialog, [role="menu"], [role="listbox"], details[open] > summary, select')) return;
       if (drawer && !pageId) {
@@ -226,31 +208,7 @@ export function AppShell({
             <Icon name="back" size={14} />{t("返回工作区")}
           </Button>
         </div>}
-        <Input type="search" size="sm" ref={search} id="settings-query" value={filter} className="settings-search"
-          aria-label={t("查找设置项")} placeholder={t("查找设置项")} clearable
-          leadingIcon={<Icon name="search" size={14} />} aria-describedby={entries.length ? undefined : "settings-no-match"}
-          onCompositionStart={() => { searchComposing.current = true; }}
-          onCompositionEnd={() => { searchComposing.current = false; }}
-          onValueChange={setFilter}
-          onKeyDown={event => {
-            if (searchComposing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Escape" && filter) {
-              event.preventDefault();
-              event.stopPropagation();
-              setFilter("");
-            } else if (event.key === "Enter" && filter.trim() && workspace.length + recovery.length === 1) {
-              event.preventDefault();
-              choosePage((workspace[0] ?? recovery[0]).id);
-            }
-          }} />
-        {workspace.length > 0 && <h2>{t("工作区")}</h2>}
-        {workspace.map(item => navButton(item))}
-        {recovery.length > 0 && <h2>{t("运行与恢复")}</h2>}
-        {recovery.map(item => navButton(item))}
-        {!entries.length && <div className="settings-empty" id="settings-no-match">
-          <EmptyState compact announce title={t("未找到匹配的设置项")}
-            primaryAction={{ label: t("清除筛选"), onClick: () => { setFilter(""); search.current?.focus(); } }} />
-        </div>}
+        {navigation.map(navButton)}
         <AboutHelp />
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>

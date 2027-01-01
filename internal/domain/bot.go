@@ -23,6 +23,7 @@ type BotOverrides struct {
 }
 
 type BotInput struct {
+	GreetingLocale    string     `json:"greeting_locale,omitempty"`
 	TemplateProfileID ID         `json:"template_profile_id,omitempty"`
 	Name              string     `json:"name"`
 	Avatar            BotAvatar  `json:"avatar"`
@@ -60,6 +61,7 @@ type BotRosterEntry struct {
 }
 
 type Bot struct {
+	PrimaryChatID     ID     `json:"primary_chat_id,omitempty"`
 	Primary           bool   `json:"primary"`
 	ID                ID     `json:"id"`
 	WorkspaceID       ID     `json:"workspace_id"`

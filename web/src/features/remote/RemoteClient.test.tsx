@@ -540,6 +540,23 @@ it("按主机排序，明确传置顶目标，另一端退役后不能再发送�
   expect(screen.queryByLabelText("从此消息创建分支")).toBeNull();
 });
 
+it("主机拒收消息后可关闭错误通知，保留草稿并能再次发送", async () => {
+  const { fetch } = await connected();
+  fireEvent.click(screen.getByText("校对"));
+  await screen.findByText("分支消息");
+  const draft = screen.getByLabelText("消息内容");
+  fireEvent.change(draft, { target: { value: "留给主机" } });
+  fetch.mockResolvedValueOnce(Response.json({ error: { message: "项目已归档" } }, { status: 403 }));
+  fireEvent.click(screen.getByLabelText("发送"));
+  const failure = await screen.findByRole("alert");
+  expect(failure).toHaveTextContent("项目已归档");
+  expect(draft.closest("form")).not.toContainElement(failure);
+  fireEvent.click(within(failure).getByRole("button", { name: "关闭通知" }));
+  expect(screen.queryByText("项目已归档")).toBeNull();
+  expect(draft).toHaveValue("留给主机");
+  expect(screen.getByLabelText("发送")).toBeEnabled();
+});
+
 it("掉线保留当前草稿，恢复前不发送，结果未知时不重复提交", async () => {
   const { streams, fetch, state } = await connected();
   fireEvent.click(screen.getByText("校对"));
