@@ -1381,7 +1381,13 @@ export interface AgentRun extends Turn, RunActivity {
   has_changes?: boolean;
 }
 
+export type SkillAccessInput = { version: number } & (
+  | { action: "limit"; bot_ids: ID[] }
+  | { action: "all" | "enable" | "disable" | "remove" | "restore" }
+);
+
 export interface SkillInput {
+  current_id?: ID;
   name: string;
   content: string;
   project_id?: ID;
@@ -1390,6 +1396,7 @@ export interface SkillInput {
 }
 
 export interface SkillSnapshot {
+  access?: { version: number; bot_ids?: ID[]; disabled?: boolean; removed?: boolean };
   id: ID;
   project_id?: ID;
   channel_id?: ID;
@@ -1537,11 +1544,13 @@ export type REST = {
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
   "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
   "POST /api/v1/providers/{provider}/configuration": Command<ConnectionModel | Record<string, never>, ConnectionModel>;
+  "GET /api/v1/installed-skills": Query<PageQuery & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
   "POST /api/v1/skill-imports/preview": Command<SkillPreviewInput, SkillPreview>;
   "POST /api/v1/skill-imports": Command<SkillImportInput, SkillImportResult>;
+  "PUT /api/v1/skills/{skill}/access": Command<SkillAccessInput, SkillSnapshot>;
   "PUT /api/v1/skills/{skill}/local-watch": Command<SkillLocalWatchInput, SkillSnapshot>;
   "GET /api/v1/skills/{skill}/versions": Query<PageQuery & { project_id?: ID }, SkillVersions>;
   "POST /api/v1/skills/{skill}/rollback": Command<SkillRollbackInput, SkillSnapshot>;

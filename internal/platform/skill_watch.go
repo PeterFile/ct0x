@@ -42,7 +42,7 @@ func currentLocalSkill(r domain.Reader, project, id domain.ID) (localSkillTarget
 	if err != nil {
 		return target, err
 	}
-	if current.ID != id {
+	if current.ID != id || record.Access != nil && record.Access.Removed {
 		return target, changedWatch
 	}
 	watch, err := r.LocalSkillWatch(record.SourceURI)

@@ -14,7 +14,21 @@ const (
 	ProjectDraftSkill SkillSource = "project_draft"
 )
 
+type SkillAccess struct {
+	Version  int64 `json:"version"`
+	Disabled bool  `json:"disabled,omitempty"`
+	Removed  bool  `json:"removed,omitempty"`
+	BotIDs   []ID  `json:"bot_ids,omitempty"`
+}
+
+type SkillAccessInput struct {
+	Version *int64 `json:"version"`
+	Action  string `json:"action"`
+	BotIDs  []ID   `json:"bot_ids,omitempty"`
+}
+
 type SkillInput struct {
+	CurrentID   *ID    `json:"current_id,omitempty"`
 	Name        string `json:"name"`
 	Content     string `json:"content"`
 	ProjectID   ID     `json:"project_id,omitempty"`
@@ -23,6 +37,7 @@ type SkillInput struct {
 }
 
 type SkillSnapshot struct {
+	Access        *SkillAccess    `json:"access,omitempty"`
 	ID            ID              `json:"id"`
 	ProjectID     ID              `json:"project_id,omitempty"`
 	ChannelID     ID              `json:"channel_id,omitempty"`

@@ -263,6 +263,9 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 
 func selectImportedSkill(tx domain.Transaction, events *[]domain.Event, record domain.SkillSnapshot, currentID domain.ID, currentCommit string) (domain.SkillSnapshot, error) {
 	saved, err := saveSkillRecord(tx, events, record)
+	if saved.Access != nil && saved.Access.Removed {
+		return domain.SkillSnapshot{}, changedSkill
+	}
 	if err != nil || record.Commit == "" || record.ID == currentID && record.Commit == currentCommit {
 		return saved, err
 	}

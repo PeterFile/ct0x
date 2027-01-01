@@ -228,7 +228,7 @@ func selectedSessionSkills(scope domain.Scope, selected []string, data botSessio
 			return nil, err
 		}
 		for _, skill := range page.Items {
-			if skill.ProjectID != "" && skill.ProjectID != scope.ProjectID ||
+			if !skillAllowed(skill, data.ref.BotID) || skill.ProjectID != "" && skill.ProjectID != scope.ProjectID ||
 				skill.ChannelID != "" && skill.ChannelID != scope.ChannelID ||
 				skill.Source == domain.NativeSkill && data.ref.BotID != "" && data.ref.NodeID != data.nativeNode {
 				continue

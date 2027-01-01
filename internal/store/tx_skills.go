@@ -19,7 +19,8 @@ type skillMetadata struct {
 }
 
 const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
-	s.content_sha256,s.metadata_json,s.created_at`
+	s.content_sha256,s.metadata_json,s.created_at,
+	(SELECT policy FROM skill_access a WHERE a.source_kind=s.source_kind AND a.source_uri=s.source_uri)`
 
 const nativeSkillHost = `SELECT 1 FROM projects p JOIN execution_nodes n ON n.id=p.node_id WHERE n.is_default=1 AND p.id=`
 
@@ -47,7 +48,7 @@ const originalSkillSelect = skillProjection + `,'' FROM skill_snapshots s WHERE 
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
 	var watch domain.LocalSkillWatch
-	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &watch.ObservedSHA256, &s.Conflict, &s.Commit)
+	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), jsonInto(&s.Access), &watch.ObservedSHA256, &s.Conflict, &s.Commit)
 	s.LocalWatch = watch.State(s.ContentSHA256)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
 	s.SourceMissing = m.SourceMissing
@@ -62,14 +63,18 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 }
 
 func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
-	return r.listSkills(s, text, q, false)
+	return r.listSkills(s, text, q, "")
 }
 
 func (r repository) AvailableSkills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
-	return r.listSkills(s, text, q, true)
+	return r.listSkills(s, text, q, "imports")
 }
 
-func (r repository) listSkills(s domain.Scope, text string, q domain.PageQuery, currentImports bool) (domain.Page[domain.SkillSnapshot], error) {
+func (r repository) InstalledSkills(text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
+	return r.listSkills(domain.Scope{}, text, q, "installed")
+}
+
+func (r repository) listSkills(s domain.Scope, text string, q domain.PageQuery, filter string) (domain.Page[domain.SkillSnapshot], error) {
 	if text != "" {
 		if err := r.syncSearchIndex(); err != nil {
 			return domain.Page[domain.SkillSnapshot]{}, err
@@ -80,11 +85,15 @@ func (r repository) listSkills(s domain.Scope, text string, q domain.PageQuery, 
 		return domain.Page[domain.SkillSnapshot]{}, err
 	}
 	query, args := skillsStatement(s, text, ordered)
-	if currentImports {
-		query += ` AND (s.source_uri NOT GLOB 'import/*' OR s.id=(
+	if filter != "" {
+		current := `s.id=(
 			SELECT v.id FROM skill_snapshots v WHERE v.name=s.name AND v.project_id IS s.project_id
 				AND v.channel_id IS NULL AND v.source_kind=s.source_kind AND v.source_uri=s.source_uri
-			ORDER BY COALESCE(json_extract(v.metadata_json,'$.observed_at'),v.created_at) DESC,v.id DESC LIMIT 1))`
+			ORDER BY COALESCE(json_extract(v.metadata_json,'$.observed_at'),v.created_at) DESC,v.id DESC LIMIT 1)`
+		if filter == "imports" {
+			current = "(s.source_uri NOT GLOB 'import/*' OR " + current + ")"
+		}
+		query += " AND " + current
 	}
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
 }
@@ -151,6 +160,12 @@ func (r repository) SkillSourceLatest(s domain.Scope, source domain.SkillSource,
 		FROM skill_snapshots s WHERE project_id IS ? AND channel_id IS ? AND source_kind=? AND source_uri=?
 		ORDER BY observed_at DESC,id DESC LIMIT 1`,
 		nullZero(s.ProjectID), nullZero(s.ChannelID), source, sourceURI)
+}
+
+func (r repository) SaveSkillAccess(s domain.SkillSnapshot, access domain.SkillAccess) error {
+	return r.exec(`INSERT INTO skill_access(source_kind,source_uri,policy) VALUES(?,?,?)
+		ON CONFLICT(source_kind,source_uri) DO UPDATE SET policy=excluded.policy`,
+		s.Source, s.SourceURI, asJSON(access))
 }
 
 func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error {

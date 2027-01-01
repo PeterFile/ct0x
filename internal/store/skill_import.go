@@ -7,6 +7,12 @@ import (
 )
 
 const skillImportSchema = `
+CREATE TABLE IF NOT EXISTS skill_access (
+    source_kind TEXT NOT NULL,
+    source_uri TEXT NOT NULL,
+    policy TEXT NOT NULL CHECK(json_valid(policy)),
+    PRIMARY KEY(source_kind,source_uri)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS skill_imports (
     source_uri TEXT PRIMARY KEY NOT NULL,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
