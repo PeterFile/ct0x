@@ -182,14 +182,14 @@ export function dismissWrite(key: string) {
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
   const receipt = method === "POST" && path.split("?", 1)[0].endsWith("/receipt") &&
-    (isClient || terminalWrite.test(path.slice(0, -"/receipt".length)));
+    (isClient || terminalWrite.test(path.slice(0, -"/receipt".length)) || directReadPath.test(path.slice(0, -"/receipt".length)));
   const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
   const terminalAction = options.terminal && terminalWrite.exec(path)?.[2];
   if (terminalAction && signal?.aborted) {
     throw new ApiError(0, { code: "unavailable", message: "已失去终端控制，操作未发送。" });
   }
   const unknown = options.terminal ? "终端操作结果未知，请在「写入待确认」核对原请求。" :
-    !isClient ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
+    !isClient && !directReadPath.test(path) ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
     "附件上传结果未知，未添加到消息。" : "写入结果未知。请在「写入待确认」核对。";
   let response: Response;
   try {
@@ -651,6 +651,24 @@ function checkTaskCreationReceipt(write: Write, result: unknown) {
 }
 
 const terminalWrite = /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/terminal-runs(?:\/([\w-]+)\/(cancel|reconcile))?$/;
+const directReadPath = /^\/api\/v1\/direct-chats\/[\w-]+\/read$/;
+
+export function isLocalDirectRead({ method, path }: Pick<Write, "method" | "path">) {
+  return !isClient && method === "POST" && directReadPath.test(path);
+}
+
+function directReadSnapshot({ path, method, key, body, ...metadata }: Write) {
+  return JSON.stringify([path, method, key, body, metadata]);
+}
+
+export async function restoreDirectReadReceipts(signal: AbortSignal) {
+  const reads = unconfirmedWrites().filter(isLocalDirectRead);
+  await Promise.resolve();
+  for (const write of reads) {
+    if (signal.aborted) return;
+    await checkRemoteWrite(write, signal).catch(() => undefined);
+  }
+}
 
 export function isTerminalWrite({ method, path }: Write) {
   return method === "POST" && terminalWrite.test(path);
@@ -723,16 +741,27 @@ export async function checkRemoteWrite(write: Write, signal: AbortSignal, teamHo
   const { body, key } = write;
   const path = write.path.split("?", 1)[0];
   const original = { ...write, path };
-  const supported = isClient ? remoteCommand(original) : isTerminalWrite(write);
+  const localRead = isLocalDirectRead(write);
+  const supported = isClient ? remoteCommand(original) : isTerminalWrite(write) || localRead;
+  if (localRead && (!key || /[ ,\p{Cc}]/u.test(key) || new TextEncoder().encode(key).length > 128)) return;
   if (signal.aborted || !supported || !body || typeof body !== "object" ||
       path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
   if (!teamWriteMatchesHost(original, teamHostID)) return;
   if ((path === branchesPath || path.endsWith("/primary-chat")) &&
       (body as { team_host_id?: string }).team_host_id !== teamHostID) return;
-  const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));
+  const snapshot = localRead ? directReadSnapshot(write) : undefined;
+  const unchanged = () => {
+    const saved = unconfirmedWrites().filter(item => item.key === key);
+    if (localRead) return saved.length === 1 && directReadSnapshot(saved[0]) === snapshot;
+    return saved.some(item => JSON.stringify(item) === JSON.stringify(write));
+  };
   if (!unchanged()) return;
   const value = await fetchJSON(path + "/receipt" + write.path.slice(path.length), { method: "POST", key, body, signal });
   checkWorkspaceReceipt(original, value, true);
+  if (localRead && ((value as DirectChat).through_message_id !== (body as DirectChat).through_message_id ||
+      Object.keys(value as DirectChat).length !== 2)) {
+    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
+  }
   if (signal.aborted || !unchanged()) return;
   await dismissWrite(key);
   return value;
@@ -797,7 +826,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
-  if (previous && (isClient || isTerminalWrite(write))) {
+  const pendingRead = isLocalDirectRead(write) && pendingWrites().some(item => item.path === path && item.method === method &&
+    (item.body as DirectChat)?.through_message_id === (body as DirectChat).through_message_id);
+  if (pendingRead || previous && (isClient || isTerminalWrite(write))) {
     throw new ApiError(409, { code: "conflict", message: "写入待确认，请先核对结果。" });
   }
   const saved = updateJournal(write.key, write);
