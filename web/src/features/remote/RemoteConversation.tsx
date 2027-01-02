@@ -228,7 +228,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     }
   }
 
-  return <section className="client-reader" aria-label={row.title}>
+  return <section className="client-reader" data-bubbles={!!scope || undefined} aria-label={row.title}>
     <header>
       <Button variant="icon" aria-label={t("返回会话列表")} data-tip={t("返回")} onClick={back}><Icon name="back" size={18} /></Button>
       <h2>{row.title}</h2><small>{row.detail}</small>
@@ -251,7 +251,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
           const at = new Date(message.created_at);
           const before = prev && new Date(prev.created_at);
           const delta = before && at.getTime() - before.getTime();
-          const divider = row.group && (gap || !before || at.toDateString() !== before.toDateString() || delta < 0 || delta >= 7 * 60_000);
+          const divider = scope && (gap || !before || at.toDateString() !== before.toDateString() || delta < 0 || delta >= 7 * 60_000);
           const grouped = prev && !gap && !divider && prev.sender_id === message.sender_id && prev.inherited_author === message.inherited_author &&
             prev.source_kind === message.source_kind && prev.created_at?.slice(0, 10) === message.created_at?.slice(0, 10);
           const kind = message.sender_id === "user" ? "user" : message.source_kind === "platform" ? "system" : "member";
@@ -261,7 +261,9 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
           const bot = kind === "member" ? participants?.get(message.sender_id) : undefined;
           const joined = row.group && kind === "system" && message.content.match(/^(.+) (加入了群聊|退出了群聊)$/su);
           const quote = message.reply_to_message_id && messages?.get(message.reply_to_message_id);
+          const outgoing = !!scope && kind === "user" && !message.inherited_author;
           const route = message.route;
+          const status = route && (route.status === "pending" ? t("正在安排") : routeText(route, undefined, false, false).text);
           const outcomes = route && routeDelivery(route).outcomes;
           return <Fragment key={message.id}>
             {gap && <Button variant="link" disabled={!online || !!feed.paging} onClick={() => void feed.loadPage(gap)}>
@@ -273,14 +275,15 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
             {joined ? <p className="client-group-date" data-message={message.id}>
               <BotLink memberId={message.sender_id}>{joined[1]}</BotLink> {t(joined[2] === "加入了群聊" ? "加入了群聊" : "退出了群聊")}
             </p> : <article data-message={message.id} data-grouped={!!grouped} data-team-group={row.group && !readOnly || undefined}
-              aria-description={row.group ? formatDateTime(message.created_at) : undefined}>
-              {!grouped && <div className="client-author">
+              data-outgoing={scope && kind !== "system" ? outgoing : undefined}
+              aria-description={scope ? formatDateTime(message.created_at) : undefined}>
+              {outgoing ? <span className="sr-only">{author}</span> : !grouped && <div className="client-author">
                 <BotLink memberId={bot && !message.inherited_author ? message.sender_id : ""} author={authors?.get(message.sender_id)} plain>
                   {bot ? <Portrait appearance={storedAppearance(bot.id, bot.avatar)} seed={bot.id} size={32} />
                     : <Avatar kind={kind} id={message.sender_id} size={32} />}
                   <MemberName id={message.sender_id} tinted={kind === "member"}>{author}</MemberName>
                 </BotLink>
-                {!row.group && <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>}
+                {!scope && <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>}
               </div>}
               {quote && <div className="client-group-quote"><span>
                 <TeamQuoteAuthor sender={quote.sender_id} names={names} /> · {quote.content}
@@ -289,7 +292,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
                 names={mentions} recipients={message.recipient_member_ids}
                 groupAddress={!!team && !message.task_id && !message.subarea_id && kind === "user"}
                 onPreview={!readOnly && online ? setPreview : undefined} />
-              {route && <small>{route.status === "pending" ? t("正在安排") : routeText(route, undefined, false, false).text}</small>}
+              {status && <small>{status}</small>}
               {!!outcomes?.length && <DeliveryOutcomes outcomes={outcomes} names={names} />}
               {row.group && !readOnly && kind !== "system" && <Button variant="icon" className="client-group-reply"
                 aria-label={t("回复 {0}", author)} data-tip={t("回复")} disabled={!online}

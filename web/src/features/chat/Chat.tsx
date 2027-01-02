@@ -418,7 +418,7 @@ export function Chat({
   const hasExperience = Boolean(onOpenExperience);
   const hasAnswer = Boolean(onAnswer);
   const retiredChatId = direct?.read_only ? direct.id : undefined;
-  const timeDividers = Boolean(direct || botGroup && !subareaId);
+  const timeDividers = !!direct || !subareaId;
   const locale = useLocale();
   const requireCtrl = useSendKey() === "ctrl";
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
@@ -1325,7 +1325,7 @@ export function Chat({
     <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
   const discussion = <div className={composerOnly ? "task-composer" : "discussion-feed"} data-direct={!!direct || undefined}
-    data-time-dividers={timeDividers || undefined} style={direct ? {
+    data-bubbles={timeDividers || undefined} style={direct ? {
       "--direct-tint": identity.tint.color,
       "--direct-intensity": ["yellow", "cyan", "green"].includes(identity.tint.id) ? "58%" : "75%",
     } as React.CSSProperties : undefined}>
@@ -1377,9 +1377,10 @@ export function Chat({
               direct={direct} unavailable={questionChecking || !!questionError}
               focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
-            const timestamp = !timeDividers && <time dateTime={message.created_at}>
+            const replying = draft.quote?.id === message.id;
+            const metadata = timeDividers ? replying && <span className="sr-only">{t("正在回复此消息")}</span> : <time dateTime={message.created_at}>
               <Button type="button" variant="link" className="message-time" aria-label={t("发送于 {0}", stamp)} data-tip={stamp} data-tip-on-click>{time}</Button>
-              {draft.quote?.id === message.id && <span className="reply-marker">
+              {replying && <span className="reply-marker">
                 <Icon name="reply" size={14} /><span className="sr-only">{t("正在回复此消息")}</span>
               </span>}
             </time>;
@@ -1486,7 +1487,7 @@ export function Chat({
                 {separators}
                 <article className="message member-notice" aria-description={sentAt} data-bot-group={botGroup || undefined} data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                   aria-current={timeline.located === message.id ? "location" : undefined}
-                  data-grouped={false} data-replying={draft.quote?.id === message.id}
+                  data-grouped={false} data-replying={replying}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                   {!botGroup && <span className="member-notice-mark" aria-hidden="true" />}
                   <div className="message-body">
@@ -1497,7 +1498,7 @@ export function Chat({
                         creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
                       />
                     </span>
-                    {timestamp}
+                    {metadata}
                   </div>
                   <div className="message-actions">{actions}</div>
                 </article>
@@ -1507,14 +1508,15 @@ export function Chat({
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={focusable ? -1 : undefined}
                 data-inherited={inherited || undefined}
+                data-bubble={timeDividers && (!!direct || outgoing || message.source_kind === "member" && !notice && !decision) || undefined}
                 data-system={direct && message.source_kind === "platform" && !inherited && !decision || undefined}
                 aria-description={sentAt}
                 aria-current={timeline.located === message.id ? "location" : undefined}
-                data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}
+                data-grouped={grouped} data-outgoing={outgoing} data-replying={replying}
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {(grouped || outgoing) && timestamp}
+                {(grouped || outgoing) && metadata}
                 <div className="message-body">
                   {grouped || outgoing || direct && !inherited && !fromPeer ? <span className="sr-only">{label(message)}{author && " " + author.description}</span> : <header>
                     {fromPeer && !inherited ? <BotLink botId={message.sender_id} plain>
@@ -1538,7 +1540,7 @@ export function Chat({
                         {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
                       </span>
                     </span>}
-                    {timestamp}
+                    {metadata}
                   </header>}
                   {direct && !inherited && message.source_kind === "platform" && message.routine_notice ? <RoutineNotice content={message.content} chat={readOnly ? undefined : direct} message={message.id} /> :
                     direct && !inherited && message.source_kind === "platform" && message.has_routine && !readOnly ? null :
@@ -2004,8 +2006,8 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const { outcomes, queue } = routeDelivery(route);
   const failed = route.status === "unavailable" || route.steer_state === "unknown" || queue === "suppressed" ||
     outcomes?.some(item => !["delivered", "queued", "steered", "collecting", "awaiting_decision"].includes(item.status));
-  const showOutcomes = outcomes && (outcomes.length > 1 || (outcomes.length > 0 && !!message.recipient_member_ids?.length) || outcomes.some(item =>
-    item.reason || !["delivered", "queued", "steered"].includes(item.status)));
+  const showOutcomes = outcomes && outcomes.length > 0 && ((route.delivery_outcomes?.length ?? 0) > 1 ||
+    !!message.recipient_member_ids?.length || outcomes.some(item => item.reason || !["queued", "steered"].includes(item.status)));
   if (!text && !showOutcomes && !recovery && !canReroute && !failed) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>

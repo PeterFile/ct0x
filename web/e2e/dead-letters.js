@@ -107,8 +107,8 @@ async page => {
     const original = timeline.locator('[data-located="true"]').filter({ hasText: "请核对周五的出库数量" });
     await original.waitFor();
     await timeline.getByText("已收到", { exact: true }).waitFor();
-    await original.getByText(/已投递/).first().waitFor();
-    if (await original.getByText(/本次未安排|重新安排|查看死信/).count()) throw Error("原消息仍显示已经处理的失败");
+    await original.getByText(/本次未安排|重新安排|查看死信/).first().waitFor({ state: "hidden" });
+    if (await original.getByText(/已投递|本次未安排|重新安排|查看死信/).count()) throw Error("原消息仍显示已经处理的投递状态");
     await page.screenshot({ path: "delivered.png" });
     return "dead-letters-e2e passed " + statuses.join();
   } catch (error) {

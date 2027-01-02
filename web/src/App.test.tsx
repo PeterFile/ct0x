@@ -2932,20 +2932,21 @@ it("同版答复与待决只算一项，旧版写入和新的决定分别计入�
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });
 
-it("时间提示显示到秒，按 Escape 收起后保留当前消息的焦点", async () => {
+it("频道消息的完整时间只在操作菜单显示，按 Escape 收起后焦点回到菜单入口", async () => {
   const { feed } = setup();
   feed[0] = { ...message, created_at: "2026-12-02T10:14:25" };
   render(<App />);
   await openChannel();
-  const time = await screen.findByRole("button", { name: "发送于 2026/12/2 10:14:25" });
-  expect(time).toHaveTextContent("10:14");
-  time.focus();
-  expect(screen.queryByRole("tooltip")).toBeNull();
-  fireEvent.click(time);
-  expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/2 10:14:25");
-  fireEvent.keyDown(time, { key: "Escape" });
-  expect(screen.queryByRole("tooltip")).toBeNull();
-  expect(time).toHaveFocus();
+  const row = (await screen.findByText(message.content)).closest("article")!;
+  expect(row.querySelector("time")).toBeNull();
+  const trigger = within(row).getByRole("button", { name: "消息操作" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu", { name: "消息操作" });
+  expect(within(menu).getByText("发送于 2026/12/2 10:14:25")).toBeVisible();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu", { name: "消息操作" })).toBeNull();
+  expect(trigger).toHaveFocus();
 });
 
 it("切换设置页和退出时保留侧栏入口、Bot 选项、任务详情和消息草稿", async () => {
@@ -3454,7 +3455,7 @@ describe("运行中消息", () => {
     await waitFor(() => expect(writes[0]?.body).toEqual({ content: "另一个问题 @林青", recipient_member_ids: [author.id] }));
   });
 
-  it("部分收件人停止投递时逐项显示收件人与原因", async () => {
+  it("部分收件人停止投递时只显示异常收件人与原因", async () => {
     const { feed } = setup();
     feed.push({ ...message, id: "receipts", sender_id: "user", source_kind: "local_user_chat", sequence: 2, content: "分别核对",
       route: { status: "resolved", queue_state: "suppressed", delivery_outcomes: [
@@ -3464,7 +3465,8 @@ describe("运行中消息", () => {
     render(<App />);
     await openChannel();
     const receipts = await screen.findByLabelText("逐人投递结果");
-    expect(receipts).toHaveTextContent("林青 前端 已投递");
+    expect(receipts).not.toHaveTextContent("林青 前端");
+    expect(receipts).not.toHaveTextContent("已投递");
     expect(receipts).toHaveTextContent("林青 后端 已停止投递");
     expect(receipts).toHaveTextContent("成员已退出任务");
   });

@@ -91,7 +91,7 @@ function fixture(initial: object = selected, workspace = false, legacy = false, 
           { ...message, id: "second", sender_id: "current", sequence: 3, content: "重入后正文", reply_to_message_id: "first" },
           { ...message, id: "send", sender_id: "user", sequence: 4, source_kind: "local_user_chat",
             content: "请成员1协助", recipient_member_ids: ["old"], route: { status: "resolved",
-              delivery_outcomes: [{ status: "delivered", recipient_member_id: "peer" }] } },
+              delivery_outcomes: [{ status: "delivered", recipient_member_id: "old" }, { status: "failed", recipient_member_id: "peer" }] } },
         ]));
       }
     }
@@ -855,6 +855,10 @@ it("从已发点名、引用、进群通知、投递、正文和完成状态查�
       expect(link(selector)?.querySelector("svg")).toBeTruthy();
     }
   });
+  const sent = document.querySelector("[data-message=send]")!;
+  expect(sent).not.toHaveTextContent("已投递");
+  expect(sent).toHaveTextContent("投递失败");
+  expect(sent.querySelector("time")).toBeNull();
   const before = app.calls.length;
   fireEvent.click(link("[data-message=second] .client-group-quote")!);
   const panel = within(await screen.findByRole("dialog", { name: "团队 Bot 公开资料" }));

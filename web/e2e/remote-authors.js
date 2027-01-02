@@ -75,7 +75,7 @@ async page => {
   await inspect(former, "编辑", "svg", "协作主机", "author-profile-desktop");
   await inspect(active, "编辑", "strong");
   await inspect(prior.locator(".message-mentions button"), "编辑", "strong");
-  await inspect(prior.locator(".delivery-outcomes button"), "编辑", "svg");
+  if (await prior.locator(".delivery-outcomes").count()) throw Error("成功投递后仍显示回执");
   await inspect(prior.locator(".chat-markdown p button"), "研究员", "strong");
   await inspect(membership.filter({ hasText: "校对员" }).locator("button"), "校对员", "svg");
   await inspect(membership.filter({ hasText: "退出了群聊" }).locator("button"), "编辑", "strong");
@@ -103,6 +103,6 @@ async page => {
   await button(page, /团队选题.*团队群聊/).click();
   await inspect(membership.filter({ hasText: "编辑" }).locator("button"), "编辑", "svg", "第二团队", "author-other-team");
   if (await former.count() || await discussion.count() || await active.count() || await profile.count()) throw Error("另一团队仍有旧消息或资料");
-  if (forbidden.length || opened.length !== 11) throw Error("资料打开次数或远程访问范围错误");
+  if (forbidden.length || opened.length !== 10) throw Error("资料打开次数或远程访问范围错误");
   return "remote-authors-e2e passed";
 }
