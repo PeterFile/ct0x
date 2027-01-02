@@ -103,6 +103,7 @@ export const t = translator({
   "占比": "Share",
   "另有 {0} 项无消耗": "Other items with no usage: {0}",
   "正在刷新用量…": "Refreshing usage…",
+  "当前显示 {0}，正在刷新…": "Showing {0} while refreshing…",
   "清除筛选": "Clear filters",
   "仅含 {0} 天记录": "Days with records: {0}",
   "整轮汇总": "Turn summary",

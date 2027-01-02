@@ -53,7 +53,10 @@ async page => {
   await add.getByRole("combobox", { name: "起草 Agent" }).selectOption({ label: "总管" });
   await add.getByRole("textbox", { name: "描述一个新技能" }).fill("请核对所有引用的来源。");
   await button("生成草稿").click();
-  await add.getByRole("textbox", { name: "工作方式" }).waitFor();
+  const instructions = add.getByRole("textbox", { name: "工作方式" });
+  const content = [await instructions.inputValue(), "## 核对示例", "| 类型 | 来源 |\n| --- | --- |\n| 文档 | 引用 |",
+    "```text\n" + "长行".repeat(100) + "\n" + "检查引用\n".repeat(42) + "```"].join("\n\n");
+  await instructions.fill(content);
   const read = () => page.evaluate(async () => {
     const response = await fetch("/api/v1/installed-skills?q=check-list");
     if (!response.ok) throw Error("未能读取技能");
@@ -84,7 +87,21 @@ async page => {
     await trigger.click();
     await detail.getByRole("heading", { name: skill }).waitFor();
     await visible(detail, "详情 " + width);
+    const body = detail.getByRole("region", { name: "技能正文" });
+    await visible(body, "正文 " + width);
+    await body.getByRole("heading", { name: "核对示例", level: 2 }).waitFor();
+    await body.getByRole("table").waitFor();
+    const bounds = await body.evaluate(node => ({
+      width: node.clientWidth,
+      nested: [node, ...node.querySelectorAll("pre")].some(el => el.scrollHeight > el.clientHeight + 1),
+    }));
+    if (bounds.width < Math.min(600, width - 72) || bounds.nested) throw Error("正文过窄或被截断 " + JSON.stringify(bounds));
     await page.screenshot({ path: "detail-" + width + ".png" });
+    await detail.getByText("编辑技能", { exact: true }).click();
+    const editor = detail.getByRole("textbox", { name: "工作方式" });
+    if (await editor.inputValue() !== content) throw Error("编辑时技能原文发生变化");
+    await detail.getByText("沿用 Agent 已有权限，不会新增授权。", { exact: true }).waitFor();
+    await button("确认保存").click({ trial: true });
     await page.keyboard.press("Escape");
     await detail.waitFor({ state: "hidden" });
     if (!await trigger.evaluate(node => node === document.activeElement)) throw Error("关闭抽屉没有回到触发器");

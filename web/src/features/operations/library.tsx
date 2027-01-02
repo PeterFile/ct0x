@@ -93,7 +93,7 @@ export function SkillDetail({ context, write, selected, onSaved }: ViewProps & {
     onSaved(savedId);
   }
   return <Data {...detail} label={t("技能详情")} skeleton="detail" data={skill} error={error}>{skill && <>
-    <SkillRecord skill={skill} key={skill.id} />
+    <SkillRecord skill={skill} key={skill.id} reader={!context.scope} />
     {!context.scope && !skill.access?.removed && <SkillScope key={skill.access?.version ?? 0} context={{ ...context, readOnly: detail.loading || context.readOnly }} skill={skill} write={write} />}
     {!context.scope && !skill.access?.removed && skill.source === "user" && skill.source_uri === "user///" + skill.name &&
       !skill.resources?.length && !skill.tools?.length && !skill.compatibility && skill.content !== undefined &&
@@ -266,7 +266,8 @@ function GlobalSkills({ context, write }: ViewProps) {
         <ul className="skill-list">{removed.map(row)}</ul>
       </Disclosure>}
     </Data>
-    {selected !== undefined && <Modal key={String(opening)} open title={opening ? t("添加技能") : t("技能详情")}
+    {selected !== undefined && <Modal key={String(opening)} open className={opening ? undefined : "skill-reader"}
+      title={opening ? t("添加技能") : t("技能详情")}
       trigger={trigger.current ?? searchRef.current} busy={write.busy} onDismiss={() => openSkill(undefined)}
       closeLabel={t("关闭技能详情")} dismissOnBackdrop={!opening} bodyClassName="skill-subview">
       <div ref={context.feedbackSlot} />

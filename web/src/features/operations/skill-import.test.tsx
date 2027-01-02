@@ -65,6 +65,7 @@ it("工作区先预览正文和资源，明确选择新增及更新项，跳过�
   expect(watchToggle()).toHaveAccessibleDescription("本地文件变化时仅提示，预览并确认后才会更新。");
   fireEvent.click(screen.getByText("监听本地更新"));
   expect(watchToggle()).toBeChecked();
+  expect(row.getByText("工具权限")).toBeVisible();
   expect(row.getByText("references/审核.md")).toBeVisible();
   fireEvent.click(row.getByText("查看技能正文"));
   expect(row.getByText("逐项核对")).toBeVisible();
@@ -663,8 +664,8 @@ it("切换来源或当前版本后拒绝旧授权，跨范围历史不显示，�
   fireEvent.click(version.getByRole("button"));
   expect(button("回滚到此版本")).toBeDisabled();
   fireEvent.click(button("查看当前版本"));
-  fireEvent.click(await screen.findByText("查看工作方式"));
   expect(await screen.findByText("新版本")).toBeVisible();
+  expect(screen.getByRole("region", { name: "技能正文" })).toHaveTextContent("新版本");
   expect(request.mock.calls.some(([path]) => path === imports || path.endsWith("/rollback"))).toBe(false);
 });
 

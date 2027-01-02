@@ -418,6 +418,8 @@ export const t = translator({
   "来源缺失": "Missing source",
   "名称冲突": "Name conflict",
   "技能正文": "Skill content",
+  "技能正文暂不可用。": "Skill content is unavailable.",
+  "此技能没有正文。": "This skill has no content.",
   "兼容环境": "Compatibility",
   "工具": "Tools",
   "，": ", ",

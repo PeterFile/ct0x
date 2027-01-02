@@ -82,7 +82,7 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
           </button>
           {isOpen && <div className="skill-version-body">
             {item.description && <p>{item.description}</p>}
-            <SkillContents skill={item} preview previous={skill} />
+            <SkillContents skill={item} mode="preview" previous={skill} />
             {!active && <div className="skill-version-actions">
               <Button variant="secondary" size="sm" type="button" aria-expanded={openConfirm} disabled={disabled}
                 onClick={() => setConfirming(openConfirm ? undefined : item.id)}>

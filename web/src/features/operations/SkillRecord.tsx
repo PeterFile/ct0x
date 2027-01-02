@@ -1,4 +1,5 @@
 import { t } from "../../i18n/ops";
+import { MessageContent } from "../chat/MessageContent";
 import { importKind, localWatch } from "../../api/skills";
 import type { SkillLocation, SkillSnapshot } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
@@ -44,23 +45,36 @@ export function SkillOrigin({ source }: { source: SkillLocation }) {
   ]} />;
 }
 
-export function SkillContents({ skill, preview, previous }: { skill: SkillSnapshot; preview?: boolean; previous?: SkillSnapshot }) {
+function SkillMarkdown({ content }: { content?: string }) {
+  return <div className="skill-markdown" role="region" aria-label={t("技能正文")}>
+    {content?.trim() ? <MessageContent path="" content={content} staticLinks /> :
+      <p className="skill-description">{content === undefined ? t("技能正文暂不可用。") : t("此技能没有正文。")}</p>}
+  </div>;
+}
+
+export function SkillContents({ skill, mode, previous }: {
+  skill: SkillSnapshot; mode: "preview" | "reader" | "summary"; previous?: SkillSnapshot;
+}) {
+  const preview = mode === "preview";
   const added = previous && skill.tools?.filter(tool => !previous.tools?.includes(tool));
   const text = useScrollableContent<HTMLPreElement>(skill.content);
-  const body = skill.content !== undefined && <pre ref={text} className="skill-body" aria-label={t("技能正文")}>{skill.content}</pre>;
+  const tools = mode !== "reader" && (skill.tools?.join(t("，")) || t("沿用 Agent 已有权限，不会新增授权。"));
   return <>
     <Facts rows={[
-      [t("兼容环境"), skill.compatibility], [t("工具权限"), skill.tools?.join(t("，")) || t("沿用 Agent 已有权限，不会新增授权。")],
+      [t("兼容环境"), skill.compatibility], [t("工具权限"), tools],
       [t("资源"), skill.resources?.join(t("，")) || (preview ? t("无") : undefined)],
     ]} />
     {!!added?.length && <AlertBanner size="sm" variant="warning" title={t("新增工具要求：{0}", added.join(t("，")))}>
       {t("沿用 Agent 已有权限，不会新增授权。")}
     </AlertBanner>}
-    {body && <Disclosure label={preview ? t("查看技能正文") : t("查看工作方式")}>{body}</Disclosure>}
+    {mode === "reader" ? <SkillMarkdown content={skill.content} /> :
+      skill.content !== undefined && <Disclosure label={preview ? t("查看技能正文") : t("查看工作方式")}>
+        <pre ref={text} className="skill-body" aria-label={t("技能正文")}>{skill.content}</pre>
+      </Disclosure>}
   </>;
 }
 
-export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
+export function SkillRecord({ skill, reader }: { skill: SkillSnapshot; reader?: boolean }) {
   const hasContent = skill.content !== undefined;
   return <>
     <div className="skill-identity">
@@ -74,6 +88,6 @@ export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
       title={hasContent ? t("来源缺失，已保留当前版本") : t("来源缺失")}>
       {hasContent && t("原有绑定保持不变。请检查来源后再更新。")}
     </AlertBanner> : skill.conflict && <AlertBanner size="sm" variant="warning" title={t("名称冲突")} />}
-    <SkillContents skill={skill} />
+    <SkillContents skill={skill} mode={reader ? "reader" : "summary"} />
   </>;
 }

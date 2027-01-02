@@ -21,7 +21,7 @@ import { linkUsage, presets, readUsageFilters, summaryPath, type Group, type Usa
 import { UsageTrend } from "./UsageTrend";
 import "./usage.css";
 
-function Summary({ totals }: Pick<UsageSummaryReport, "totals">) {
+function Summary({ totals, refreshing }: Pick<UsageSummaryReport, "totals"> & { refreshing?: string }) {
   const tokens = tokenReading(totalTokens(totals), totals.incomplete);
   const actual = totals.actual_costs > 0 && Number.isFinite(totals.actual_usd);
   const estimate = totals.estimated_costs > 0 && Number.isFinite(totals.estimated_usd);
@@ -37,7 +37,10 @@ function Summary({ totals }: Pick<UsageSummaryReport, "totals">) {
         data-tip-on-click="also">{totals.completed_tasks == null ? t("暂不可用") : count(totals.completed_tasks)}</span>} />
       <StatCard as="definition" label={!actual && estimate ? t("估算费用") : t("费用")} long={amount.length > 9} value={amount} />
     </dl>
-    {cost !== undefined && !!partial && <small>{t("部分费用待确认")}</small>}
+    <div className="usage-notes">
+      {refreshing && <span role="status">{refreshing}</span>}
+      {cost !== undefined && !!partial && <small>{t("部分费用待确认")}</small>}
+    </div>
   </div>;
 }
 
@@ -70,33 +73,36 @@ function namedShares(rows: UsageShare[] = [], fallback: string) {
   });
 }
 
-function Distribution({ filters, rows, incomplete, changeGroup, select }: {
-  filters: UsageFilters; rows?: UsageShare[]; incomplete?: boolean; changeGroup: (group: Group) => void; select: (row?: UsageShare) => void;
+function Distribution({ filters, active, rows, incomplete, changeGroup, select }: {
+  filters: UsageFilters; active: UsageFilters; rows?: UsageShare[]; incomplete?: boolean; changeGroup: (group: Group) => void; select: (row?: UsageShare) => void;
 }) {
   const { group, selected } = filters;
   const entries = namedShares(rows, group === "model" ? t("未报告模型") : t("未归属"));
   const positive = entries.filter(row => row.value > 0);
   const zeroCount = entries.length - positive.length;
   const height = positive.length === 1 ? 48 : Math.min(276, 28 + positive.length * 36);
-  const matching = rows?.filter(row => matches(row, filters) && totalTokens(row) > 0);
+  const matchingRows = (scope: UsageFilters) => rows?.filter(row => matches(row, scope) && totalTokens(row) > 0);
+  const matching = matchingRows(filters);
+  const requested = active === filters ? matching : matchingRows(active);
+  const toggle = requested?.length === 1 ? requested[0].id : undefined;
   const chosen = matching?.length === 1 ? positive.find(row => row.id === matching[0].id) : undefined;
   const caption = matching?.length ? chosen?.label ?? (selected || t("未报告模型")) : undefined;
   const selector = useRef<HTMLButtonElement>(null);
   return <section className="usage-ranking" aria-label={t("用量分布")}>
     <header>
       <h3>{t("用量分布")}</h3>
+      {selected !== undefined && <div className="usage-selection">
+        <span>{caption ? t("已筛选 {0}", caption) : rows ? t("当前范围内没有所选分类的用量。") : t("正在刷新用量…")}</span>
+        <Button variant="link" disabled={group !== active.group} onClick={() => { selector.current?.focus(); select(); }}>{t("清除筛选")}</Button>
+      </div>}
       <SegmentedControl compact label={t("分组")} value={group} activeRef={selector} onChange={changeGroup}
         items={[{ value: "model", label: t("按模型") }, { value: "agent", label: t("按 Agent") }]} />
     </header>
-    {selected !== undefined && <div className="usage-selection">
-      <span>{caption ? t("已筛选 {0}", caption) : rows ? t("当前范围内没有所选分类的用量。") : t("正在刷新用量…")}</span>
-      <Button variant="link" onClick={() => { selector.current?.focus(); select(); }}>{t("清除筛选")}</Button>
-    </div>}
     {rows && (positive.length ? <>
-      <div style={{ height }}>
-        <Treemap key={group} aria-label={t("{0} Token 占比", group === "model" ? t("模型") : "Agent")} data={positive}
+      <div style={{ height }} inert={group !== active.group}>
+        <Treemap aria-label={t("{0} Token 占比", group === "model" ? t("模型") : "Agent")} data={positive}
           labelMode="share" valueLabel="Token" shareLabel={t("占比")} format={exactTokens}
-          selection={{ selected: chosen?.id, select: id => select(id === chosen?.id ? undefined : rows.find(row => row.id === id)) }} />
+          selection={{ selected: chosen?.id, select: id => select(id === toggle ? undefined : rows.find(row => row.id === id)) }} />
       </div>
       {zeroCount > 0 && <p className="usage-zero-note">{t("另有 {0} 项无消耗", count(zeroCount))}</p>}
     </> : <EmptyState compact variant="no-results" announce={false} title={incomplete ? t("暂不可用") : t("当前范围没有 Token 消耗。")} />)}
@@ -106,14 +112,15 @@ function Distribution({ filters, rows, incomplete, changeGroup, select }: {
 export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const [filters, setFilters] = useState(readUsageFilters);
   const [readWhileConnecting, setReadWhileConnecting] = useState(false);
-  const [previous, setPrevious] = useState<{ base: string; rankings: UsageSummaryReport["rankings"] }>();
+  const [previous, setPrevious] = useState<{ filters: UsageFilters; report: UsageSummaryReport }>();
   const [cleared, setCleared] = useState(false);
   const changedPeriod = useRef<UsageFilters["period"]>(undefined);
   const budgetButton = useRef<HTMLButtonElement>(null);
-  const { period, group, account, member, selected, budgets, invalid } = filters;
+  const { period, group, selected, budgets, invalid } = filters;
   useEffect(() => {
     function restore() {
       if (readView().page !== "usage") return;
+      changedPeriod.current = undefined;
       setCleared(false);
       setFilters(readUsageFilters());
     }
@@ -122,7 +129,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   }, []);
   useEffect(() => linkUsage(filters, true), [filters]);
 
-  const waiting = context.usageConnecting && !readWhileConnecting;
+  const waiting = !!context.usageConnecting && !readWhileConnecting && !previous;
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setReadWhileConnecting(true), 500);
@@ -130,37 +137,48 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   }, [waiting]);
   const path = !invalid && !waiting ? summaryPath(filters) : "";
   const { data, error, status, loading, retry } = useRead<UsageSummaryReport>(context, path, "retain");
-  const base = JSON.stringify([period, group, account, member]);
+  const denied = status === 401 || status === 403;
+  const retain = !invalid && (!status || status >= 500);
   useLayoutEffect(() => {
-    if (data) setPrevious({ base, rankings: data.rankings });
-    else if (!loading) setPrevious(undefined);
-  }, [base, data, loading]);
-  const rankings = data?.rankings ?? (loading && previous?.base === base ? previous.rankings : undefined);
-  useEffect(() => {
-    if (!data || changedPeriod.current !== period) return;
-    changedPeriod.current = undefined;
-    if (selected === undefined || data.totals.incomplete || data.rankings[group]?.some(row => matches(row, filters) && totalTokens(row) > 0)) return;
-    setCleared(true);
-    setFilters({ ...filters, selected: undefined, provider: undefined });
-  }, [data, filters, group, period, selected]);
+    if (!data) {
+      if (!retain) setPrevious(undefined);
+      return;
+    }
+    if (changedPeriod.current === period) {
+      changedPeriod.current = undefined;
+      if (selected !== undefined && !data.totals.incomplete && !data.rankings[group]?.some(row => matches(row, filters) && totalTokens(row) > 0)) {
+        setCleared(true);
+        setFilters({ ...filters, selected: undefined, provider: undefined });
+        return;
+      }
+    }
+    setPrevious({ filters, report: data });
+  }, [data, filters, retain, group, period, selected]);
+  const fallback = !data && retain ? previous : undefined;
+  const visible = fallback?.filters ?? filters;
+  const report = data ?? fallback?.report;
+  const rankings = report?.rankings;
+  const { account, member } = visible;
   const accounts = namedShares(rankings?.account?.map(accountName), t("未归属"));
   const currentMember = namedShares(rankings?.member, t("成员")).find(row => row.id === member);
   const dates = presets();
-  const applicable = dates.filter(item => item.period.from === period.from && item.period.to === period.to);
-  const preset = applicable.find(item => item.value === filters.preset) ?? applicable[0];
-  const range = period.from ? t("{0} 至 {1}", period.from, period.to) : t("全部日期");
-  const denied = status === 401 || status === 403;
+  const applicable = dates.filter(item => item.period.from === visible.period.from && item.period.to === visible.period.to);
+  const preset = applicable.find(item => item.value === visible.preset) ?? applicable[0];
+  const range = visible.period.from ? t("{0} 至 {1}", visible.period.from, visible.period.to) : t("全部日期");
+  const active = error && !loading ? visible : filters;
+  const displayedAccount = account ? accounts.find(row => row.id === account)?.label ?? t("所选账号") : t("全部账号");
+  const refreshing = account === active.account ? t("正在刷新用量…") : t("当前显示 {0}，正在刷新…", displayedAccount);
   function update(patch: Partial<UsageFilters>) {
     setCleared(false);
-    changedPeriod.current = patch.period;
-    const next = { ...filters, ...patch };
+    if (patch.period) changedPeriod.current = patch.period;
+    const next = { ...active, ...patch };
     if (next.selected === undefined || next.group !== "model") next.provider = undefined;
     linkUsage(next);
     setFilters(next);
     if (error && !next.invalid && summaryPath(next) === path) retry();
   }
 
-  return <div className="usage">
+  return <div className="usage" aria-busy={loading || waiting}>
     <SettingsHeader title={t("用量分析")} actions={
       <Button ref={budgetButton} variant="secondary" size="sm" onClick={() => update({ budgets: true })}>{t("设置消费上限")}</Button>
     } />
@@ -173,9 +191,9 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
       <div className="usage-query">
         <SegmentedControl compact label={t("日期范围")} className="usage-presets" items={dates} value={preset?.value}
           onChange={value => update({ period: dates.find(date => date.value === value)!.period, preset: value })} />
-        <Select aria-label={t("账号")} value={account ?? ""} onChange={event => update({ account: event.target.value || undefined, selected: undefined })}>
+        <Select aria-label={t("账号")} value={active.account ?? ""} onChange={event => update({ account: event.target.value || undefined, selected: undefined })}>
           <option value="">{t("全部账号")}</option>
-          {account && !accounts.some(row => row.id === account) && <option value={account}>{t("所选账号")}</option>}
+          {active.account && !accounts.some(row => row.id === active.account) && <option value={active.account}>{t("所选账号")}</option>}
           {accounts.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
         </Select>
         <span className={preset ? "sr-only" : "usage-range"}>{range}</span>
@@ -183,21 +201,23 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
           {t("清除成员筛选 {0}", currentMember?.label ?? "")}
         </Button>}
       </div>
-      {cleared && <p role="status" className="muted">{t("当前日期内没有所选分类的用量，已清除该分类筛选。")}</p>}
-      {data && ((account && !accounts.some(row => row.id === account)) || (member && !currentMember)) &&
+      {cleared && data && <p role="status" className="muted">{t("当前日期内没有所选分类的用量，已清除该分类筛选。")}</p>}
+      {report && ((account && !accounts.some(row => row.id === account)) || (member && !currentMember)) &&
         <AlertBanner variant="info" title={t("所选账号或成员在当前范围内没有用量。")}
           action={{ label: t("清除筛选"), onClick: () => update({ account: undefined, member: undefined, selected: undefined }) }} />}
-      {data && loading && <p role="status" className="muted">{t("正在刷新用量…")}</p>}
-      <Data data={data} error={denied ? t("没有权限查看用量。") : error ? t("暂时无法读取用量，请检查连接后重试。") : undefined}
+      <Data data={report} error={denied ? t("没有权限查看用量。") : error ? t("暂时无法读取用量，请检查连接后重试。") : undefined}
         loading={waiting || loading} retry={retry} label={t("用量")} skeleton="usage">
-        {data && <>
-          <Summary totals={data.totals} />
-          <UsageTrend days={data.days} />
+        {report && <>
+          <Summary totals={report.totals} refreshing={loading ? refreshing : undefined} />
+          <UsageTrend days={report.days} />
         </>}
       </Data>
-      {!denied && (rankings || selected !== undefined || loading && previous) && <Distribution filters={filters} incomplete={data?.totals.incomplete}
-        rows={rankings && (rankings[group] ?? [])} changeGroup={next => { if (group !== next) update({ group: next, selected: undefined }); }}
-        select={row => update(group === "model" ? { selected: row?.model ?? row?.name, provider: row?.provider_id } : { selected: row?.id })} />}
+      {!denied && (rankings || selected !== undefined) && <Distribution filters={visible} active={active} incomplete={report?.totals.incomplete}
+        rows={rankings && (rankings[visible.group] ?? [])} changeGroup={next => { if (active.group !== next) update({ group: next, selected: undefined }); }}
+        select={row => {
+          if (visible.group !== active.group) return;
+          update(visible.group === "model" ? { selected: row?.model ?? row?.name, provider: row?.provider_id } : { selected: row?.id });
+        }} />}
     </>}
   </div>;
 }
