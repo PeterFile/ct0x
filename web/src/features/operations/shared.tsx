@@ -244,7 +244,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     items={status.hidden ? [] : [{
       id: status.id, variant: status.variant,
       title: <>{status.target && <span className="ops-write-target">{status.target}</span>}{status.text}</>,
-      dismissible: confirmed, duration: confirmed ? 6000 : undefined,
+      dismissible: status.variant !== "loading", duration: confirmed ? 6000 : undefined,
     }]}
     onDismiss={id => setStatus(current => current?.id === id ? { ...current, hidden: true } : current)} /> : null;
   return { send, dismiss, path: status?.path, busy: status?.variant === "loading", confirmed, feedback };

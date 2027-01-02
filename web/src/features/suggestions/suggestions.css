@@ -21,11 +21,6 @@
   scrollbar-gutter: stable;
   scroll-padding-top: 5rem;
 }
-.suggestions .ui-layer-footer {
-  border-top: var(--border-rule);
-  padding: var(--space-2) var(--space-4);
-}
-.suggestions .ui-layer-footer:has(.toast-stack:empty) { display: none; }
 .suggestions .ops-write-target { margin-right: var(--space-2); }
 .suggestion-line,
 .suggestion-toolbar,

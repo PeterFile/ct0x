@@ -167,7 +167,7 @@ export default function RepositorySettings({ project, path, navigation, onMutati
     }
   }
 
-  const feedback = notice && <Toast items={[{ id: "repository", title: notice, variant: "success", dismissible: false }]}
+  const feedback = notice && <Toast items={[{ id: "repository", title: notice, variant: "success", dismissible: false, duration: 6000 }]}
     onDismiss={() => setNotice("")} />;
   if (!draft) return <section className="repository-panel" aria-label={t("仓库列表")} ref={panel} tabIndex={-1}>
     {feedback}

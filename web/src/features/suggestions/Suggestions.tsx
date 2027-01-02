@@ -340,7 +340,8 @@ export function Suggestions({ trigger, report, onSchedule, projects, projectId, 
 
   const title = report ? t("巡检结果") : t("主动建议");
   return <Dialog open trigger={trigger} onDismiss={onClose} title={title} closeLabel={t("关闭{0}", title)} icon={false}
-    headingRef={heading} initialFocus={report ? heading : projectSelect} className="suggestions" footer={write.feedback}>
+    headingRef={heading} initialFocus={report ? heading : projectSelect} className="suggestions">
+    {write.feedback}
     <div className="suggestion-toolbar">
       {report ? <strong>{project?.name || t("原项目")}</strong> : <label>{t("项目")}<Select ref={projectSelect} aria-label={t("巡检项目")} value={project?.id ?? ""} disabled={write.busy || !!reconfirm || !projects?.length}
         onChange={event => { setSelected(event.target.value); write.dismiss(); }}>
