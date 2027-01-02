@@ -12,7 +12,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Popover } from "../../ui/Popover";
 import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
-import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
+import { connectionCandidates, connectionModelRef, inheritedModel } from "../ConnectionModelSelect";
 import "./model-picker.css";
 
 const custom = "@custom";
@@ -38,7 +38,7 @@ function agentOptions(providers: ProviderStatus[], selection: Selection) {
       connectionCandidates(provider).map(entry => ({ id: connectionModelRef(entry) }));
     return {
       id: provider.id, name: provider.display_name || provider.id, models,
-      inherited: models.find(entry => entry.is_default)?.id ?? connectionModelRef(provider.connection?.resolved_model),
+      inherited: inheritedModel(provider),
       detail: provider.install === "missing" ? t("未安装") : provider.install === "incompatible" ? t("不兼容") : provider.version,
     };
   });

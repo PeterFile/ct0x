@@ -117,6 +117,7 @@ func chooseModel(policy domain.ModelSelection, report domain.BudgetReport, statu
 func (s *Service) applyModelPolicy(r domain.Reader, node *executionNode, w domain.Wakeup, at time.Time, d routeDecision, report domain.BudgetReport) (routeDecision, error) {
 	policy, enabled := modelPolicy(report.Selections, w.MemberID, d.route.ProviderID)
 	if !enabled {
+		d.blocked = s.checkRouteThinking(node, d.route)
 		return d, nil
 	}
 	subscription := false

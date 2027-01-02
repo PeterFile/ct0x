@@ -147,11 +147,29 @@ func (s *Service) routeUnavailable(r domain.Reader, route domain.ExecutionRoute,
 	return false, nil
 }
 
+func (s *Service) checkRouteThinking(node *executionNode, route domain.ExecutionRoute) error {
+	if route.ThinkingLevel == "" {
+		return nil
+	}
+	status := s.nodeProviderStatus(node, route.ProviderID)
+	if len(status.Models) == 0 && (route.Model != "" || status.Transport == "acp") {
+		return nil
+	}
+	if !routeModelSupported(status, route.Model, route.ThinkingLevel) {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "模型或推理等级已不可用，请重新选择。"}
+	}
+	return nil
+}
+
 func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domain.Member, w domain.Wakeup, at time.Time) (routeDecision, error) {
 	primary, err := s.executionRoute(r, node, member)
 	d := routeDecision{route: primary}
-	if err != nil || node.ID != s.defaultNode {
+	if err != nil {
 		return d, err
+	}
+	if node.ID != s.defaultNode {
+		d.blocked = s.checkRouteThinking(node, primary)
+		return d, nil
 	}
 	report, err := ExecutionBudget(r, domain.Turn{Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, CreatedAt: at})
 	if err != nil {
@@ -211,6 +229,9 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 }
 
 func (s *Service) compactionRoute(r domain.Reader, node *executionNode, member domain.Member, session domain.Session) (domain.ExecutionRoute, error) {
+	if err := s.checkRouteThinking(node, session.Route); err != nil {
+		return domain.ExecutionRoute{}, err
+	}
 	if session.TaskID != "" {
 		task, err := r.Task(session.Scope, session.TaskID)
 		if err != nil {

@@ -912,3 +912,76 @@ func TestBotPeerSessionIgnoresRosterRanking(t *testing.T) {
 		t.Fatal("同一组公开分工因本轮查询顺序而丢失会话")
 	}
 }
+
+func TestBotChecksModelBeforeSaving(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	reopenFixture(t, &f)
+	driver := f.executor.(*directTestDriver)
+	driver.status.Models = []domain.ProviderModel{
+		{ID: "other", ThinkingLevels: []string{"medium"}},
+		{ID: "magpie/mac/group/deepseek", IsDefault: true, ThinkingLevels: []string{"high"}},
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	level := "medium"
+	input := domain.BotInput{Name: "小叶", Role: "编辑", ProviderID: "test", ThinkingLevel: &level, GreetingLocale: "zh-CN"}
+	if _, err := f.s.SaveBot(f.ctx, "", input, key("unsupported")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("默认模型不支持所选等级，创建应失败，收到 %v", err)
+	}
+	level, input.GreetingLocale = "high", ""
+	bot, err := f.s.SaveBot(f.ctx, "", input, key("valid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Model = &driver.status.Models[0].ID
+	if _, err := f.s.SaveBot(f.ctx, bot.ID, input, key("invalid-edit")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("显式模型不支持所选等级，编辑应失败，收到 %v", err)
+	}
+	saved, err := f.s.Bot(f.ctx, bot.ID)
+	if err != nil || saved.Model != "" || saved.ThinkingLevel != "high" || len(f.p.runs) != 0 {
+		t.Fatal("无效选择改变了已有配置或启动了问候", err)
+	}
+}
+
+func TestBotChannelFollowsCurrentDefault(t *testing.T) {
+	f := newFixture(t)
+	driver := &directTestDriver{testProvider: f.p, status: installedProvider}
+	f.executor = driver
+	start := func(id string) {
+		t.Helper()
+		reopenFixture(t, &f)
+		driver.status.Models = []domain.ProviderModel{{ID: id, IsDefault: true, ThinkingLevels: []string{"high"}}}
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start("first")
+	level := "high"
+	bot, err := f.s.SaveBot(f.ctx, "", domain.BotInput{Name: "小叶", Role: "编辑", ProviderID: "test", ThinkingLevel: &level}, key("bot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{BotID: bot.ID}, key("join"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(text string) domain.RunRequest {
+		t.Helper()
+		msg := f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key(text))
+		req := nextRun(t, f.p)
+		waitForContextRun(t, f, f.scope, member.ID, msg.Message.ID)
+		if req.Model != "" || req.ThinkingLevel != level {
+			t.Fatalf("模型或思考等级被改写 %q %q", req.Model, req.ThinkingLevel)
+		}
+		return req
+	}
+	first := send("检查")
+	if next := send("继续"); next.SessionID != first.SessionID || next.NativeSessionID == "" {
+		t.Fatal("配置未变时没有续接原生会话")
+	}
+	start("second")
+	if next := send("更换默认模型"); next.SessionID == first.SessionID || next.NativeSessionID != "" {
+		t.Fatal("更换默认模型后复用了旧模型的原生会话")
+	}
+}

@@ -214,12 +214,19 @@ func (s *Service) saveBot(tx domain.Transaction, events *[]domain.Event, id doma
 		bot.PublicRole = role
 	}
 	bot.Name, bot.Role = name, strings.TrimSpace(in.Role)
+	previous := bot.BotModel
 	bot.BotModel = domain.BotModel{ProviderID: in.ProviderID}
 	if in.Model != nil {
 		bot.Model = *in.Model
 	}
 	if in.ThinkingLevel != nil {
 		bot.ThinkingLevel = *in.ThinkingLevel
+	}
+	if bot.BotModel != previous && (bot.Model != "" || bot.ThinkingLevel != "") {
+		status := s.providerStatus(bot.ProviderID)
+		if status.Install == domain.InstallPresent && !routeModelSupported(status, bot.Model, bot.ThinkingLevel) {
+			return bot, domain.Problem{Code: domain.Invalid, Message: "模型或推理等级已不可用，请重新选择。"}
+		}
 	}
 	if in.Skills != nil {
 		bot.Skills = in.Skills

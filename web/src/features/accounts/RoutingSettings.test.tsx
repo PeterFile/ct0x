@@ -123,6 +123,24 @@ it("从账号成员名单跳至自动切换弹窗并按项目分组展示成员�
   } });
 });
 
+it("备用服务商按默认模型校验推理等级，保存时保留模型继承", async () => {
+  const target = { provider_id: "orbit", account_id: "four", model: "", thinking_level: "medium" };
+  const request = show({ ...member, auto_provider: true, providers: [target] }, {
+    ...accountDriver("orbit", "轨道"), models: [{ id: "a", thinking_levels: ["medium"] }, { id: "b", is_default: true, thinking_levels: ["high"] }],
+  });
+  await act(() => vi.dynamicImportSettled());
+  await openRouting();
+  await change("成员", "m");
+  expect(screen.getByRole("option", { name: "medium 不可用" })).toBeDisabled();
+  expect(screen.getByRole("option", { name: "high" })).toBeEnabled();
+  await change("推理等级", "high");
+  await click("保存切换设置");
+  await screen.findByText(/已保存自动切换设置/);
+  expect(request).toHaveBeenCalledWith(routingPath, { method: "PUT", body: expect.objectContaining({
+    providers: [{ ...target, thinking_level: "high" }],
+  }) });
+});
+
 it("备用模型支持连接候选和手填值，修改时清空原推理等级", async () => {
   const driver = accountDriver("orbit", "轨道");
   const target = { provider_id: driver.id, account_id: "four", model: "old", thinking_level: "high" };

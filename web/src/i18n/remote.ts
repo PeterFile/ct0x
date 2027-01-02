@@ -48,6 +48,8 @@ const errors = {
   "频道有同名成员，请用 @ 选择要回答的成员": "Several channel members share this name. Use @ to select the person to answer.",
   "指定成员当前不可用，请重新安排": "The selected member is unavailable. Select another member.",
   "模型路由暂不可用": "Model routing is temporarily unavailable.",
+  "模型或推理等级已不可用，请重新选择。": "Model or reasoning level unavailable. Choose another.",
+  "Pi 未确认所选思考等级，请检查当前模型支持的等级": "Pi could not confirm the selected reasoning level. Check which levels the current model supports.",
   "附件超过大小上限": "The attachment exceeds the size limit.",
   "默认账号不可用，请检查该账号的登录状态": "The default account is unavailable. Check its sign-in status.",
   "预算配置已更新，请刷新后重试": "The budget settings changed. Refresh and try again.",
