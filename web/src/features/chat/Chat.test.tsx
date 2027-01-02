@@ -66,13 +66,13 @@ it("中英文切换更新消息日期和可访问名称，保留用户原文与�
   vi.stubGlobal("fetch", vi.fn(async () => page({ ...message, content: "发送" })));
   const props = chat([member]).props;
   const view = render(<Chat {...props} />);
-  await screen.findByRole("separator", { name: "2026年12月2日" });
+  await screen.findByRole("separator", { name: "2026年12月2日 10:00" });
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "草稿 {0}" } });
   try {
     await act(async () => { await setLocale("en-US"); });
     view.rerender(<Chat {...props} />);
-    expect(screen.getByRole("separator", { name: "December 2, 2026" })).toBeVisible();
+    expect(screen.getByRole("separator", { name: "December 2, 2026 10:00" })).toBeVisible();
     expect(screen.getByRole("textbox", { name: "Message" })).toBe(input);
     expect(input).toHaveValue("草稿 {0}");
     expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
@@ -256,8 +256,8 @@ it("同一成员连续发言时合并头像，跨日和引用消息重新展示�
   const rows = await screen.findAllByRole("article");
   expect(screen.getAllByRole("separator")).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "成员头像 林青" })).toHaveLength(3);
-  expect(screen.getAllByRole("button", { name: /^发送于 2026/ })).toHaveLength(4);
-  expect(within(rows[1]).getByRole("button", { name: /^发送于/ })).toHaveAttribute("data-tip-on-click");
+  expect(screen.queryByRole("button", { name: /^发送于/ })).toBeNull();
+  expect(rows[1]).toHaveAccessibleDescription("发送于 2026/12/2 10:00:00");
   expect(within(rows[3]).getByRole("button", { name: message.content })).toHaveAccessibleDescription("跳转到林青的原消息");
   expect(within(rows[1]).getByRole("button", { name: "回复" })).toBeEnabled();
   fireEvent.click(within(rows[1]).getByRole("button", { name: "复制消息" }));
@@ -844,6 +844,24 @@ it("排队状态和投递记录按同名收件人的 ID 链接，状态文案不
   expect(screen.getByRole("article").querySelector(".chat-markdown button")).toBeNull();
 });
 
+it.each([false, true])("频道和群聊的 @ 消息正常投递后仅显示正文，群聊=%s", async botGroup => {
+  const items: Message[] = [["a"], ["a", "b"]].map((ids, index) => ({
+    ...message, id: "sent-" + index, sequence: index + 1, sender_id: "user", source_kind: "local_user_chat",
+    content: index ? "@林青 @李彤 分别核对" : "@林青 核对", recipient_member_ids: ids,
+    route: { status: "resolved", queue_state: "settled", recipient_member_ids: ids,
+      delivery_outcomes: ids.map(recipient_member_id => ({ recipient_member_id, status: "delivered" })) },
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => page(...items)));
+  render(<Chat {...chat([member, { ...member, id: "b", name: "李彤" }]).props} botGroup={botGroup} />);
+  const rows = await screen.findAllByRole("article");
+  expect(rows).toHaveLength(2);
+  for (const [index, row] of rows.entries()) {
+    expect(row).toHaveTextContent(items[index].content);
+    expect(within(row).queryByLabelText("消息路由状态")).toBeNull();
+    expect(row.querySelector("time")).toBeNull();
+  }
+});
+
 it("单独提及负责人时只显示有效回执，其他收件人的停止和失败仍可见", async () => {
   const stopped = { recipient_member_id: "a", status: "suppressed" as const, reason: "投递已停止，成员未继续处理此消息" };
   const route: Message["route"] = { status: "resolved", work_input_state: "processed", queue_state: "suppressed" };
@@ -1023,7 +1041,8 @@ it("本人消息以无头像、无可见署名、无引导线的气泡展示并�
     expect(row.querySelector(".message-rail")).toBeNull();
     expect(row.querySelector("header")).toBeNull();
     expect(row.querySelector(".sr-only")).toHaveTextContent("你");
-    expect(within(row).getByRole("button", { name: /^发送于 / })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /^发送于 / })).toBeNull();
+    expect(row).toHaveAccessibleDescription(/^发送于 /);
     expect(within(row).getByText(item.content).closest(".chat-markdown")?.parentElement).toHaveClass("message-body");
   }
 
@@ -1326,7 +1345,7 @@ it("增员系统消息省略角色详情，不吞掉历史附言，不把子区�
   expect(within(second).queryByText("完整角色")).toBeNull();
 });
 
-it("创建成员系统消息保持单行、省略完整角色折叠，并将时间固定在右侧", async () => {
+it("创建成员系统消息保持单行、省略完整角色折叠和行内时间", async () => {
   const admin: Member = { ...member, id: "admin", name: "频道管理员" };
   const longRole = "输出玩法规则、难度曲线、界面流程和视觉风格方案，供开发落地并持续跟进验收反馈。";
   const designer: Member = {
@@ -1353,10 +1372,9 @@ it("创建成员系统消息保持单行、省略完整角色折叠，并将时�
     expect(row.querySelector("details")).toBeNull();
     expect(within(row).queryByText("完整角色")).toBeNull();
     const body = row.querySelector(".message-body")!;
-    expect(body.children).toHaveLength(2);
-    expect(body.children[0]).toHaveClass("member-notice-text");
-    expect(body.children[0]).toHaveTextContent(expectedText);
-    expect(body.children[1].tagName).toBe("TIME");
+    expect(body.querySelector(".member-notice-text")).toHaveTextContent(expectedText);
+    expect(body.querySelector("time")).toBeNull();
+    expect(row).toHaveAccessibleDescription(/^发送于 /);
   }
 
   const css = readFileSync(resolve(import.meta.dirname, "chat.css"), "utf8");
@@ -3317,7 +3335,7 @@ it("插话回落结束时收件人和消息状态不再显示排队", async () =
   const rows = await screen.findAllByLabelText("消息路由状态");
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent("成员已收到后续消息");
-  expect(rows[0]).toHaveTextContent("林青 已投递");
+  expect(rows[0]).not.toHaveTextContent("已投递");
   expect(rows[1]).toHaveTextContent("后续投递失败");
   expect(rows[1]).toHaveTextContent("林青 投递失败 · 成员未确认接收此消息");
   for (const row of rows) expect(row).not.toHaveTextContent(/排队|已排到下一轮|已补充到当前轮/);
