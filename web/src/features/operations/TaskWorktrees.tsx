@@ -134,7 +134,7 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     </div>
     <p>{byline} · <time dateTime={attempt.updated_at}>{t("更新于 {0}", updated)}</time></p>
     {active && tree.copy === "pending" && <p role="status">{t("同步尚未确认。请在「收件箱」重试原请求，或核对后清理此副本。")}</p>}
-    {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
+    {write.path?.startsWith(endpoint + "/") && <div className="toast-slot" ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && tree.copy !== "pending" && <Button type="button" variant="secondary" disabled={write.busy || stale}
         onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>{t("查看本轮变更")}</Button>}

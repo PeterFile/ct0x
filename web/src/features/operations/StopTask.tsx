@@ -102,7 +102,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={() => { composing.current = false; }}
           onChange={event => setReason(event.target.value)} />
-        {showFeedback && <div ref={slotRef} className="task-stop-feedback">{!feedbackSlot && write.feedback}</div>}
+        {showFeedback && <div ref={slotRef} className="toast-slot">{!feedbackSlot && write.feedback}</div>}
         {unknown && !write.busy && <p role="status">{t("请在「收件箱」核对原停止请求。")}</p>}
       </div>
       <footer className="ui-dialog-footer">

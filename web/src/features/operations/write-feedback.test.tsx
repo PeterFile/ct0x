@@ -25,13 +25,13 @@ it.each(["关闭", "超时"])("%s通知保留原请求路径和已确认结果",
   render(<Editor request={request as ApiRequest} refresh={refresh} />);
   const area = within(screen.getByRole("dialog"));
   fireEvent.click(area.getByRole("button", { name: "提交" }));
-  const pending = area.getByRole("status");
-  expect(pending).toHaveTextContent("保存，等待回执…");
+  expect(area.getByText("/save 正在提交")).toBeVisible();
+  expect(area.queryByRole("status")).toBeNull();
+  expect(area.queryByText(/等待回执/)).toBeNull();
   fireEvent.click(area.getByRole("button", { name: "提交" }));
   expect(request).toHaveBeenCalledOnce();
   await act(async () => finish());
-  expect(area.getByRole("status")).toBe(pending);
-  expect(pending).toHaveTextContent("已保存");
+  expect(area.getByRole("status")).toHaveTextContent(/配置.*已保存/);
   if (mode === "关闭") fireEvent.click(area.getByRole("button", { name: "关闭通知" }));
   else act(() => vi.advanceTimersByTime(10000));
   expect(area.queryByRole("status")).toBeNull();
@@ -64,6 +64,9 @@ it("收到明确拒绝时显示失败原因，不提示核对或自动重复提�
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("当前成员无权修改。");
   expect(alert).not.toHaveTextContent("待确认");
+  fireEvent.click(within(alert).getByRole("button", { name: "关闭通知" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("/save 未确认")).toBeVisible();
   expect(screen.queryByText("已保存")).toBeNull();
   expect(request).toHaveBeenCalledOnce();
   expect(refresh).not.toHaveBeenCalled();

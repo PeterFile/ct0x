@@ -122,7 +122,8 @@ it("未提交时拦截全空白和合成输入，等待时只提交一次且迟�
   click("保存项目经验");
   expect(field).toBeDisabled();
   const form = field.closest("form")!;
-  expect(within(form).getByRole("status")).toHaveTextContent(/引用次序.*等待回执/);
+  expect(within(form).queryByRole("status")).toBeNull();
+  expect(field).toHaveValue(body.problem);
   fireEvent.submit(form);
   expect(posts()).toEqual([[path, { method: "POST", body }]]);
   click("返回经验列表");

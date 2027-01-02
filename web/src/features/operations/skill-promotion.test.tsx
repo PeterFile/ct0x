@@ -89,12 +89,14 @@ it("频道分开保留未提交名称与原文，切回后核对回执和新快�
   fireEvent.click(save());
   expect(save()).toBeDisabled();
   expect(field("SKILL.md 正文")).toBeDisabled();
-  expect(screen.getByText(/保存频道技能草稿，等待回执/)).toHaveTextContent("audit #topic");
+  expect(screen.queryByText(/等待回执/)).toBeNull();
   expect(screen.queryByText("技能草稿已保存。")).toBeNull();
   fireEvent.submit(save().closest("form")!);
   expect(writes()).toEqual([[path, { method: "POST", body: { ...scope, name: "audit", content } }]]);
   complete(saved);
-  expect(await screen.findByText("技能草稿已保存。")).toBeVisible();
+  const receipt = await screen.findByText("技能草稿已保存。");
+  expect(receipt).toBeVisible();
+  expect(receipt).toHaveTextContent("audit #topic");
   const retry = await screen.findByRole("button", { name: "重新读取技能详情" });
   detail = true;
   fireEvent.click(retry);

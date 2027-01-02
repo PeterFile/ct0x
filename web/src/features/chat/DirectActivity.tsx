@@ -122,17 +122,18 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   const published = (state === "failed" || state === "aborted") && publishedId &&
     messages.some(message => message.id === publishedId && message.source_kind === "platform");
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
-  if (!visible || !error && !confirmed && !showRun && !data?.handoffs?.length) return null;
+  if (!visible) return null;
+  const notice = confirmed && <Toast compact items={[{
+    id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
+  }]} onDismiss={() => setConfirmed("")} />;
+  const activity = error || showRun || !!data?.handoffs?.length;
   const phase = active && !error ? data?.phase : undefined;
   const step = phase === "working" && data?.tool ? toolAction(publicTool(data.tool)).name : undefined;
   const mood = error || !active ? undefined : waiting ? "question" :
     phase === "working" || phase === "responding" || phase === "thinking" ? phase : "waiting";
-  return <section className="live-activity" aria-label={t("当前运行")}>
+  return <>{notice}{activity && <section className="live-activity" aria-label={t("当前运行")}>
     {data?.handoffs?.map(item => <HandoffApproval key={item.id} chat={chat.id} item={item}
       fresh={fresh && !error} refresh={() => { poll(); refresh(); }} />)}
-    {confirmed && <Toast compact items={[{
-      id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
-    }]} onDismiss={() => setConfirmed("")} />}
     {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>{t("私聊活动读取失败，")}{error}</>} action={{ label: t("重新读取"), onClick: poll }} />}
     {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text} aria-label={chat.bot_name}>
       <div>
@@ -148,7 +149,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
             onSettled={turn => { setConfirmed(turn); refresh(); }} />}
       </div>
     </article>}
-  </section>;
+  </section>}</>;
 }
 
 export function DirectRead({ chat, timeline, messages, refresh }: {

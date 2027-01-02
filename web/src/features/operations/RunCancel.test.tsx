@@ -54,7 +54,7 @@ it.each([
   fireEvent.click(submit);
   expect(submit).toBeDisabled();
   fireEvent.click(submit);
-  expect(panel.getByText(/请求取消，等待回执/)).toBeVisible();
+  expect(panel.queryByText(/等待回执|本轮取消请求待确认/)).toBeNull();
   expect(calls).toEqual([{ url: "/api/v1/projects/p/attempts/" + id + "/cancel", body: null }]);
   await act(async () => finish());
   expect(await panel.findByText(expected)).toBeVisible();

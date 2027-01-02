@@ -57,7 +57,7 @@ export function RunCancel({ run, memberLabel, write, receipt, onCancel }: {
         <Submit label={t("确认请求取消")} busy={write.busy || pending} tone="danger-solid" />
       </Form>
     </Disclosure>}
-    {pending && !(here && write.feedback) &&
+    {pending && !(here && (write.busy || write.feedback)) &&
       <p role="status">{t("本轮取消请求待确认，请在收件箱查看结果。")}</p>}
     {!pending && (active(run.state) || run.state === "cancel_requested") &&
       (receipt ? <CancelReceipt receipt={receipt} /> :

@@ -1,3 +1,4 @@
+.toast-slot { display: contents; }
 .toast-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -61,7 +62,7 @@ body:has(dialog:modal) .toast-stack:not(dialog:modal *) { display: none; }
 .toast-card[data-variant="error"] .toast-icon { color: var(--danger); }
 .toast-spinner { animation: ui-button-turn 0.75s linear infinite; }
 .toast-copy { flex: 1; min-width: 0; }
-.toast-title { font-size: 14px; font-weight: var(--weight-semibold); line-height: 20px; }
+.toast-title { white-space: pre-line; font-size: 14px; font-weight: var(--weight-semibold); line-height: 20px; }
 .toast-description {
   margin-top: 4px;
   font-size: 13px;
@@ -127,4 +128,3 @@ body:has(dialog:modal) .toast-stack:not(dialog:modal *) { display: none; }
 @media (pointer: coarse) {
   .toast-stack :is(.toast-close, .toast-action) { min-width: 40px; min-height: 40px; }
 }
-.ops-write .toast-title { white-space: pre-line; }

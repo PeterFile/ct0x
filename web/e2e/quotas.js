@@ -22,9 +22,14 @@ async page => {
     { id: "pi", display_name: "Pi", install: "installed", capabilities: { accounts: true },
       account_spec: { home_env_var: "FIXTURE_HOME", credential_file: "session.local", login_command_template: "fixture login" } },
   ] }));
-  await page.route("**/api/v1/me/quotas**", route => {
+  let releaseSave;
+  const delayed = new Promise(resolve => { releaseSave = resolve; });
+  await page.route("**/api/v1/me/quotas**", async route => {
     const request = route.request();
-    if (request.method() === "PUT") Object.assign(report, request.postDataJSON());
+    if (request.method() === "PUT") {
+      await delayed;
+      Object.assign(report, request.postDataJSON());
+    }
     if (request.url().endsWith("/dismiss") && request.postDataJSON().id === "warning") report.alerts = [];
     if (request.url().endsWith("/refresh") && request.postDataJSON().provider_id === "meter") current.balance.amount = 119;
     return route.fulfill({ json: report });
@@ -71,10 +76,22 @@ async page => {
   await page.getByRole("menuitem", { name: "刷新额度", exact: true }).click();
   await settings.getByText(/余额 119 积分/).waitFor();
   const thresholdInput = settings.getByRole("spinbutton");
+  await thresholdInput.scrollIntoViewIfNeeded();
+  const position = () => thresholdInput.evaluate(input => input.getBoundingClientRect().top);
+  const top = await position();
+  const refreshed = settings.getByRole("status").filter({ hasText: /已检查.*额度/ });
+  await refreshed.getByRole("button", { name: "关闭通知" }).click();
+  await refreshed.waitFor({ state: "detached" });
+  if (await position() !== top) throw Error("关闭额度通知挤动了提醒设置");
+  const saving = page.waitForRequest(req => req.url().endsWith("/api/v1/me/quotas") && req.method() === "PUT");
   const thresholdSaved = page.waitForResponse(res => res.url().endsWith("/api/v1/me/quotas") && res.request().method() === "PUT");
   if (await thresholdInput.inputValue() !== "20") throw Error("剩余阈值显示错误");
   await thresholdInput.fill("22");
   await thresholdInput.blur();
+  await saving;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  if (await settings.locator(".toast-card").count() || await position() !== top) throw Error("保存额度提醒时出现了等待通知或布局位移");
+  releaseSave();
   await thresholdSaved;
   if (report.threshold !== 78) throw Error("提醒线未保存");
   const toggleSaved = page.waitForResponse(res => res.url().endsWith("/api/v1/me/quotas") && res.request().method() === "PUT");

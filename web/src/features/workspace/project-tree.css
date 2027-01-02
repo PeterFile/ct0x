@@ -475,10 +475,7 @@
 .tree-archive-controls { margin-inline-end: auto; }
 .scope-settings .ui-layer-header h2 span {
   display: block;
-  max-height: 4.5em;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: var(--text-compact);
   line-height: 1.5;
   font-weight: var(--weight-normal);

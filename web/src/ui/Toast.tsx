@@ -22,7 +22,6 @@ export interface ToastProps {
   items: readonly ToastItem[];
   onDismiss: (id: string) => void;
   compact?: boolean;
-  className?: string;
 }
 
 const icons = {
@@ -130,7 +129,7 @@ function placeNotifications() {
   }
 }
 
-export function Toast({ items, onDismiss, compact = false, className = "" }: ToastProps) {
+export function Toast({ items, onDismiss, compact = false }: ToastProps) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const stack = useRef<HTMLDivElement>(null);
@@ -138,7 +137,8 @@ export function Toast({ items, onDismiss, compact = false, className = "" }: Toa
   const expanded = hovered || focused;
 
   useLayoutEffect(() => {
-    const node = stack.current!;
+    const node = stack.current;
+    if (!node?.isConnected) return;
     if (typeof node.showPopover === "function") {
       node.setAttribute("popover", "manual");
       node.showPopover();
@@ -166,7 +166,7 @@ export function Toast({ items, onDismiss, compact = false, className = "" }: Toa
     onDismiss(id);
   }
 
-  return <div ref={stack} className={`ui-kit toast-stack ${className}`}
+  return <div ref={stack} className="ui-kit toast-stack"
     role={items.length > 1 ? "group" : undefined}
     aria-label={items.length > 1 ? t("通知列表") : undefined}
     tabIndex={items.length > 1 && items[0].dismissible === false && !items[0].action ? 0 : undefined}

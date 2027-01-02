@@ -119,5 +119,35 @@ async page => {
   await pending.waitFor();
   await page.goForward();
   await active("devices").waitFor();
+  const checkHeader = async (trigger, title) => {
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: title, exact: true });
+    const header = dialog.locator(":scope > .ui-layer-header");
+    await header.waitFor();
+    for (const width of [1440, 390, 320, 1440]) {
+      await size(width);
+      const fits = await header.evaluate(async node => {
+        await document.fonts.ready;
+        const box = node.getBoundingClientRect();
+        const button = node.querySelector(".ui-layer-close").getBoundingClientRect();
+        const title = node.querySelector("h2").getBoundingClientRect();
+        return node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth &&
+          button.top >= box.top && button.bottom <= box.bottom && button.right <= box.right &&
+          title.right <= button.left && title.bottom <= box.bottom;
+      });
+      if (!fits) throw Error(title + " 标题或关闭按钮超出标题区 " + width);
+    }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await checkHeader(button("添加设备"), "添加设备");
+  await button("模型与账号", nav).click();
+  await checkHeader(button("添加服务"), "添加服务");
+  await button("用量分析", nav).click();
+  await checkHeader(button("设置消费上限"), "设置消费上限");
+  await button("技能", nav).click();
+  await checkHeader(button("添加技能"), "添加技能");
+  await checkHeader(section.locator(".skill-link").first(), "技能详情");
+  await checkHeader(button("关于与帮助", nav), "关于与帮助");
   return "settings-navigation-e2e passed";
 }

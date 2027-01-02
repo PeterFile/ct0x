@@ -48,7 +48,6 @@
 .dependency-editor h4 { margin-block-start: var(--space-2); font-size: var(--text-small); color: var(--color-text); }
 .dependency-editor button { justify-self: start; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .dependency-editor .dependency-choices { margin: 0; }
-.dependency-feedback { margin: var(--space-2) var(--space-4); }
 @media (width < 44rem) {
   .dependency-layout { grid-template-columns: minmax(0, 1fr); }
   .dependency-branch, .dependency-map .ui-workflow-board { padding: var(--space-3); }

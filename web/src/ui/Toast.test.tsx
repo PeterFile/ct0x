@@ -3,6 +3,7 @@ import { MotionConfig } from "motion/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { Toast, type ToastItem } from "./Toast";
 
@@ -25,6 +26,29 @@ it("页面和弹窗通知固定在右上角，倒计时不显示横线", () => {
     expect(style.top).not.toMatch(/^(auto)?$/);
     expect(style.right).not.toMatch(/^(auto)?$/);
     expect(card.querySelector(".toast-track")).toBeNull();
+  }
+});
+
+it("保存后弹窗切换时不在已移除的挂载点弹出通知，新弹窗只打开一次", () => {
+  const show = vi.fn(function (this: HTMLElement) {
+    if (!this.isConnected) throw new DOMException("Detached popover", "InvalidStateError");
+  });
+  const previous = Object.getOwnPropertyDescriptor(HTMLDivElement.prototype, "showPopover");
+  Object.defineProperty(HTMLDivElement.prototype, "showPopover", { configurable: true, value: show });
+  try {
+    const receipt = <Toast items={[{ id: "save", title: "技能已保存。" }]} onDismiss={vi.fn()} />;
+    const { rerender } = render(<div data-testid="old-slot" />);
+    const old = screen.getByTestId("old-slot");
+    rerender(<><dialog open />{createPortal(receipt, old)}</>);
+    expect(old.isConnected).toBe(false);
+    expect(show).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    rerender(<><dialog open />{createPortal(receipt, dialog)}</>);
+    expect(dialog).toHaveTextContent("技能已保存。");
+    expect(show).toHaveBeenCalledOnce();
+  } finally {
+    if (previous) Object.defineProperty(HTMLDivElement.prototype, "showPopover", previous);
+    else Reflect.deleteProperty(HTMLDivElement.prototype, "showPopover");
   }
 });
 

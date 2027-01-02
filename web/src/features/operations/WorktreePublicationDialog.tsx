@@ -152,8 +152,7 @@ export default function WorktreePublicationDialog({ endpoint: worktreePath, tree
   return createPortal(<Dialog {...dialog} className="worktree-publication" aria-label={t("GitHub 发布")}
     trigger={trigger} busy={write.busy} onDismiss={back} title={action ? t(headings[action]) : t("GitHub 发布")}
     closeLabel={action ? t("返回发布记录") : t("关闭 GitHub 发布")}
-    footer={(feedback || action || snapshot) && <>
-      {feedback}
+    footer={(action || snapshot) && <>
       {action ? <div key="preview" className="button-row">
         <Button size="sm" ref={cancel} variant="secondary" onClick={back}>{t("取消")}</Button>
         {confirmation && <Button size="sm" variant={action === "merge" ? "destructive" : "primary"} onClick={() => void send(action)}>
@@ -172,6 +171,7 @@ export default function WorktreePublicationDialog({ endpoint: worktreePath, tree
         </Button>}
       </div>}
     </>}>
+    {feedback}
     <p className="publication-title"><strong>{confirmation?.title ?? (!previousTree && snapshot ? snapshot.title : task.title)}</strong>
       <span>{identifier} · {t("任务版本 {0}", attempt.task_revision)}</span></p>
     {action ? <Data data={confirmation} error={previewError} loading={preview.loading} label={t("操作预览")}>
