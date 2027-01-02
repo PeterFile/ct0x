@@ -44,13 +44,13 @@ SELECT channel_id,direct_chat_id,pinned,last_message_at,last_user_message_at FRO
 	WHERE p.workspace_id=?
 	UNION ALL
 	SELECT '',c.id,pin.direct_chat_id IS NOT NULL,c.created_at,
-		(SELECT created_at FROM direct_messages WHERE chat_id=c.id ORDER BY created_at DESC,sequence DESC LIMIT 1),NULL
+		(SELECT created_at FROM visible_direct_messages WHERE chat_id=c.id ORDER BY created_at DESC,sequence DESC LIMIT 1),NULL
 	FROM direct_chats c LEFT JOIN conversation_pins pin ON pin.direct_chat_id=c.id` + directChatVisibility + `
 ) ORDER BY COALESCE(last_message_at,created_at) DESC,channel_id,direct_chat_id`
 
 const botConversations = `
 SELECT x.id,x.name,COALESCE(x.defaults_json->>'$.role',''),COALESCE(x.defaults_json->>'$.public_role',''),COALESCE(x.defaults_json->>'$.provider_id',''),COALESCE(x.defaults_json->>'$.model',''),x.defaults_json->'$.avatar',p.bot_id IS NOT NULL,COALESCE(d.id,''),a.chat_id IS NOT NULL AND d.id IS NULL,
-	COALESCE((SELECT substr(content,1,120) FROM direct_messages WHERE chat_id=d.id ORDER BY created_at DESC,sequence DESC LIMIT 1),'')
+	COALESCE((SELECT substr(content,1,120) FROM visible_direct_messages WHERE chat_id=d.id ORDER BY created_at DESC,sequence DESC LIMIT 1),'')
 FROM bots x LEFT JOIN workspace_primary_bots p ON p.workspace_id=x.workspace_id AND p.bot_id=x.id
 LEFT JOIN bot_primary_chats a ON a.bot_id=x.id AND a.owner_id=?
 LEFT JOIN direct_chats d ON d.id=(SELECT c.id FROM direct_chats c` + directChatVisibility + `

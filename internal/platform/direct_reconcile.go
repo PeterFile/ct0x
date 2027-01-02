@@ -7,16 +7,20 @@ import (
 )
 
 func recordDirectFailure(tx domain.Transaction, t *domain.DirectTurn) error {
-	source, err := tx.DirectMessage(t.ChatID, t.MessageID)
-	if err != nil {
-		return err
-	}
-	if source.SourceKind == domain.SourcePlatform {
-		if err := handoffTask(tx, *t, source); err != nil {
+	var source domain.Message
+	if t.Greeting == nil {
+		var err error
+		source, err = tx.DirectMessage(t.ChatID, t.MessageID)
+		if err != nil {
 			return err
 		}
-	} else if source.SenderID != domain.LocalUser || source.SourceKind != domain.SourceUser || source.Sequence != t.ContextThrough || source.Scope != t.Scope {
-		return domain.PreconditionFailed
+		if source.SourceKind == domain.SourcePlatform {
+			if err := handoffTask(tx, *t, source); err != nil {
+				return err
+			}
+		} else if source.SenderID != domain.LocalUser || source.SourceKind != domain.SourceUser || source.Sequence != t.ContextThrough || source.Scope != t.Scope {
+			return domain.PreconditionFailed
+		}
 	}
 	message := quotedMessage(t.Scope, domain.Platform, domain.SourcePlatform, t.Reason, source)
 	message.DirectChatID = t.ChatID

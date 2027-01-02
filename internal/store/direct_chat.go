@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS direct_turns (
 	FOREIGN KEY(chat_id,input_sequence) REFERENCES direct_messages(chat_id,sequence) ON DELETE CASCADE,
 	FOREIGN KEY(chat_id,reply_message_id) REFERENCES direct_messages(chat_id,id)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS direct_greetings (
+	input_sequence INTEGER PRIMARY KEY REFERENCES direct_turns(input_sequence) ON DELETE CASCADE,
+	request_json TEXT NOT NULL CHECK(json_valid(request_json))
+) STRICT;
+CREATE VIEW IF NOT EXISTS visible_direct_messages AS
+	SELECT * FROM direct_messages m WHERE m.source_kind<>'platform'
+	OR NOT EXISTS(SELECT 1 FROM direct_greetings g WHERE g.input_sequence=m.sequence);
 CREATE TABLE IF NOT EXISTS direct_skill_drafts (
 	turn_id TEXT PRIMARY KEY REFERENCES direct_turns(id) ON DELETE CASCADE,
 	bot_version TEXT NOT NULL
@@ -115,11 +122,11 @@ BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能上传附件'); END;
 
 const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_id,b.name,b.defaults_json->'$.avatar',
 	COALESCE(c.project_id,''),COALESCE(h.project_name,p.name,''),h.chat_id IS NOT NULL,c.title,c.session_json,c.created_at,c.updated_at,
-	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND sequence=c.read_sequence),''),
-	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id ORDER BY sequence DESC LIMIT 1),''),
-	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
+	COALESCE((SELECT id FROM visible_direct_messages WHERE chat_id=c.id AND sequence=c.read_sequence),''),
+	COALESCE((SELECT id FROM visible_direct_messages WHERE chat_id=c.id ORDER BY sequence DESC LIMIT 1),''),
+	COALESCE((SELECT id FROM visible_direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
 		AND sequence>c.read_sequence ORDER BY sequence LIMIT 1),''),
-	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence),
+	(SELECT count(*) FROM visible_direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence),
 	br.branch_json,COALESCE(br.parent_generation,0),wc.identity,
 	EXISTS(SELECT 1 FROM bot_handoffs d WHERE d.delivery_chat_id=c.id)
 	FROM direct_chats c LEFT JOIN direct_branches br ON br.chat_id=c.id
@@ -176,7 +183,7 @@ func (r repository) SaveDirectSession(id domain.ID, prior, next domain.DirectSes
 
 func (r repository) MarkDirectRead(id domain.ID, sequence int64) error {
 	return r.change(`UPDATE direct_chats SET read_sequence=max(read_sequence,?) WHERE id=?
-		AND EXISTS(SELECT 1 FROM direct_messages WHERE chat_id=? AND sequence=?)`, domain.NotFound, sequence, id, id, sequence)
+		AND EXISTS(SELECT 1 FROM visible_direct_messages WHERE chat_id=? AND sequence=?)`, domain.NotFound, sequence, id, id, sequence)
 }
 
 const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.sequence,m.sender_id,m.source_kind,
@@ -191,9 +198,9 @@ const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.s
 		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id)),
 	EXISTS(SELECT 1 FROM direct_routines p WHERE p.notice_id=m.id AND p.chat_id=m.chat_id
 		AND NOT EXISTS(SELECT 1 FROM direct_browser_reads b WHERE b.turn_id=p.turn_id))
-	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
+	FROM visible_direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
-	LEFT JOIN direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
+	LEFT JOIN visible_direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.RelayRequest, &m.RelayID, &m.Content, when(&m.CreatedAt),
@@ -304,23 +311,28 @@ func (r repository) DirectQueue() ([]domain.ID, error) {
 		ORDER BY t.input_sequence LIMIT 100`)
 }
 
+func (r repository) RecordDirectGreeting(sequence int64, request domain.DirectGreeting) error {
+	return r.exec(`INSERT INTO direct_greetings(input_sequence,request_json) VALUES(?,?)`, sequence, asJSON(request))
+}
+
 func (r repository) RecordSkillDraft(turn domain.ID, version time.Time) error {
 	return r.exec(`INSERT INTO direct_skill_drafts(turn_id,bot_version) VALUES(?,?)`, turn, stamp(version))
 }
 
 const directTurnSelect = `SELECT t.id,t.chat_id,m.id,t.input_sequence,COALESCE(c.project_id,''),t.state,t.claim_token,
 	t.session_id,t.generation,t.route_json,t.process_json,t.accepted_at,t.accepted_native_id,t.exited_at,
-	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,''),COALESCE(b.request_json,'null'),d.bot_version
+	COALESCE(t.reply_message_id,''),t.receipt_json,t.reason,t.created_at,t.updated_at,COALESCE(o.origin,''),COALESCE(b.request_json,'null'),d.bot_version,COALESCE(g.request_json,'null')
 	FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
 	JOIN direct_messages m ON m.chat_id=t.chat_id AND m.sequence=t.input_sequence
 	LEFT JOIN direct_input_origins o ON o.turn_id=t.id
 	LEFT JOIN direct_browser_reads b ON b.turn_id=t.id
-	LEFT JOIN direct_skill_drafts d ON d.turn_id=t.id`
+	LEFT JOIN direct_skill_drafts d ON d.turn_id=t.id
+	LEFT JOIN direct_greetings g ON g.input_sequence=m.sequence`
 
 func scanDirectTurn(row scanner) (t domain.DirectTurn, err error) {
 	err = row.Scan(&t.ID, &t.ChatID, &t.MessageID, &t.ContextThrough, &t.ProjectID, &t.State, &t.ClaimToken, &t.SessionID, &t.Generation,
 		jsonInto(&t.Route), jsonInto(&t.Process), maybeWhen(&t.AcceptedAt), &t.AcceptedNativeID, maybeWhen(&t.ProcessExitedAt),
-		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin, jsonInto(&t.BrowserRead), maybeWhen(&t.SkillDraftVersion))
+		&t.ReplyMessageID, jsonInto(&t.Receipt), &t.Reason, when(&t.CreatedAt), when(&t.UpdatedAt), &t.Origin, jsonInto(&t.BrowserRead), maybeWhen(&t.SkillDraftVersion), jsonInto(&t.Greeting))
 	return
 }
 

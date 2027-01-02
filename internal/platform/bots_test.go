@@ -368,41 +368,113 @@ func TestBotPreservesArchivedMembersUntilRestore(t *testing.T) {
 }
 
 func TestBotCreationGreeting(t *testing.T) {
-	f := newFixture(t)
-	api := libraryAPI(t, f)
-	for _, tc := range []struct{ name, locale, greeting string }{
-		{"小林", "zh-CN", "你好，有什么我能帮忙的吗？"},
-		{"小叶", "en-US", "Hi, how can I help?"},
+	for _, tc := range []struct{ name, role, model, locale, greeting string }{
+		{"小林", "核对数据", "tables", "zh-CN", "小林在，今天要核对哪张表？"},
+		{"Leaf", "Copy editor", "editor", "en-US", "Hi, what would you like me to proofread?"},
 	} {
-		input := domain.BotInput{Name: tc.name, Role: "私有角色", ProviderID: "offline", GreetingLocale: tc.locale}
-		create := func() domain.Bot {
-			t.Helper()
-			return libraryResponse[domain.Bot](t, libraryRequest(t, api, "POST", "/api/v1/bots", tc.name, "", input), 201)
-		}
-		bot := create()
-		if replay := create(); replay.ID != bot.ID || replay.PrimaryChatID != bot.PrimaryChatID {
-			t.Fatal("重试创建了新 Bot")
-		}
-		if bot.Primary {
+		t.Run(tc.locale, func(t *testing.T) {
+			release := make(chan struct{})
+			f := newDirectFixture(t, true, func(ctx context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) string {
+				select {
+				case <-release:
+					return tc.greeting
+				case <-ctx.Done():
+					return ""
+				}
+			})
+			api := libraryAPI(t, f)
+			input := domain.BotInput{Name: tc.name, Role: tc.role, ProviderID: "test", Model: &tc.model, GreetingLocale: tc.locale}
+			create := func() domain.Bot {
+				t.Helper()
+				return libraryResponse[domain.Bot](t, libraryRequest(t, api, "POST", "/api/v1/bots", tc.name, "", input), 201)
+			}
+			bot := create()
+			if replay := create(); replay.ID != bot.ID || replay.PrimaryChatID != bot.PrimaryChatID {
+				t.Fatal("重试创建了新 Bot 或私聊")
+			}
 			checkinsFor(t, f, bot.ID)
-		}
-		if _, err := f.s.SaveBot(f.ctx, bot.ID, input, key("invalid"+tc.name)); !errors.Is(err, domain.Invalid) {
-			t.Fatal("编辑 Bot 不应允许再次发送问候", err)
-		}
-		if _, err := f.s.SaveBot(f.ctx, bot.ID, domain.BotInput{Name: tc.name, Role: "新角色", ProviderID: "test"}, key("edit"+tc.name)); err != nil {
-			t.Fatal(err)
-		}
-		chat, err := f.s.OpenPrimaryChat(f.ctx, bot.ID, key("open"+tc.name))
-		if err != nil || chat.BotID != bot.ID || chat.ID != bot.PrimaryChatID || chat.ProjectID != "" {
-			t.Fatal("新 Bot 主私聊不符", chat, err)
-		}
-		history, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{})
-		if err != nil || len(history.Items) != 1 {
-			t.Fatal("创建后应只有一条问候", history, err)
-		}
-		if msg := history.Items[0]; msg.SourceKind != domain.SourceMember || msg.SenderID != bot.ID || msg.Content != tc.greeting {
-			t.Fatal("问候身份或内容不符", msg)
-		}
+			chat, err := f.s.OpenPrimaryChat(f.ctx, bot.ID, key("open"))
+			if err != nil || chat.BotID != bot.ID || chat.ID != bot.PrimaryChatID || chat.ProjectID != "" || chat.Unread != 0 || chat.LastMessageID != "" {
+				t.Fatal("问候生成前私聊应为空", chat, err)
+			}
+			req := nextRun(t, f.p)
+			var prompt struct{ Name, Role, Locale string }
+			if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil || prompt.Name != tc.name || prompt.Role != tc.role || prompt.Locale != tc.locale ||
+				req.ProviderID != input.ProviderID || req.Model != tc.model || !req.SingleUse || req.OpenQuestion != nil || req.MCPToken != "" {
+				t.Fatal("问候的角色、语言、模型或权限错误", req.Prompt, req.Model, err)
+			}
+			history, err := f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{})
+			if err != nil || len(history.Items) != 0 {
+				t.Fatal("内部请求出现在聊天记录中", history, err)
+			}
+			close(release)
+			run := f.directState(t, chat.ID, domain.RunSucceeded)
+			if _, err := f.s.SaveBot(f.ctx, bot.ID, input, key("invalid")); !errors.Is(err, domain.Invalid) {
+				t.Fatal("编辑 Bot 不应允许再次发送问候", err)
+			}
+			if _, err := f.s.SaveBot(f.ctx, bot.ID, domain.BotInput{Name: tc.name, Role: "新角色", ProviderID: "test"}, key("edit")); err != nil {
+				t.Fatal(err)
+			}
+			history, err = f.s.DirectHistory(f.ctx, chat.ID, domain.HistoryQuery{})
+			if err != nil || len(history.Items) != 1 || len(f.p.runs) != 0 {
+				t.Fatal("创建后应只有一条问候", history, err)
+			}
+			if msg := history.Items[0]; msg.SourceKind != domain.SourceMember || msg.SenderID != bot.ID || msg.Content != tc.greeting {
+				t.Fatal("问候身份或内容不符", msg)
+			}
+			usage, err := f.s.Usage(f.ctx, domain.UsageQuery{RunID: run.TurnID})
+			if err != nil || len(usage.Items) != 1 || usage.Items[0].BotID != bot.ID || usage.Totals.Input != 100 ||
+				usage.Items[0].MessageID != "" || usage.Items[0].ReplyMessageID != history.Items[0].ID {
+				t.Fatal("问候用量未归入新 Bot", usage, err)
+			}
+		})
+	}
+}
+
+func TestBotGreetingQueueSurvivesRestart(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	reopenFixture(t, &f)
+	input := domain.BotInput{Name: "小林", Role: "检查进度", ProviderID: "test", GreetingLocale: "zh-CN"}
+	bot, err := f.s.SaveBot(f.ctx, "", input, key("queued"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenFixture(t, &f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := f.s.SaveBot(f.ctx, "", input, key("queued")); err != nil || again.PrimaryChatID != bot.PrimaryChatID {
+		t.Fatal("重启后没有复用私聊", err)
+	}
+	f.directState(t, bot.PrimaryChatID, domain.RunSucceeded)
+	first := nextRun(t, f.p)
+	f.directSend(t, bot.PrimaryChatID, "接下来做什么？")
+	next := nextRun(t, f.p)
+	f.directState(t, bot.PrimaryChatID, domain.RunSucceeded)
+	var packet struct{ Messages []domain.Message }
+	if err := json.Unmarshal([]byte(next.Prompt), &packet); err != nil || len(packet.Messages) != 2 ||
+		packet.Messages[0].SenderID != bot.ID || packet.Messages[1].SourceKind != domain.SourceUser ||
+		first.SessionID == next.SessionID || next.NativeSessionID != "" || next.SingleUse || len(f.p.runs) != 0 {
+		t.Fatal("首轮对话未沿用实际问候，或重放了内部请求", err, next.Prompt)
+	}
+}
+
+func TestBotGreetingUnavailable(t *testing.T) {
+	f := newDirectFixture(t, false, nil)
+	input := domain.BotInput{Name: "小叶", Role: "编辑", ProviderID: "offline", GreetingLocale: "zh-CN"}
+	bot, err := f.s.SaveBot(f.ctx, "", input, key("offline"))
+	if err != nil || bot.PrimaryChatID == "" {
+		t.Fatal("离线时应保留 Bot 及主聊", err)
+	}
+	f.directState(t, bot.PrimaryChatID, domain.RunFailed)
+	history, err := f.s.DirectHistory(f.ctx, bot.PrimaryChatID, domain.HistoryQuery{})
+	if err != nil || len(history.Items) != 1 || history.Items[0].SourceKind != domain.SourcePlatform ||
+		history.Items[0].ReplyToMessageID != "" || len(f.p.runs) != 0 {
+		t.Fatal("不可用时只能提示错误，不得伪造问候或改用其他 Agent", history, err)
+	}
+	log, err := f.s.BotWorkLog(f.ctx, bot.ID, domain.BotWorkQuery{})
+	if err != nil || len(log.Items) != 1 || log.Items[0].Source.MessageID != history.Items[0].ID {
+		t.Fatal("工作日志没有定位到问候失败通知", log, err)
 	}
 }
 

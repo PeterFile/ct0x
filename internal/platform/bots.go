@@ -145,13 +145,16 @@ func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput,
 		if err != nil {
 			return domain.Bot{}, err
 		}
-		text := "你好，有什么我能帮忙的吗？"
-		if in.GreetingLocale == "en-US" {
-			text = "Hi, how can I help?"
+		input := quotedMessage(domain.Scope{}, domain.Platform, domain.SourcePlatform, "", domain.Message{})
+		input.DirectChatID = chat.ID
+		input, err = tx.InsertDirectMessage(input)
+		if err != nil {
+			return domain.Bot{}, err
 		}
-		greeting := quotedMessage(domain.Scope{}, bot.ID, domain.SourceMember, text, domain.Message{})
-		greeting.DirectChatID = chat.ID
-		if _, err := tx.InsertDirectMessage(greeting); err != nil {
+		if err := tx.EnqueueDirectTurn(newID(), input); err != nil {
+			return domain.Bot{}, err
+		}
+		if err := tx.RecordDirectGreeting(input.Sequence, domain.DirectGreeting{Locale: in.GreetingLocale, BotVersion: bot.UpdatedAt}); err != nil {
 			return domain.Bot{}, err
 		}
 		if bot.Primary {

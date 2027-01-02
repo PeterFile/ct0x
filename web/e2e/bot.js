@@ -42,7 +42,7 @@ async page => {
     const trigger = host.getByRole("button", { name: /^选择 Agent/ });
     await trigger.click();
     const picker = by(page, "dialog", "选择 Agent 和模型");
-    await button(picker, "test").waitFor();
+    await button(picker, "测试助手").waitFor();
     if (host === home) {
       await picker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
       const anchor = await trigger.boundingBox();
@@ -52,7 +52,7 @@ async page => {
         throw Error("Agent 选择器脱离首页 Bot 表单");
       }
     }
-    await button(picker, "test").click();
+    await button(picker, "测试助手").click();
     if (model) {
       await button(picker, "自定义模型").click();
       await field(picker, "模型 ID").fill(model);
@@ -63,12 +63,13 @@ async page => {
   const checkGreeting = async (bot, width) => {
     await by(page, "heading", bot.name).waitFor();
     const timeline = by(page, "region", "消息时间线");
-    await timeline.getByText("你好，有什么我能帮忙的吗？", { exact: true }).waitFor();
-    await capture("bot-greeting", width, timeline);
+    const greeting = "你好，我是" + bot.name + "，可以帮你" + bot.role + "。";
+    await timeline.getByRole("article").filter({ hasText: greeting }).waitFor();
+    await capture("bot-greeting-" + bot.name, width, timeline);
     const chat = new URLSearchParams(new URL(page.url()).hash.slice(4)).get("direct");
     if (!chat || chat !== bot.primary_chat_id) throw Error("创建 Bot 后没有进入主私聊");
     const { items } = await read("direct-chats/" + chat + "/messages");
-    if (items.length !== 1 || items[0].sender_id !== bot.id || items[0].source_kind !== "member" ||
+    if (items.length !== 1 || items[0].content !== greeting || items[0].sender_id !== bot.id || items[0].source_kind !== "member" ||
         await timeline.getByRole("article").count() !== 1 || await by(page, "region", "主 Bot 跟进").count()) {
       throw Error("新 Bot 的私聊应只有它发出的一条问候");
     }
@@ -165,6 +166,7 @@ async page => {
       duplicate.role !== role || duplicate.model !== bot.model || duplicate.skills?.join() !== "review" ||
       duplicate.public_role !== bot.public_role || duplicate.avatar?.shape !== "star" ||
       (await read("bots/" + bot.id)).name !== name) throw Error("副本未保留原配置或改写原 Bot");
+  await checkGreeting(duplicate, 1440);
   await button(sidebar, "新建 Bot").click();
   await button(home, "使用模板").click();
   const manageTemplates = button(home, "管理模板");

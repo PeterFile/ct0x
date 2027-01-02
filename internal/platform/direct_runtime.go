@@ -123,7 +123,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			defer s.directStreams.Delete(j.turn.ID)
 		}
 		runCtx, cancel := s.directRunContext(ctx, j)
-		if !j.chat.Handoff && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
+		if !j.chat.Handoff && j.turn.Greeting == nil && j.turn.BrowserRead == nil && !p.action.planning() && (len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision)) {
 			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer."
 			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
 				if stream.accepted.IsZero() || stream.native == "" || stream.native != in.NativeSessionID {
@@ -200,7 +200,7 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return err
 		}
 		stream.process = *e.Process
-		if !j.chat.Handoff && j.turn.BrowserRead == nil {
+		if !j.chat.Handoff && j.turn.Greeting == nil && j.turn.BrowserRead == nil {
 			p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
 		}
 	} else if stream.process.PID == 0 {
