@@ -77,6 +77,14 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.Connection.ResolvedModel != want || r.Text != "答复" {
 		t.Fatalf("qualified model state=%s provider=%+v: %v", r.State, r.Provider, err)
 	}
+	t.Run("missing-thinking-level", func(t *testing.T) {
+		thinking := req
+		thinking.SessionID, thinking.ThinkingLevel = "override-thinking", "high"
+		r, err := p.Run(t.Context(), thinking, nil)
+		if !errors.Is(err, domain.PreconditionFailed) || r.State != domain.RunNotStarted || r.AcceptedAt != nil {
+			t.Fatalf("unconfirmed thinking level: state=%s err=%v", r.State, err)
+		}
+	})
 	for _, model := range []string{"group/known", "openai-codex/group/denied", "openai-codex/group/stale"} {
 		req.Model = model
 		r, err := p.Run(t.Context(), req, nil)

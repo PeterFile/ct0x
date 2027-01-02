@@ -17,10 +17,10 @@ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("butto
 const type = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 const page = (items: unknown[], next_cursor = "") => Response.json({ items, next_cursor });
 
-function open(target: BotTarget) {
+function open(target: BotTarget, drivers = providers) {
   const save = vi.fn();
   const close = vi.fn();
-  const view = (revision: number) => <Bots target={target} providers={providers} revision={revision}
+  const view = (revision: number) => <Bots target={target} providers={drivers} revision={revision}
     templateRevision={revision} onMutation={save} close={close} />;
   const { rerender, unmount } = render(view(0));
   return { save, close, unmount, refresh: () => rerender(view(1)) };
@@ -180,6 +180,39 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   expect(localStorage.getItem("aw:v1:avatar:reviewer")).toBeNull();
   expect(save).toHaveBeenCalledWith("new-chat");
   expect(close).not.toHaveBeenCalled();
+});
+
+it("新建 Bot 可沿用 Pi 当前默认模型并单独指定思考等级", async () => {
+  const post = vi.fn(async (_url: string, init: RequestInit) =>
+    Response.json({ ...bot, ...JSON.parse(String(init.body)), primary_chat_id: "new-chat" }));
+  vi.stubGlobal("fetch", post);
+  const { save } = open({ kind: "new" }, [{
+    ...accountDriver("pi", "Pi"), connection: { resolved_model: { provider: "magpie", model: "mac/group/deepseek" } },
+    models: [{ id: "other", thinking_levels: ["medium"] }, { id: "magpie/mac/group/deepseek", thinking_levels: ["low", "high", "max"] }],
+  }]);
+  type("名称", bot.name);
+  type("角色", bot.role);
+  click(/^选择 Agent/);
+  click(/^沿用 Agent 默认模型.*deepseek$/);
+  expect(screen.queryByRole("button", { name: "中" })).toBeNull();
+  click("最高");
+  click("应用选择");
+  click("创建 Bot");
+  await waitFor(() => expect(save).toHaveBeenCalledWith("new-chat"));
+  const [url, init] = post.mock.calls[0];
+  expect([url, init.method]).toEqual([path, "POST"]);
+  expect(JSON.parse(String(init.body))).toMatchObject({ provider_id: "pi", model: "", thinking_level: "max" });
+});
+
+it.each([
+  { models: [{ id: "a", is_default: true, is_hidden: true, thinking_levels: ["high"] }] },
+  { models: [{ id: "a", is_default: true, thinking_levels: ["high"] }, { id: "b", is_default: true }] },
+  { models: [{ id: "a", is_default: true, thinking_levels: ["high"] }], connection: { resolved_model: { provider: "vendor", model: "b" } } },
+])("无法确认可见默认模型时不提供默认思考等级 %j", status => {
+  open({ kind: "new" }, [{ ...providers[0], ...status }]);
+  click(/^选择 Agent/);
+  click(/^沿用 Agent 默认模型/);
+  expect(screen.queryByRole("group", { name: "推理级别" })).toBeNull();
 });
 
 it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、工具或旧成员引用", async () => {

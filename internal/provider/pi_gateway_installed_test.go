@@ -28,6 +28,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PI_CODING_AGENT_DIR", home)
 	var requests, handshakes, structured, otherRequests atomic.Int32
+	var effort atomic.Value
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		otherRequests.Add(1)
 		w.WriteHeader(http.StatusForbidden)
@@ -58,6 +59,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		}
 		var req struct {
 			Model    string
+			Effort   string `json:"reasoning_effort"`
 			Tools    []json.RawMessage
 			Messages json.RawMessage
 			Format   struct{ Type string } `json:"response_format"`
@@ -68,6 +70,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 			return
 		}
 		requests.Add(1)
+		effort.Store(req.Effort)
 		content := "固定本机回执"
 		var delta any
 		finish := "stop"
@@ -153,7 +156,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 		if delta == nil {
 			delta = map[string]any{"role": "assistant", "content": content}
 		}
-		t.Logf("local model=%s tools=%d schema=%s finish=%s", req.Model, len(req.Tools), req.Format.Type, finish)
+		t.Logf("local model=%s effort=%s tools=%d schema=%s finish=%s", req.Model, req.Effort, len(req.Tools), req.Format.Type, finish)
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, choice := range []any{map[string]any{"index": 0, "delta": delta}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
 			data, _ := json.Marshal(map[string]any{"id": "offline", "object": "chat.completion.chunk", "created": 1, "model": req.Model, "choices": []any{choice}})
@@ -166,7 +169,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	for name, data := range map[string]string{
 		"auth.json":     `{"gateway":{"type":"api_key","key":"offline-only"},"other":{"type":"api_key","key":"other-offline"}}`,
 		"settings.json": `{"defaultProvider":"gateway","defaultModel":"group/deepseek"}`,
-		"models.json":   fmt.Sprintf(`{"providers":{"other":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"gateway/group/deepseek"}]},"gateway":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"group/deepseek","contextWindow":128000},{"id":"group/second","contextWindow":128000}]}}}`, other.URL+"/v1", server.URL+"/v1"),
+		"models.json":   fmt.Sprintf(`{"providers":{"other":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"gateway/group/deepseek"}]},"gateway":{"baseUrl":%q,"api":"openai-completions","models":[{"id":"group/deepseek","contextWindow":128000,"reasoning":true,"compat":{"supportsDeveloperRole":false},"thinkingLevelMap":{"low":"low","medium":null,"high":"high"}},{"id":"group/second","contextWindow":128000}]}}}`, other.URL+"/v1", server.URL+"/v1"),
 	} {
 		if err := os.WriteFile(filepath.Join(home, name), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -203,6 +206,20 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "gateway-ordinary", Prompt: "固定请求", CWD: work}
 	run(t, req, "group/deepseek")
+	t.Run("default-model-thinking", func(t *testing.T) {
+		thinking := req
+		thinking.SessionID, thinking.ThinkingLevel = "gateway-thinking", "low"
+		run(t, thinking, "group/deepseek")
+		if got := effort.Load(); got != "low" {
+			t.Fatalf("reasoning_effort=%v, want low", got)
+		}
+		thinking.SessionID, thinking.ThinkingLevel = "gateway-unsupported", "medium"
+		before := requests.Load()
+		reply, err := p.Run(t.Context(), thinking, nil)
+		if !errors.Is(err, domain.PreconditionFailed) || reply.State != domain.RunNotStarted || reply.AcceptedAt != nil || requests.Load() != before {
+			t.Fatalf("unsupported thinking level: state=%s err=%v requests=%d effort=%v", reply.State, err, requests.Load()-before, effort.Load())
+		}
+	})
 	t.Run("protected-login", func(t *testing.T) {
 		bound := req
 		bound.SessionID = "gateway-bound"
