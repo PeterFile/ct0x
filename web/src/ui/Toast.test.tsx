@@ -10,6 +10,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("页面和弹窗通知固定在右上角，倒计时不显示横线", () => {
+  const styles = readFileSync(resolve(import.meta.dirname, "toast.css"), "utf8");
+  render(<>
+    <style>{styles}</style>
+    <div style={{ overflow: "hidden", transform: "scale(1)" }}>
+      <Toast items={[{ id: "send", title: "消息未获接受", variant: "error", duration: 6000 }]} onDismiss={vi.fn()} />
+    </div>
+    <dialog open><Toast compact items={[{ id: "save", title: "已保存", duration: 1000 }]} onDismiss={vi.fn()} /></dialog>
+  </>);
+  for (const card of [screen.getByRole("alert"), within(screen.getByRole("dialog")).getByRole("status")]) {
+    const style = getComputedStyle(card.parentElement!);
+    expect(style.position).toBe("fixed");
+    expect(style.top).not.toMatch(/^(auto)?$/);
+    expect(style.right).not.toMatch(/^(auto)?$/);
+    expect(card.querySelector(".toast-track")).toBeNull();
+  }
+});
+
 it("同一条通知在请求完成时原地更新，计时从完成后开始", () => {
   vi.useFakeTimers();
   const dismiss = vi.fn();
