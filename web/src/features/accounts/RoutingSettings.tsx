@@ -1,6 +1,6 @@
 import { t } from "../../i18n/accounts";
 import { useId, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
+import { connectionCandidates, connectionModelRef, inheritedModel } from "../ConnectionModelSelect";
 import { accountSpec, providerName, type ProviderAccount } from "../../api/accounts";
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
 import type { QuotaReport } from "../../api/quotas";
@@ -60,8 +60,13 @@ function input(member: MemberRouting): RoutingPolicy {
   };
 }
 
+function fallbackModel(target: ProviderFallback, status?: ProviderStatus) {
+  const id = target.model || inheritedModel(status);
+  return status?.models?.find(m => m.id === id && !m.is_hidden);
+}
+
 function modelAvailable(target: ProviderFallback, status?: ProviderStatus) {
-  const model = status?.models?.find(m => m.id === target.model && !m.is_hidden);
+  const model = fallbackModel(target, status);
   if (target.thinking_level && !model?.thinking_levels?.includes(target.thinking_level)) return false;
   return !target.model || !status?.models?.length || !!model;
 }
@@ -242,7 +247,7 @@ function ModelFields({ target, status, busy, onChange }: {
   const list = useId();
   const candidates = connectionCandidates(status);
   const models = status?.models?.filter(m => !m.is_hidden) ?? [];
-  const levels = models.find(m => m.id === target.model)?.thinking_levels ?? [];
+  const levels = fallbackModel(target, status)?.thinking_levels ?? [];
   const model = { value: target.model, disabled: busy, onChange: (e: ChangeEvent<HTMLSelectElement | HTMLInputElement>) =>
     onChange({ ...target, model: e.target.value, thinking_level: "" }) };
   return <div className="routing-models">

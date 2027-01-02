@@ -207,6 +207,9 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 	if !model.Valid() {
 		return state, piModelMismatch
 	}
+	if req.ThinkingLevel != "" && state.ThinkingLevel != req.ThinkingLevel {
+		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 未确认所选思考等级，请检查当前模型支持的等级"}
+	}
 	if resolveAtLaunch {
 		if !model.MatchesReference(req.Model, binding.pi().models) {
 			return state, piModelMismatch

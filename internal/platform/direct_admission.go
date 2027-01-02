@@ -101,8 +101,11 @@ func (s *Service) directAdmissionFor(ctx context.Context, r domain.Reader, c dom
 		}
 		status.Account = assigned.Account
 	}
-	if !canScheduleMemberOn(a.node.Transport, status, route.Model) || !routeModelSupported(status, route.Model, route.ThinkingLevel) {
+	if !canScheduleMemberOn(a.node.Transport, status, route.Model) {
 		return a, domain.Problem{Code: domain.PreconditionFailed, Message: "请检查 Bot 的 Agent、登录状态、模型和思考等级"}
+	}
+	if !routeModelSupported(status, route.Model, route.ThinkingLevel) {
+		return a, domain.Problem{Code: domain.PreconditionFailed, Message: "模型或推理等级已不可用，请重新选择。"}
 	}
 	limited, err := s.routeUnavailable(r, route, turn, now(), true)
 	if err != nil {

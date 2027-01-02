@@ -74,7 +74,27 @@ func (s *Service) SaveRouting(ctx context.Context, policy domain.RoutingPolicy, 
 	return s.Routing(ctx)
 }
 
+func inheritedModel(status domain.ProviderStatus) string {
+	var resolved, id string
+	if m := status.Connection.ResolvedModel; m.Valid() {
+		resolved = m.Provider + "/" + m.Model
+	}
+	for _, m := range status.Models {
+		if !m.IsDefault && m.ID != resolved {
+			continue
+		}
+		if m.IsHidden || id != "" || resolved != "" && m.ID != resolved {
+			return ""
+		}
+		id = m.ID
+	}
+	return id
+}
+
 func routeModelSupported(status domain.ProviderStatus, model, level string) bool {
+	if model == "" && level != "" {
+		model = inheritedModel(status)
+	}
 	if status.Install != domain.InstallPresent || len(model) > 513 || len(level) > 48 || strings.HasPrefix(model, "-") ||
 		strings.ContainsAny(model, "?#@") || strings.IndexFunc(model+level, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) >= 0 {
 		return false

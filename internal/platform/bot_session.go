@@ -92,6 +92,7 @@ type preparedBotSession struct {
 	skillIDs       []domain.ID
 	references     []botSessionReference
 	botRevision    string
+	inheritedModel string
 	generation     int64
 	progress       sessionProgress
 	resume         bool
@@ -172,12 +173,18 @@ func prepareBotSession(expected botSessionRef, read func() (botSessionData, erro
 		}
 		result.botRevision = hash(string(serialized))
 	}
+	if data.route.Model == "" {
+		result.inheritedModel = inheritedModel(data.status)
+	}
 	result.generation, result.progress = ref.Generation, data.progress
 	result.resume, result.singleUse = data.status.Capabilities.Resume, data.singleUse
 	return result, nil
 }
 
 func (s preparedBotSession) continuation(channelContext string) sessionContinuation {
+	if s.inheritedModel != "" {
+		channelContext = s.inheritedModel + "\n" + channelContext
+	}
 	revision := func(generation int64) string {
 		if s.singleUse != "" {
 			return s.toolPrefix + hash(string(s.singleUse))

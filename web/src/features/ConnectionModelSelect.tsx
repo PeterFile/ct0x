@@ -10,6 +10,16 @@ export function connectionModelRef(model?: ConnectionModel) {
   return model ? `${model.provider}/${model.model}` : "";
 }
 
+export function inheritedModel(status?: ProviderStatus) {
+  const models = status?.models ?? [];
+  const resolved = connectionModelRef(status?.connection?.resolved_model);
+  if (!models.length) return resolved;
+  const matches = models.filter(model => model.is_default || model.id === resolved);
+  if (matches.length !== 1) return "";
+  const [model] = matches;
+  return model.is_hidden || (resolved && resolved !== model.id) ? "" : model.id;
+}
+
 export function ConnectionModelSelect({ name, models, selection, onSelect, disabled, changed }: {
   name: string; models: ConnectionModel[]; selection: string; onSelect: (value: string) => void; disabled: boolean; changed: boolean;
 }) {
