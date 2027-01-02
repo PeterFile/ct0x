@@ -39,7 +39,12 @@ async page => {
     if (!receipt.ok() || model.provider !== (expected.provider || "") || model.model !== (expected.model || "")) {
       throw Error("连接回执与选择不符");
     }
-    await unit.getByRole("status").filter({ hasText: text }).waitFor();
+    const notice = unit.getByRole("status").filter({ hasText: text });
+    await notice.waitFor();
+    if (!await notice.evaluate(card => {
+      const box = card.parentElement.getBoundingClientRect();
+      return box.top === 16 && innerWidth - box.right === 16 && !card.querySelector(".toast-track");
+    })) throw Error("连接通知未固定在右上角，或仍显示进度条");
     await refreshed;
     const write = writes.at(-1);
     if (write.path !== route || write.method !== "POST" || JSON.stringify(write.body) !== JSON.stringify(expected)) {

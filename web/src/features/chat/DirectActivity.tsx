@@ -130,7 +130,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   return <section className="live-activity" aria-label={t("当前运行")}>
     {data?.handoffs?.map(item => <HandoffApproval key={item.id} chat={chat.id} item={item}
       fresh={fresh && !error} refresh={() => { poll(); refresh(); }} />)}
-    {confirmed && <Toast compact className="history-state" items={[{
+    {confirmed && <Toast compact items={[{
       id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
     }]} onDismiss={() => setConfirmed("")} />}
     {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>{t("私聊活动读取失败，")}{error}</>} action={{ label: t("重新读取"), onClick: poll }} />}

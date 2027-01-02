@@ -1,20 +1,33 @@
 .toast-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  position: relative;
+  --toast-offset: 0px;
+  --toast-top: max(16px, env(safe-area-inset-top));
+  --toast-right: max(16px, env(safe-area-inset-right));
+  position: fixed;
+  inset: auto;
+  top: calc(var(--toast-top) + var(--toast-offset));
+  right: var(--toast-right);
+  z-index: var(--layer-skip);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
   contain: layout;
   justify-items: center;
   gap: 8px;
   width: 360px;
   min-width: 0;
-  max-width: 100%;
-  margin-inline: auto;
+  max-width: calc(100vw - var(--toast-right) - max(16px, env(safe-area-inset-left)));
   color: var(--fg);
   text-align: start;
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.toast-stack:empty { display: none; }
+.toast-stack:empty,
+dialog:not([open]) .toast-stack,
+body:has(dialog:modal) .toast-stack:not(dialog:modal *) { display: none; }
 .toast-stack[data-compact] { width: max-content; }
 .toast-stack:not([data-expanded]):has(> :nth-child(2)) { margin-bottom: 12px; }
 .toast-stack:not([data-expanded]):has(> :nth-child(3)) { margin-bottom: 24px; }
@@ -23,6 +36,8 @@
   min-width: 0;
   width: 100%;
   padding: 14px;
+  max-height: 25dvh;
+  overflow: auto;
   background: var(--raised);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-overlay);
@@ -108,34 +123,8 @@
 }
 .toast-stack[data-compact] .toast-close { margin: 0; }
 .toast-stack[data-compact] .toast-action { margin: 0; max-width: 50%; }
-.toast-track {
-  height: 2px;
-  margin-top: 12px;
-  background: var(--track);
-  border-radius: var(--radius-pill);
-  corner-shape: round;
-  overflow: hidden;
-}
-.toast-track > div {
-  height: 100%;
-  background: var(--fg);
-  transform-origin: left;
-  animation: toast-countdown linear forwards;
-}
-@keyframes toast-countdown {
-  to { transform: scaleX(0); }
-}
 .toast-card[data-reduced] .toast-spinner { animation: none; }
-.toast-card[data-reduced] .toast-track > div { animation-timing-function: steps(10); }
 @media (pointer: coarse) {
   .toast-stack :is(.toast-close, .toast-action) { min-width: 40px; min-height: 40px; }
-}
-.ops-header > .ops-write {
-  width: min(360px, calc(100% - 24px));
-  margin-block-end: 12px;
-}
-.ops-write .toast-card {
-  max-height: 25dvh;
-  overflow: auto;
 }
 .ops-write .toast-title { white-space: pre-line; }

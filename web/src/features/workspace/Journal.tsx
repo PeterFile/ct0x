@@ -112,7 +112,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
   return <div ref={records} tabIndex={-1} role="group" aria-label={t("本浏览器的暂存记录")} className="write-journal">
     {!!writes?.length && <h2>{t("等待确认的操作")}</h2>}
     {(failure || receipt) && <Toast items={[{
-      id: "write", variant: failure ? "error" : "success", dismissible: false,
+      id: "write", variant: failure ? "error" : "success", dismissible: !!failure, duration: failure ? undefined : 6000,
       title: <>{target} {failure || <span>{receipt}</span>}</>,
     }]} onDismiss={() => { setFailure(""); setReceipt(""); }} />}
     {!writes ? <EmptyState size="sm" headingAs="p" className="write-empty" variant="error" title={t("无法读取本浏览器的暂存记录")}

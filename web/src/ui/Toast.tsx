@@ -1,5 +1,5 @@
 import { t } from "../i18n/ui";
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AnimatePresence, motion, MotionConfig, useIsPresent } from "motion/react";
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { useReduce } from "./useReduce";
@@ -13,7 +13,6 @@ export interface ToastItem {
   description?: ReactNode;
   variant?: ToastVariant;
   duration?: number;
-  showProgress?: boolean;
   action?: { label: string; onClick: () => void };
   dismissible?: boolean;
   dismissLabel?: string;
@@ -116,10 +115,19 @@ function ToastCard({ item, compact, paused, depth, layer, onDismiss, ref }: {
         <X aria-hidden="true" size={16} strokeWidth={1.5} />
       </button>}
     </div>
-    {duration > 0 && item.showProgress !== false && <div aria-hidden="true" className="toast-track">
-      <div key={`${duration}-${variant}`} style={{ animationDuration: `${duration}ms`, animationPlayState: paused ? "paused" : "running" }} />
-    </div>}
   </motion.div>;
+}
+
+const stacks = new Set<HTMLDivElement>();
+
+function placeNotifications() {
+  let offset = 0;
+  for (const stack of stacks) {
+    const height = stack.offsetHeight;
+    if (!height) continue;
+    stack.style.setProperty("--toast-offset", offset + "px");
+    offset += height + parseFloat(getComputedStyle(stack).marginBottom) + 8;
+  }
 }
 
 export function Toast({ items, onDismiss, compact = false, className = "" }: ToastProps) {
@@ -128,6 +136,23 @@ export function Toast({ items, onDismiss, compact = false, className = "" }: Toa
   const stack = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   const expanded = hovered || focused;
+
+  useLayoutEffect(() => {
+    const node = stack.current!;
+    if (typeof node.showPopover === "function") {
+      node.setAttribute("popover", "manual");
+      node.showPopover();
+    }
+    stacks.add(node);
+    placeNotifications();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(placeNotifications) : undefined;
+    observer?.observe(node);
+    return () => {
+      observer?.disconnect();
+      stacks.delete(node);
+      placeNotifications();
+    };
+  }, []);
 
   function dismiss(id: string) {
     const box = stack.current;
