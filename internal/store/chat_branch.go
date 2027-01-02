@@ -35,7 +35,7 @@ func (r repository) BranchMessages(src domain.BranchSource, after, through int64
 		return readList(r, scan, `SELECT m.id,m.sequence,m.sender_id,m.source_kind,m.content,COALESCE(m.reply_to,''),
 			m.created_at,COALESCE(i.author,author.name,''),'','',
 			(SELECT json_group_array(a.name) FROM direct_attachments a WHERE a.chat_id=m.chat_id AND a.source_message_id=m.id)
-			FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
+			FROM visible_direct_messages m JOIN direct_chats c ON m.chat_id=c.id
 			LEFT JOIN bots author ON m.source_kind='member' AND author.id=m.sender_id AND author.workspace_id=c.workspace_id
 			LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id`+directChatVisibility+`
 			AND h.chat_id IS NULL AND m.chat_id=? AND m.sequence>? AND m.sequence<=?

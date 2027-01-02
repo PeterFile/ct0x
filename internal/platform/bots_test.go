@@ -423,10 +423,39 @@ func TestBotCreationGreeting(t *testing.T) {
 				t.Fatal("问候身份或内容不符", msg)
 			}
 			usage, err := f.s.Usage(f.ctx, domain.UsageQuery{RunID: run.TurnID})
-			if err != nil || len(usage.Items) != 1 || usage.Items[0].BotID != bot.ID || usage.Totals.Input != 100 {
+			if err != nil || len(usage.Items) != 1 || usage.Items[0].BotID != bot.ID || usage.Totals.Input != 100 ||
+				usage.Items[0].MessageID != "" || usage.Items[0].ReplyMessageID != history.Items[0].ID {
 				t.Fatal("问候用量未归入新 Bot", usage, err)
 			}
 		})
+	}
+}
+
+func TestBotGreetingQueueSurvivesRestart(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	reopenFixture(t, &f)
+	input := domain.BotInput{Name: "小林", Role: "检查进度", ProviderID: "test", GreetingLocale: "zh-CN"}
+	bot, err := f.s.SaveBot(f.ctx, "", input, key("queued"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenFixture(t, &f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := f.s.SaveBot(f.ctx, "", input, key("queued")); err != nil || again.PrimaryChatID != bot.PrimaryChatID {
+		t.Fatal("重启后没有复用私聊", err)
+	}
+	f.directState(t, bot.PrimaryChatID, domain.RunSucceeded)
+	first := nextRun(t, f.p)
+	f.directSend(t, bot.PrimaryChatID, "接下来做什么？")
+	next := nextRun(t, f.p)
+	f.directState(t, bot.PrimaryChatID, domain.RunSucceeded)
+	var packet struct{ Messages []domain.Message }
+	if err := json.Unmarshal([]byte(next.Prompt), &packet); err != nil || len(packet.Messages) != 2 ||
+		packet.Messages[0].SenderID != bot.ID || packet.Messages[1].SourceKind != domain.SourceUser ||
+		first.SessionID == next.SessionID || next.NativeSessionID != "" || next.SingleUse || len(f.p.runs) != 0 {
+		t.Fatal("首轮对话未沿用实际问候，或重放了内部请求", err, next.Prompt)
 	}
 }
 
@@ -442,6 +471,10 @@ func TestBotGreetingUnavailable(t *testing.T) {
 	if err != nil || len(history.Items) != 1 || history.Items[0].SourceKind != domain.SourcePlatform ||
 		history.Items[0].ReplyToMessageID != "" || len(f.p.runs) != 0 {
 		t.Fatal("不可用时只能提示错误，不得伪造问候或改用其他 Agent", history, err)
+	}
+	log, err := f.s.BotWorkLog(f.ctx, bot.ID, domain.BotWorkQuery{})
+	if err != nil || len(log.Items) != 1 || log.Items[0].Source.MessageID != history.Items[0].ID {
+		t.Fatal("工作日志没有定位到问候失败通知", log, err)
 	}
 }
 

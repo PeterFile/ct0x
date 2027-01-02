@@ -4,10 +4,11 @@ import "agentworkspace/internal/domain"
 
 const botWorkSelect = `WITH work(id,created_at,state,title,project_name,task_title,chat_id,project_id,channel_id,subarea_id,message_id) AS (
 	SELECT t.id,t.created_at,t.state,c.title,COALESCE(p.name,''),'',c.id,'','','',
-		CASE WHEN t.state='succeeded' THEN COALESCE(t.reply_message_id,m.id) ELSE m.id END
+		CASE WHEN t.state='succeeded' OR m.id IS NULL THEN COALESCE(t.reply_message_id,m.id) ELSE m.id END
 	FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
-	JOIN direct_messages m ON m.chat_id=c.id AND m.sequence=t.input_sequence` + directChatVisibility + `
+	LEFT JOIN visible_direct_messages m ON m.chat_id=c.id AND m.sequence=t.input_sequence` + directChatVisibility + `
 	AND c.bot_id=? AND h.chat_id IS NULL
+	AND (m.id IS NOT NULL OR t.reply_message_id IS NOT NULL)
 	UNION ALL
 	SELECT COALESCE(t.id,w.id),COALESCE(t.created_at,w.created_at),COALESCE(t.state,'queued'),c.name,p.name,COALESCE(k.title,''),
 		'',p.id,c.id,COALESCE(CASE WHEN reply.id IS NULL THEN m.subarea_id ELSE reply.subarea_id END,''),COALESCE(reply.id,m.id)

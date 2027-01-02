@@ -122,9 +122,15 @@ type DirectActivity struct {
 
 const DirectQueued RunState = "queued"
 
+type DirectGreeting struct {
+	Locale     string
+	BotVersion time.Time
+}
+
 type DirectTurn struct {
-	SkillDraftVersion *time.Time   `json:"-"`
-	BrowserRead       *BrowserRead `json:"-"`
+	Greeting          *DirectGreeting `json:"-"`
+	SkillDraftVersion *time.Time      `json:"-"`
+	BrowserRead       *BrowserRead    `json:"-"`
 	Turn
 	Origin     DirectInputOrigin
 	ChatID     ID
@@ -199,6 +205,7 @@ type DirectChatTransaction interface {
 	InsertDirectLookup(ID, DirectLookup) error
 	RecordDirectInput(ID, DirectInputOrigin, string) error
 	RecordSkillDraft(ID, time.Time) error
+	RecordDirectGreeting(int64, DirectGreeting) error
 	InsertDirectTeamPlan(DirectTeamPlan) error
 	ResolveDirectTeamPlan(DirectTeamPlan) error
 	LinkDirectTeamGroup(ID, Scope) error

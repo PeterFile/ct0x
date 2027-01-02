@@ -208,6 +208,10 @@ func (s *Service) claimDirect(ctx context.Context, id domain.ID) (job directJob,
 		if err != nil {
 			return failDirectClaim(tx, events, t, err)
 		}
+		if g := t.Greeting; g != nil && (!g.BotVersion.Equal(job.bot.UpdatedAt) || c.Handoff || c.Branch != nil || c.ProjectID != "" ||
+			t.BrowserRead != nil || t.Origin != "" || len(job.files) > 0) {
+			return failDirectClaim(tx, events, t, domain.PreconditionFailed)
+		}
 		t.Route, t.SessionID, t.Generation = job.route, c.Session.ID, c.Session.Generation
 		t.CreatedAt = now()
 		quote, err := directBudget(tx, c.ProjectID, job.route, t.CreatedAt)
