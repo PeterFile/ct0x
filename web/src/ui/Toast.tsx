@@ -137,7 +137,8 @@ export function Toast({ items, onDismiss, compact = false }: ToastProps) {
   const expanded = hovered || focused;
 
   useLayoutEffect(() => {
-    const node = stack.current!;
+    const node = stack.current;
+    if (!node?.isConnected) return;
     if (typeof node.showPopover === "function") {
       node.setAttribute("popover", "manual");
       node.showPopover();
