@@ -42,13 +42,12 @@ it("压缩回执明确标记发起代次，切换会话时不提前报告完成�
   await screen.findByText("第 1 代");
   fireEvent.click(compact());
   fireEvent.click(compact());
-  const pending = screen.getByText("请求压缩会话，等待回执…");
-  expect(pending).toHaveTextContent(/第 1 代/);
-  expect(pending).not.toHaveAttribute("data-tone", "success");
+  expect(compact()).toBeDisabled();
+  expect(screen.queryByText(/等待回执|压缩请求已送达/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /切换会话/ }));
   fireEvent.click(screen.getByRole("button", { name: /第 2 代/ }));
   expect(compact()).toBeDisabled();
-  expect(pending).not.toHaveTextContent("第 2 代");
+  expect(screen.queryByText(/等待回执|压缩请求已送达/)).toBeNull();
   await act(async () => finish());
   const receipt = await screen.findByText("压缩请求已送达。");
   expect(receipt).toHaveTextContent(/第 1 代/);

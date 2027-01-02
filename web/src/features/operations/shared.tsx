@@ -184,10 +184,8 @@ type WriteStatus = {
   id: string;
   path: string;
   target?: string;
-  text: string;
-  variant: "loading" | "success" | "error";
   hidden?: boolean;
-};
+} & ({ variant: "loading"; text?: never } | { variant: "success" | "error"; text: string });
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
@@ -205,7 +203,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     const notice = typeof success === "object" ? success : undefined;
     const receipt = typeof success === "object" ? success.receipt : success;
     const operation = { id: String(++sequence.current), path, target: notice?.target };
-    setStatus({ ...operation, variant: "loading", text: notice ? t("{0}，等待回执…", notice.action) : t("正在等待服务端回执…") });
+    setStatus({ ...operation, variant: "loading" });
     try {
       const result = await request<T>(path, {
         method, body,
@@ -240,11 +238,11 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     if (!inFlight.current) setStatus(undefined);
   }
   const confirmed = !!status?.text && status.variant === "success";
-  const feedback = status?.text ? <Toast key={status.id} className="ops-write"
+  const feedback = status?.text ? <Toast key={status.id}
     items={status.hidden ? [] : [{
       id: status.id, variant: status.variant,
       title: <>{status.target && <span className="ops-write-target">{status.target}</span>}{status.text}</>,
-      dismissible: status.variant !== "loading", duration: confirmed ? 6000 : undefined,
+      duration: confirmed ? 6000 : undefined,
     }]}
     onDismiss={id => setStatus(current => current?.id === id ? { ...current, hidden: true } : current)} /> : null;
   return { send, dismiss, path: status?.path, busy: status?.variant === "loading", confirmed, feedback };

@@ -1,5 +1,5 @@
 import { t } from "../../i18n/ops";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
@@ -39,6 +39,10 @@ export default function OperationsPanel(props: Props) {
 function OperationsView({ navigation, section, onClose, closeLabel, ...context }: Props) {
   const [localRevision, setLocalRevision] = useState(0);
   const [feedbackSlot, setFeedbackSlot] = useState<HTMLDivElement | null>(null);
+  const attachFeedback = useCallback((target: HTMLDivElement | null) => {
+    target?.classList.add("toast-slot");
+    setFeedbackSlot(target);
+  }, []);
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
@@ -66,7 +70,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
       </p>}
       {!missing && section === "changes" && <ResourceScope context={context} crossChannel />}
       {missing ? <p>{required === "channel" ? t("请先打开频道。") : t("请先打开项目。")}</p> :
-        <View context={{ ...context, feedbackSlot: setFeedbackSlot, revision: context.revision + localRevision }} write={write} />}
+        <View context={{ ...context, feedbackSlot: attachFeedback, revision: context.revision + localRevision }} write={write} />}
     </div>
   </div>;
 }

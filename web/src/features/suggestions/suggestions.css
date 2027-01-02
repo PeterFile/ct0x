@@ -13,7 +13,6 @@
   padding: var(--space-4) var(--layer-gap);
   border-bottom: var(--border-rule);
 }
-.suggestions .ui-layer-close { top: var(--space-2); }
 .ui-dialog.ui-layer.suggestions > .ui-dialog-body {
   flex: 1;
   margin: 0;

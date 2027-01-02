@@ -74,19 +74,17 @@
 .ui-layer:is([data-reduce], [data-suspended])::backdrop { transition: none; }
 
 .ui-layer-header {
-  position: relative;
   display: flex;
-  align-items: start;
-  gap: 12px;
-  padding: var(--layer-gap) var(--layer-gap) 0;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(var(--layer-gap) - var(--space-2)) var(--layer-gap) 0;
   flex: none;
-  max-height: 48dvh;
-  overflow: auto;
+  overflow: visible;
 }
-.ui-layer-header > div { min-width: 0; padding-inline-end: 16px; }
+.ui-layer-header > div { min-width: 0; }
 .ui-layer-header h2 {
   font-size: var(--text-title);
-  line-height: 20px;
+  line-height: var(--leading-tight);
   letter-spacing: -0.01em;
   color: inherit;
 }
@@ -103,12 +101,11 @@
 .ui-layer-panel[data-tone="danger"] .ui-layer-icon { color: var(--danger); background: var(--danger-soft); }
 
 button.ui-layer-close {
-  position: absolute;
-  top: calc(var(--layer-gap) - 8px);
-  right: calc(var(--layer-gap) - 8px);
+  flex: none;
+  margin-inline: auto calc(-1 * var(--space-2));
   padding: 0;
-  width: 36px;
-  height: 36px;
+  width: max(36px, var(--control-height));
+  height: max(36px, var(--control-height));
   color: var(--fg-muted);
   background: transparent;
   border: 0;
@@ -141,10 +138,8 @@ button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
 .ui-layer-panel > .ui-dialog-body:last-child { margin-bottom: calc(var(--layer-gap) - 4px); }
 .ui-dialog-body + .ui-layer-footer { padding-top: calc(var(--layer-footer-gap) - 4px); }
 
-.ui-drawer .ui-layer-header h2 { line-height: 24px; }
 .ui-drawer .ui-layer-description { margin-block: 2px 1px; font-size: var(--text-compact); }
-.ui-drawer .ui-layer-close { top: 14px; right: 14px; }
-.ui-dialog.ui-drawer > .ui-dialog-body { flex: 1 1 auto; margin-top: 28px; will-change: opacity; }
+.ui-dialog.ui-drawer > .ui-dialog-body { flex: 1 1 auto; margin-top: var(--space-5); will-change: opacity; }
 .ui-drawer > .ui-layer-footer { --layer-footer-gap: 12px; }
 
 @media (max-width: 380px), (max-height: 340px) {

@@ -361,6 +361,6 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
         </Button>
       </div>
     </header>
-    {write.feedback && <div className="subarea-split-feedback">{write.feedback}</div>}
+    {write.feedback}
   </>;
 }

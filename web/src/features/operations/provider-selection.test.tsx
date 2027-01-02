@@ -366,7 +366,7 @@ it("重检只在按下后提交一次，未获有效记录时等待原请求核�
   fireEvent.click(button);
   fireEvent.click(button);
   expect(button).toBeDisabled();
-  expect(screen.getByRole("status")).toHaveTextContent("重新检测，等待回执");
+  expect(screen.queryByRole("status")).toBeNull();
   expect(send).toHaveBeenCalledTimes(5);
   await act(async () => reply(Response.json([{ ...codex, id: "" }])));
   expect(screen.getByRole("alert")).toHaveTextContent("未收到有效的本机检测记录");

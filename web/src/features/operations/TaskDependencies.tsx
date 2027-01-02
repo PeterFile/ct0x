@@ -175,7 +175,7 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
         </div> : <p role="alert">{t("依赖图中找不到此任务，请重新打开任务详情。")}</p>}
       </Data>
     </div>
-    {feedback && <div className="dependency-feedback" ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
+    {feedback && <div className="toast-slot" ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     {(editable || draft) && <footer className="ui-dialog-footer">
       {discard ? <>
         <span>{t("放弃未保存的依赖修改？")}</span>

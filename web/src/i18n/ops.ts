@@ -548,8 +548,6 @@ export const t = translator({
   "第一页": "First page",
   "{0}读取失败，仍显示原页：{1}": "Could not load {0}. Still showing the previous page. {1}",
   "重试翻页": "Retry page change",
-  "{0}，等待回执…": "{0}, awaiting receipt…",
-  "正在等待服务端回执…": "Waiting for a server receipt…",
   "请在「收件箱」核对原请求。": " Check the original request in your inbox.",
   "当前项目": "Current project",
   "{0} 可见": "Visible in {0}",
