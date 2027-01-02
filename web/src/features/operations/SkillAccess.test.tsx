@@ -73,7 +73,9 @@ it("详情抽屉隐藏技术标识，只允许保存所选 Bot，关闭后恢复
   const drawer = within(await screen.findByRole("dialog", { name: "技能详情" }));
   expect(await drawer.findByText("所有 Agent")).toBeVisible();
   for (const value of [skill.id, skill.source_uri, skill.content_sha256]) expect(drawer.queryByText(value)).toBeNull();
-  expect(drawer.getByLabelText("技能正文")).not.toBeVisible();
+  expect(drawer.getByRole("region", { name: "技能正文" })).toHaveTextContent("逐项核对来源");
+  expect(drawer.queryByText("查看工作方式")).toBeNull();
+  expect(drawer.queryByText("工具权限")).toBeNull();
   click("修改范围");
   fireEvent.click(await drawer.findByRole("button", { name: "指定 Agent" }));
   expect(drawer.getByRole("button", { name: "保存范围" })).toBeDisabled();
@@ -87,6 +89,38 @@ it("详情抽屉隐藏技术标识，只允许保存所选 Bot，关闭后恢复
   expect(trigger).toHaveFocus();
   expect(screen.getByRole("searchbox")).toHaveValue("check");
   expect(location.hash).toBe("#aw?page=skills&q=check");
+});
+
+it("技能详情直接排版正文，链接和外部图片只显示文字，保留资源与兼容环境", async () => {
+  const saved = { ...skill, tools: ["Read"], compatibility: "桌面客户端", resources: ["references/check.md"],
+    content: [
+      "## 核对引用", "- **标记来源**", "| 数量 |\n| --- |\n| 42 |", "```js\nconst count = 42;\n```",
+      "[服务](#aw?page=models) [文档](https://example.com) ![插图](https://example.com/img.png)",
+      "<script>hidden()</script>",
+    ].join("\n\n") };
+  const read = async (path: string) => path === "/api/v1/skills/snapshot" ? saved : { items: [saved] };
+  render(<OperationsPanel section="skills" revision={0} members={[]} request={read as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "check-list 用户安装" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "技能详情" }));
+  const body = await drawer.findByRole("region", { name: "技能正文" });
+  expect(within(body).getByRole("heading", { name: "核对引用", level: 2 })).toBeVisible();
+  expect(within(body).getByRole("listitem")).toHaveTextContent("标记来源");
+  expect(within(body).getByRole("table")).toHaveTextContent("数量42");
+  expect(body.querySelector("pre code")).toHaveTextContent("const count = 42;");
+  expect(body).toHaveTextContent("服务 文档 插图");
+  expect(body.querySelector("a, img, script")).toBeNull();
+  expect(body).not.toHaveTextContent("hidden()");
+  expect(drawer.queryByText("Read")).toBeNull();
+  expect(drawer.getByText("桌面客户端")).toBeVisible();
+  expect(drawer.getByText("references/check.md")).toBeVisible();
+});
+
+it.each([[undefined, "技能正文暂不可用。"], ["   ", "此技能没有正文。"]])("区分缺失和空白的技能正文 %s", async (content, message) => {
+  const saved = { ...skill, content };
+  const read = async (path: string) => path === "/api/v1/skills/snapshot" ? saved : { items: [saved] };
+  render(<OperationsPanel section="skills" revision={0} members={[]} request={read as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "check-list 用户安装" }));
+  expect(await screen.findByRole("region", { name: "技能正文" })).toHaveTextContent(message);
 });
 
 it("生成草稿只接受原 Bot 的成功回复，重新检查不重复调用，不确认时不创建技能", async () => {

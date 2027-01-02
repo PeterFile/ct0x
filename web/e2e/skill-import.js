@@ -2,7 +2,6 @@ async page => {
   const button = name => page.getByRole("button", { name, exact: true });
   const input = name => page.getByRole("textbox", { name, exact: true });
   const resize = width => page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-  let detail;
   const read = path => page.evaluate(async path => {
     const response = await fetch("/api/v1/" + path);
     if (!response.ok) throw Error("无法读取 " + path + " " + response.status);
@@ -29,12 +28,6 @@ async page => {
     }
     await action.click({ trial: true });
   }
-  async function checkDetail(name, revision, resource) {
-    await detail.getByRole("heading", { name, exact: true }).waitFor();
-    await detail.getByText("查看工作方式", { exact: true }).click();
-    await detail.getByLabel("技能正文").filter({ hasText: revision }).waitFor();
-    await detail.getByText(resource, { exact: true }).waitFor();
-  }
 
   await resize(1440);
   await button("项目").click();
@@ -55,7 +48,15 @@ async page => {
     ["项目", "git", "release-notes", 390],
   ]) {
     const projectID = scope === "项目" ? project.id : undefined;
-    detail = page.getByRole(projectID ? "region" : "dialog", { name: "技能详情", exact: true });
+    const detail = page.getByRole(projectID ? "region" : "dialog", { name: "技能详情", exact: true });
+    async function checkDetail(revision, resource) {
+      await detail.getByRole("heading", { name, exact: true }).waitFor();
+      const body = detail.getByLabel("技能正文");
+      if (projectID) await detail.getByText("查看工作方式", { exact: true }).click();
+      else await body.getByRole("heading", { name: revision, level: 1 }).waitFor();
+      await body.filter({ hasText: revision }).waitFor();
+      await detail.getByText(resource, { exact: true }).waitFor();
+    }
     const git = kind === "git";
     const file = name + "-" + width;
     async function checkConfirmation(stage, action) {
@@ -81,7 +82,7 @@ async page => {
     if (updating) {
       if (!original || original.project_id !== projectID) throw Error(name + " 重开后丢失或范围错误");
       await button(name + " " + scope + (git ? " Git 导入" : "本地导入")).click();
-      await checkDetail(name, first, originalFile);
+      await checkDetail(first, originalFile);
     } else {
       await button(projectID ? "导入技能" : "添加技能").click();
       await page.getByRole("combobox", { name: "来源类型" }).selectOption(kind);
@@ -100,6 +101,7 @@ async page => {
         (git && (!preview.commit || preview.commit === original?.commit))) throw Error(name + " 预览来源或当前版本不符");
     const article = page.getByRole("article", { name, exact: true });
     await article.getByText(updating ? updatedFile : originalFile, { exact: true }).waitFor();
+    await article.getByText("工具权限", { exact: true }).waitFor();
     await article.getByText("查看技能正文", { exact: true }).click();
     await article.getByText("# " + (updating ? second : first), { exact: true }).waitFor();
     if (!updating) {
@@ -116,7 +118,7 @@ async page => {
         saved.channel_id || saved.project_id !== projectID || saved.content_sha256 !== choice.skill.content_sha256 ||
         (git && saved.commit !== preview.commit)) throw Error(name + " 导入的快照、范围或内容不符");
     await article.waitFor({ state: "hidden" });
-    await checkDetail(name, updating ? second : first, updating ? updatedFile : originalFile);
+    await checkDetail(updating ? second : first, updating ? updatedFile : originalFile);
     await capture(file + "-saved", button("检查更新"));
 
     if (updating) {
@@ -130,7 +132,7 @@ async page => {
       await checkConfirmation("rollback", button("确认回滚"));
       const restored = await submit("确认回滚", "skills/" + original.id + "/rollback");
       await page.getByRole("status").filter({ hasText: "技能已回滚，正文和资源已恢复。" }).waitFor();
-      await checkDetail(name, first, originalFile);
+      await checkDetail(first, originalFile);
       const current = await read(versions);
       if (restored.id !== original.id || restored.content_sha256 !== original.content_sha256 ||
           current.current_id !== original.id || current.items.length !== 2) throw Error(name + " 回滚未保留原快照和新版历史");

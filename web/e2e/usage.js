@@ -38,11 +38,38 @@ async page => {
   const initial = page.url();
   const dates = params();
   if (!dates.has("from") || !dates.has("to")) throw Error("日期没有写入链接");
+  const layout = () => usage.evaluate(node => [".usage-metrics", ".usage-trend", ".usage-ranking", ".ui-treemap"].map(
+    selector => node.querySelector(selector)?.getBoundingClientRect().top,
+  ));
+  const initialLayout = await layout();
+  const checkLayout = async () => {
+    const positions = await layout();
+    if (positions.some((y, i) => y == null || Math.abs(y - initialLayout[i]) > 1) || await usage.locator(".read-skeleton").count()) {
+      throw Error("切换分组时用量区域闪烁或跳动");
+    }
+  };
+  let release;
+  const pause = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/v1/me/usage?*", async route => {
+    await pause;
+    await route.continue();
+  }, { times: 1 });
   const agentRead = read(p => p.get("summary") === "agent");
-  await button(ranking, "按 Agent").click();
+  try {
+    await button(ranking, "按 Agent").click();
+    await usage.locator(".usage[aria-busy=true]").waitFor();
+    await checkLayout();
+    if (!await ranking.getByRole("listbox", { name: "模型 Token 占比" }).isVisible()) throw Error("切换完成前丢失上次分布");
+  } finally {
+    release();
+  }
   const agents = await (await agentRead).json();
   checkRange(agents, "agent");
   await ranking.getByRole("option", { name: /小雨.*数据分析/ }).waitFor();
+  await checkLayout();
+  if (await options.evaluateAll(tiles => tiles.every(tile => Number(getComputedStyle(tile).opacity) < 0.4))) {
+    throw Error("切换后用量分布从空白重新淡入");
+  }
   if (await ranking.getByRole("option", { name: /小雨/ }).count() !== 2) throw Error("同名成员错误合并");
   const shared = page.url();
   if (params().get("rank") !== "agent") throw Error("Agent 分组未写入链接");

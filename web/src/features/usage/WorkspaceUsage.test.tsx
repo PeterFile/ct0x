@@ -347,3 +347,121 @@ it("不完整回执保留下限，缺报日期不绘成已知为零的柱", asyn
   expect(screen.getByRole("button", { name: "2026-12-03，≥ 2,000 Token" })).toBeVisible();
   expect(screen.getByText("仅含 1 天记录")).toBeVisible();
 });
+
+it("切换日期、账号和分组时保留整份结果与对应筛选，迟到回包不能覆盖最后一次选择", async () => {
+  setLink("");
+  const pending: Array<(value: UsageSummaryReport) => void> = [];
+  const { container, queries } = openUsage(() => new Promise(resolve => pending.push(resolve)));
+  await act(async () => pending.shift()!(report));
+  const metrics = screen.getByRole("group", { name: "累计用量" });
+  const trend = screen.getByRole("region", { name: "每日用量" });
+  const tree = chart().getByRole("listbox");
+  const accountField = screen.getByRole("combobox", { name: "账号" });
+  press("近 30 天");
+  fireEvent.change(accountField, { target: { value: "host:dev" } });
+  press("按 Agent");
+  expect(queries).toHaveLength(4);
+  expect(Object.fromEntries(queries[3])).toMatchObject({ from: localDay(-29), account_id: "host:dev", summary: "agent" });
+  expect(container.querySelector(".read-skeleton")).toBeNull();
+  expect(screen.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
+  expect(accountField).toHaveDisplayValue("开发组");
+  expect(screen.getByRole("button", { name: "按模型" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("status")).toHaveTextContent("当前显示 全部账号，正在刷新");
+  expect(metrics).toHaveTextContent("2K");
+  expect(trend).toBeVisible();
+  expect(tree).toHaveAccessibleName("模型 Token 占比");
+  expect(tile(/local/)).toBeVisible();
+  await act(async () => pending[2]({ ...report, totals: agents[0], rankings: { account, agent: agents } }));
+  await act(async () => { pending[0](report); pending[1](report); });
+  expect(metrics).toHaveTextContent("1.1K");
+  expect(trend).toBeVisible();
+  expect(tree).toHaveAccessibleName("Agent Token 占比");
+  expect(screen.getByRole("button", { name: "近 30 天" })).toHaveAttribute("aria-pressed", "true");
+  expect(accountField).toHaveDisplayValue("开发组");
+  expect(screen.queryByText("正在刷新用量…")).toBeNull();
+});
+
+it.each([401, 403])("重新读取和还原历史时保持页面，权限响应 %i 立即清除旧结果和账号", async status => {
+  setLink("");
+  const load = vi.fn().mockResolvedValueOnce(report).mockReturnValueOnce(new Promise(() => {}))
+    .mockRejectedValueOnce({ status, problem: { message: "sensitive" } }).mockReturnValueOnce(new Promise(() => {}));
+  const { refresh } = openUsage(load);
+  const metrics = await screen.findByRole("group", { name: "累计用量" });
+  const target = tile(/local/);
+  refresh();
+  expect(screen.getByRole("status")).toHaveTextContent("正在刷新用量");
+  expect(metrics).toBeVisible();
+  expect(target).toBeVisible();
+  restore("&rank=agent");
+  expect(metrics).toBeVisible();
+  expect(target).toBeVisible();
+  await screen.findByText("没有权限查看用量。");
+  expect(screen.queryByText(/开发组|sensitive|local|2K/)).toBeNull();
+  expect(metrics).not.toBeInTheDocument();
+  expect(target).not.toBeInTheDocument();
+  press("近 30 天");
+  expect(screen.queryByText(/开发组|sensitive|local|2K/)).toBeNull();
+});
+
+it("跨范围刷新失败显示对应旧条件，重试仍请求目标范围，失效链接清除原结果", async () => {
+  setLink("");
+  const load = vi.fn().mockResolvedValueOnce(report).mockRejectedValueOnce({ status: 503 })
+    .mockResolvedValueOnce({ ...report, rankings: { account, agent: agents } }).mockReturnValueOnce(new Promise(() => {}));
+  const { queries } = openUsage(load);
+  const tree = await screen.findByRole("listbox");
+  press("按 Agent");
+  expect(await screen.findByRole("alert")).toHaveTextContent("显示上次结果");
+  expect(tree).toHaveAccessibleName("模型 Token 占比");
+  expect(screen.getByRole("button", { name: "按模型" })).toHaveAttribute("aria-pressed", "true");
+  press("重新读取用量");
+  await screen.findByRole("option", { name: /小雨 · 设计/ });
+  expect(queries.map(query => query.get("summary"))).toEqual(["model", "agent", "agent"]);
+  expect(tree).toHaveAccessibleName("Agent Token 占比");
+  restore("&rank=invalid");
+  expect(tree).not.toBeInTheDocument();
+  press("清除失效条件");
+  expect(screen.queryByText(/开发组|小雨|2K/)).toBeNull();
+});
+
+it("在日期和账号尚未返回时点选色块沿用新条件，切换分组时旧色块不能写入新维度", async () => {
+  setLink("");
+  const load = vi.fn().mockResolvedValueOnce(report).mockReturnValue(new Promise(() => {}));
+  const { queries } = openUsage(load);
+  await summary();
+  const target = tile(/local/);
+  press("近 30 天");
+  fireEvent.change(screen.getByLabelText("账号"), { target: { value: "host:dev" } });
+  fireEvent.click(target);
+  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ from: localDay(-29), account_id: "host:dev", model });
+  fireEvent.click(target);
+  expect(queries.at(-1)?.has("model")).toBe(false);
+  expect(location.hash).not.toContain("model=");
+  const groupButton = screen.getByRole("button", { name: "按 Agent" });
+  act(() => groupButton.focus());
+  fireEvent.click(groupButton);
+  const pending = queries.at(-1)!;
+  expect(target.closest("[inert]")).not.toBeNull();
+  fireEvent.keyDown(target, { key: "Enter" });
+  expect(groupButton).toHaveFocus();
+  expect(queries.at(-1)).toBe(pending);
+  expect(Object.fromEntries(pending)).toMatchObject({ from: localDay(-29), account_id: "host:dev", summary: "agent" });
+  expect(pending.has("model") || pending.has("agent_id")).toBe(false);
+  fireEvent.change(screen.getByLabelText("账号"), { target: { value: "" } });
+  expect(queries.at(-1)?.has("account_id")).toBe(false);
+  expect(queries.at(-1)?.get("summary")).toBe("agent");
+});
+
+it("日期切换时等待清除分类后的结果再提示，二次读取失败期间保留旧筛选", async () => {
+  setLink("&model=" + encodeURIComponent(model));
+  const load = vi.fn().mockResolvedValueOnce(report).mockResolvedValueOnce({ ...report, rankings: { account, model: [] } })
+    .mockRejectedValueOnce({ status: 503 }).mockResolvedValueOnce({ ...report, rankings: { account, model: [] } });
+  openUsage(load);
+  await summary();
+  press("近 30 天");
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/已清除该分类筛选/)).toBeNull();
+  expect(tile(/local/)).toHaveAttribute("aria-selected", "true");
+  press("重新读取用量");
+  expect(await screen.findByText(/已清除该分类筛选/)).toBeVisible();
+  expect(chart().queryByRole("option")).toBeNull();
+});

@@ -9,7 +9,18 @@
 .skill-search-form { flex: 1 1 14rem; min-width: 0; }
 .skill-search-form input::-webkit-search-cancel-button { display: none; }
 .skill-empty { margin-inline: auto; padding-block: var(--space-6); }
-.skill-subview { gap: var(--space-3); }
+.ui-layer.ui-drawer.skill-reader { width: min(44rem, calc(100vw - 16px)); }
+.skill-reader .skill-subview { grid-auto-rows: max-content; }
+.skill-markdown {
+  min-width: 0;
+  border-block-start: var(--border-rule);
+  padding-block-start: var(--space-3);
+  font-size: var(--text-body);
+  user-select: text;
+}
+.skill-markdown .chat-markdown > * + :is(p, blockquote) { margin-block-start: var(--space-2); }
+.skill-markdown .chat-markdown > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: var(--space-4); }
+.skill-markdown .chat-markdown .chat-code-block pre { max-height: none; border: 0; }
 .ops[data-section="skills"] .ops-pick button {
   min-height: 40px;
   padding: 7px 9px;
@@ -205,6 +216,6 @@
 .skill-link strong { color: var(--color-heading); font-weight: var(--weight-medium); }
 .skill-link small { color: var(--color-secondary); font-size: var(--text-compact); font-weight: var(--weight-normal); }
 .skill-row .skill-notice { font-size: var(--text-compact); padding-inline: 0; }
-.skill-subview { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.skill-subview { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); align-content: start; }
 .skill-subview > div:empty { display: none; }
 .skill-scope { border-block-start: var(--border-rule); padding-block-start: var(--space-3); }

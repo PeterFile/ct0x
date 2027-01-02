@@ -178,12 +178,24 @@ details[open] > summary .usage-limits { display: none; }
 }
 .usage-metrics [data-long] dd { font-size: var(--text-body); }
 .usage-metrics dd > [tabindex] { cursor: help; }
-.usage-metrics small {
-  display: block;
+.usage-notes {
+  display: flex;
+  gap: var(--space-2);
+  min-block-size: 1lh;
   margin-block-start: var(--space-2);
-  text-align: end;
-  color: var(--color-warning);
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
 }
+.usage-notes [role=status] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  animation: usage-refresh var(--motion-fast) var(--motion-ease) 250ms forwards;
+}
+@keyframes usage-refresh { to { opacity: 1; } }
+.usage-notes small { flex: none; margin-inline-start: auto; font-size: inherit; color: var(--color-warning); }
 .usage .usage-trend { display: block; padding: var(--space-3) var(--space-4); }
 .usage-trend h3 { line-height: var(--control-height-sm); }
 .usage .usage-trend .ui-chart-heading > div {
@@ -202,6 +214,10 @@ details[open] > summary .usage-limits { display: none; }
 .usage-trend .ui-chart-heading small { display: block; }
 .usage-trend .ui-chart-plot { height: clamp(100px, 18vh, 180px); margin-block-start: var(--space-3); }
 .usage-ranking .ui-treemap { height: 100%; aspect-ratio: auto; }
+.usage-ranking .ui-treemap[data-labels=share] .ui-treemap-tile { animation-name: none; }
+.usage-selection { flex: 1; min-width: 0; flex-wrap: nowrap; }
+.usage-selection > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-selection button { flex: none; }
 .usage-ranking .usage-zero-note, .usage-query .usage-range, .usage-selection {
   margin: 0;
   font-size: var(--text-compact);
@@ -217,10 +233,16 @@ details[open] > summary .usage-limits { display: none; }
   .usage-metrics dt { font-size: var(--text-meta); }
   .usage-metrics dd { font-size: var(--text-body); }
   .usage-metrics [data-long] dd { font-size: var(--text-meta); }
+  .usage-ranking > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .usage-ranking > header h3, .usage-selection { grid-area: 1 / 1; }
+  .usage-ranking > header:has(.usage-selection) h3 { visibility: hidden; }
   .usage .usage-trend { padding: var(--space-3); }
   .usage .usage-trend .ui-chart-heading > div > :first-child { flex-basis: 100%; }
 }
 @container operations (width < 20rem) {
+  .usage-ranking > header { grid-template-columns: minmax(0, 1fr); }
+  .usage-ranking > header h3 { display: flex; align-items: center; min-height: var(--control-height-sm); }
+  .usage-ranking .ui-segments > button { flex: 1; }
   .usage-query .usage-presets > button { flex: 1 1 auto; font-size: var(--text-meta); }
   .usage .usage-metrics dl { grid-template-columns: minmax(0, 1fr); }
   .usage-metrics dl > div {
@@ -233,5 +255,5 @@ details[open] > summary .usage-limits { display: none; }
   .usage-metrics dd { margin: 0; }
 }
 @media (pointer: coarse) {
-  .usage-query .ui-select, .usage .ui-segments button, .usage-selection button { min-height: 44px; }
+  .usage-query .ui-select, .usage .ui-segments button, .usage-selection button, .usage-ranking > header h3 { min-height: 44px; }
 }

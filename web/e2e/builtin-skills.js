@@ -13,8 +13,9 @@ async page => {
   for (const [name, source] of [["ct0x-skill-creator", "chindden/skill-creator"], ["ct0x-darwin-skill", "alchaincyf/darwin-skill"]]) {
     await button(name + " 内置").click();
     await detail.getByRole("heading", { name, exact: true }).waitFor();
-    await detail.getByText("查看工作方式", { exact: true }).click();
     await detail.getByLabel("技能正文").filter({ hasText: source }).waitFor();
+    if (await detail.getByText(/^(查看工作方式|工具权限)$/).count()) throw Error("设置详情仍包含折叠正文或工具权限");
+    await detail.getByRole("button", { name: "修改范围" }).click({ trial: true });
     await page.screenshot({ path: name + ".png" });
     await button("关闭技能详情").click();
     await list.waitFor();

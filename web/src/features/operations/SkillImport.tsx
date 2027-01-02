@@ -112,7 +112,7 @@ function ImportPreview({ result, cancel, destination, locked, confirm, previous 
           {t("勾选并确认后将授权使用新目录，沿用现有监听设置。")}{current_id === skill.id ? t("内容相同，不会新建版本。") : t("正文和资源将更新为预览版本。")}
         </p>}
         {skill.description && <p className="skill-description">{skill.description}</p>}
-        <SkillContents skill={skill} preview previous={previous} />
+        <SkillContents skill={skill} mode="preview" previous={previous} />
       </article>;
     })}
     {!!available.length && <>
