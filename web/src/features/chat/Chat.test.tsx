@@ -2760,7 +2760,7 @@ it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，管�
   expect(memberName).toHaveAttribute("data-member-tint", "blue");
 });
 
-it("聊天消息不渲染垂直引导线，头像与名称同处标题行且标题与正文间距放大，时间位于右上角与悬停操作共用槽位", async () => {
+it("频道头像与名称同处标题行，连续发言合并身份，气泡旁不显示逐条时间", async () => {
   const notice: Message = { ...scope, id: "n1", sender_id: member.id, source_kind: "platform", sequence: 1, content: "林青 已加入频道" };
   const head: Message = { ...message, id: "m1", sequence: 2, content: "第一段说明" };
   const grouped: Message = { ...message, id: "m2", sequence: 3, content: "紧接补充" };
@@ -2778,13 +2778,11 @@ it("聊天消息不渲染垂直引导线，头像与名称同处标题行且标�
 
   expect(rows[1]).toHaveAttribute("data-grouped", "false");
   const header = rows[1].querySelector(".message-body > header")!;
-  expect(header.children).toHaveLength(2);
-  expect(header.children[0]).toHaveClass("message-heading");
-  expect(header.children[0]).toHaveTextContent("林青");
-  expect(header.children[1].tagName).toBe("TIME");
+  expect(header.querySelector("time")).toBeNull();
+  expect(header.querySelector(".message-heading")).toHaveTextContent("林青");
 
   const avatarButton = within(header as HTMLElement).getByRole("button", { name: "成员头像 林青" });
-  expect(header.children[0]).toContainElement(avatarButton);
+  expect(header.querySelector(".message-heading")).toContainElement(avatarButton);
   const memberArt = avatarButton.querySelector(".avatar-art")!;
   expect(memberArt).toHaveAttribute("width", "32");
   expect(memberArt).toHaveAttribute("height", "32");

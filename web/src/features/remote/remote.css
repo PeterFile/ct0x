@@ -175,6 +175,8 @@ button.client-row.button-link:is([aria-current], :focus-visible) { background: v
   overflow-wrap: anywhere;
 }
 .client-active .client-reader article[data-grouped="true"] { margin-top: var(--space-2); }
+.client-reader article[data-outgoing] > .chat-markdown { max-width: min(37rem, 100%); }
+.client-reader article[data-outgoing="true"] > .chat-markdown { margin-inline-start: auto; }
 .client-author { margin-bottom: var(--speaker-gap); font-size: var(--text-small); }
 .client-author time { margin-left: auto; white-space: nowrap; }
 .client-active .client-branch { position: absolute; top: 0; right: 0; }

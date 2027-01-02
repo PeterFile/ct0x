@@ -35,7 +35,9 @@ async page => {
         if (!stream?.offsetWidth || !composer?.offsetWidth) return [];
         const s = stream.getBoundingClientRect();
         const c = composer.getBoundingClientRect();
-        return [{ delta: Math.max(Math.abs(s.x - c.x), Math.abs(s.right - c.right)), width: s.width, size: getComputedStyle(stream).fontSize }];
+        const channel = !!el.closest("#channel-chat") && !!document.querySelector("#subarea-split");
+        const delta = Math.max(Math.abs(s.x - c.x), Math.abs(s.right - c.right));
+        return [{ channel, delta, width: s.width, size: getComputedStyle(stream).fontSize }];
       });
       const a = box("#channel-chat");
       const b = box("#subarea-split");
@@ -45,7 +47,7 @@ async page => {
     results.push({ width, ...state });
     if (state.overflow > 0 || state.headers.some(([, , height]) => height !== 44) ||
       state.gap !== null && Math.abs(state.gap - 8) > 1 ||
-      state.columns.some(c => c.delta > 1 || c.width > 784 || c.size !== "15px")) throw Error(JSON.stringify(results.at(-1)));
+      state.columns.some(c => c.delta > 1 || c.width > (c.channel ? 1016 : 784) || c.size !== (c.channel ? "16px" : "15px"))) throw Error(JSON.stringify(results.at(-1)));
     if (width >= 1024 && new Set(state.headers.map(([, bottom]) => bottom)).size > 1) throw Error("多栏头部未对齐");
     if (width >= 704 && (state.columns.length !== 2 || state.gap === null)) throw Error("独立讨论区未恢复");
   }

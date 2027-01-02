@@ -203,7 +203,7 @@
   --settings-inset-top: 20px;
 }
 
-.discussion-feed[data-direct] {
+[data-bubbles] {
   --direct-tint: var(--color-brand);
   --direct-intensity: 75%;
   --color-direct-outgoing: color-mix(in srgb, var(--direct-tint) var(--direct-intensity), var(--color-panel));
@@ -469,7 +469,7 @@
   --track-strong: #ffffff;
 }
 
-:root[data-theme="light"] .discussion-feed[data-direct] {
+:root[data-theme="light"] [data-bubbles] {
   --color-direct-outgoing: color-mix(in srgb, var(--direct-tint) 20%, var(--color-panel));
   --color-direct-text: var(--color-text);
 }

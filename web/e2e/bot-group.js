@@ -127,6 +127,19 @@ async page => {
   await button("研究员 研究员").click();
   await send("请查找相关论文", ["研究员"]);
   const quote = replies.first();
+  const checkBubble = async row => {
+    const bubble = row.locator(".message-body > .chat-markdown");
+    const visible = await bubble.evaluate(node => {
+      const style = getComputedStyle(node);
+      return style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.fontSize === "16px" && node.getBoundingClientRect().width <= 593;
+    });
+    if (!visible) throw Error("群聊消息未使用私聊气泡");
+  };
+  const outgoing = text => timeline.locator('article[data-outgoing="true"]').filter({ hasText: text });
+  const sent = outgoing("请查找相关论文");
+  await checkBubble(sent);
+  await checkBubble(quote);
+  if (await sent.locator(".message-route, time").count()) throw Error("点名成功后仍显示回执或逐条时间");
   await checkMenu(quote, "group-reply-time");
   await quote.hover();
   await quote.getByRole("button", { name: "回复", exact: true }).click();
@@ -147,6 +160,7 @@ async page => {
   await send("请各自确认", team.map(m => m.name));
   await message.fill("");
   await send("谁能复核计划？", []);
+  await checkBubble(outgoing("谁能复核计划？"));
   const before = await received();
   const authors = await replies.evaluateAll(rows => rows.map(row => ({
     id: row.dataset.message,
